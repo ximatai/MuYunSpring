@@ -335,6 +335,8 @@
 | 菜单节点 | `POST` | `/platform.menu-scheme/{schemeId}/menus/enable/{id}`、`/disable/{id}` | 启用或停用菜单节点                                    |
 | 菜单节点 | `POST` | `/platform.menu-scheme/{schemeId}/menus/sort/{id}`                    | 在同一方案和父节点范围内调整菜单顺序                  |
 
+标准模块可在同一方案中配置多条菜单。保留空的 `route` 会打开标准页面；填写 `route` 会打开宿主注册的固定路径，并继续按关联模块判断租户开通、菜单可见性和业务权限。该路径相对工作台部署前缀，支持如 `/app/todo` 的固定路径，不接受查询串、片段、路由模板或外部地址。此时省略页面模式和默认 UI、查询配置。模块自身为路由或链接类型时，由模块提供地址。代码声明使用 `@PlatformMenu(route = "/app/todo")`，同一模块有多条代码菜单时各用独立的 `id`。
+
 ## 元数据字段
 
 | 方法   | URL                                                                   | 功能点                                      |
@@ -500,6 +502,8 @@
 | `GET` | `/platform.menu/{menuId}/entry` | 读取菜单节点对应的动态页面入口，可携带 `clientType`；页面 bootstrap 细节归属页面交付专题 |
 
 上述两个 URL 是已存在的菜单消费/页面入口：`MenuWebController` 提供 `/mine`，`PlatformPageBootstrapWebController` 提供 `/{menuId}/entry`。它们不等同于菜单方案或菜单节点的配置维护接口。
+
+`/mine` 的 `entryType` 代表该菜单的实际交付类型。标准模块的自定义路由菜单返回 `entryType: "route"` 和 `routeOverride: true`，其 `moduleAlias` 与标准页面菜单一致。标准页面 bootstrap 只选择可见的标准页面菜单。
 
 ## 刷新后的消费入口
 

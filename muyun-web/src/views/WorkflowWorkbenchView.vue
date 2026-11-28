@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   useLanguageContext,
+  normalizeError,
   presentationLabel,
   businessContentLabel,
   displayModuleRuntime,
@@ -49,7 +50,7 @@ function workflowTitle(value?: string) {
   return localizedWorkflowTitle(value, workflowLanguage);
 }
 defineOptions({ name: 'WorkflowWorkbenchView' });
-const context = useModuleContext(),
+const context = useModuleContext<Record<string, unknown>>(),
   currentUser = useCurrentUserContext(),
   route = useRoute();
 const tenantId = ref<string | undefined>(
@@ -60,21 +61,15 @@ const scopedHttp = computed(() =>
 );
 const accountPage = computed(() => workflowAccountPage(scopedHttp.value));
 const client = computed(() => createWorkflowClient(scopedHttp.value));
-const tenantContext = createModuleContext<Record<string, unknown>>({
-  http: context.http,
-  language: workflowLanguage,
-  moduleAlias: 'iam.tenant',
-  runtimeAccess: 'REFERENCE',
-});
-const accountScopeReady = computed(() => !currentUser?.value?.system || Boolean(tenantId.value));
-const accountContext = computed(() =>
+const tenantContext = computed(() =>
   createModuleContext<Record<string, unknown>>({
-    http: scopedHttp.value,
+    http: context.http,
     language: workflowLanguage,
-    moduleAlias: 'iam.user',
-    runtimeAccess: 'VIEW',
+    moduleAlias: 'iam.tenant',
+    runtimeAccess: 'REFERENCE',
   }),
 );
+const accountScopeReady = computed(() => !currentUser?.value?.system || Boolean(tenantId.value));
 const board = ref('todo'),
   page = ref(1),
   pageSize = ref(30),
@@ -86,6 +81,18 @@ const loading = ref(false),
   error = ref(''),
   keyword = ref(''),
   filters = ref<WorkflowWorkbenchFilters>({});
+const submitterSource = computed(() => {
+  const workflow = client.value;
+  const currentBoard = board.value;
+  return {
+    loadPage: ({ keyword, pageNum, pageSize }: { keyword: string; pageNum: number; pageSize: number }) =>
+      workflow.workbenchSubmitters(currentBoard, pageNum, pageSize, { keyword }),
+    resolveOptions: async (ids: string[]) =>
+      ids.length
+        ? (await workflow.workbenchSubmitters(currentBoard, 1, ids.length, { selectedIds: ids })).records
+        : [],
+  };
+});
 const moduleTitles = ref<Record<string, ModuleTitleView>>({});
 const legacyModuleLabels = ref<Record<string, string>>({});
 const moduleLabels = computed(() => ({
@@ -224,7 +231,10 @@ const columns = computed(() => [
 ]);
 const recordContext = shallowRef<ModuleContext<Record<string, unknown>>>();
 watch(
-  [() => selected.value?.moduleAlias, scopedHttp],
+  [
+    () => (selected.value?.business?.readable === false ? undefined : selected.value?.moduleAlias),
+    scopedHttp,
+  ],
   ([moduleAlias, http]) => {
     recordContext.value = moduleAlias
       ? createModuleContext<Record<string, unknown>>({
@@ -367,7 +377,7 @@ async function loadBusiness() {
   businessRecord.value = undefined;
   businessError.value = '';
   businessLoading.value = false;
-  if (!card || !business) return;
+  if (!card) return;
   if (card.business?.readable === false) {
     businessError.value = workflowLanguage.t(
       'platform.screen.WorkflowWorkbenchView.you-can-view-the-task-status-but',
@@ -375,6 +385,7 @@ async function loadBusiness() {
     );
     return;
   }
+  if (!business) return;
   businessLoading.value = true;
   try {
     const runtime = await business.runtime.ready;
@@ -466,6 +477,8 @@ interface Delegation {
 const policies = ref<Delegation[]>([]),
   delegationOpen = ref(false),
   delegationBusy = ref(false),
+  delegationAvailable = ref(false),
+  delegationLoadError = ref(''),
   policyError = ref('');
 const policyDraft = ref<Partial<Delegation>>({
     title: workflowLanguage.t('platform.workflow.delegation.default-title', '审批代办'),
@@ -494,15 +507,30 @@ async function openDelegations() {
   delegationOpen.value = true;
   delegationBusy.value = true;
   policies.value = [];
+  delegationAvailable.value = false;
+  delegationLoadError.value = '';
   newPolicy();
   try {
+    await loadPolicies();
+    if (!delegationIsCurrent(current, tenant)) return;
     const labels = await workflow.workbenchModules();
     if (!delegationIsCurrent(current, tenant)) return;
     moduleTitles.value = { ...moduleTitles.value, ...labels.modules };
-    await loadPolicies();
+    delegationAvailable.value = true;
   } catch (cause) {
-    if (delegationIsCurrent(current, tenant))
+    if (!delegationIsCurrent(current, tenant)) return;
+    if (normalizeError(cause).status === 403) {
+      delegationLoadError.value = workflowLanguage.t(
+        'platform.screen.WorkflowWorkbenchView.delegation-access-denied',
+        '你没有查看个人委托设置的权限。',
+      );
+    } else {
+      delegationLoadError.value = workflowLanguage.t(
+        'platform.screen.WorkflowWorkbenchView.delegation-load-failed',
+        '个人委托设置加载失败，请重试。',
+      );
       presentPlatformError(cause, { source: 'workflow-delegation', phase: 'load' });
+    }
   } finally {
     if (delegationIsCurrent(current, tenant)) delegationBusy.value = false;
   }
@@ -521,15 +549,18 @@ async function loadPolicies() {
   const current = delegationRevision,
     tenant = tenantId.value,
     http = scopedHttp.value;
+  const result = await http.request<{ records: Delegation[] }>({
+    method: 'POST',
+    path: '/workflow/delegation/query',
+    body: { page: { pageNum: 1, pageSize: 200 } },
+  });
+  if (delegationIsCurrent(current, tenant)) policies.value = result.records;
+}
+async function refreshPolicies(revision: number, tenant: string | undefined) {
   try {
-    const result = await http.request<{ records: Delegation[] }>({
-      method: 'POST',
-      path: '/workflow/delegation/query',
-      body: { page: { pageNum: 1, pageSize: 200 } },
-    });
-    if (delegationIsCurrent(current, tenant)) policies.value = result.records;
+    await loadPolicies();
   } catch (cause) {
-    if (delegationIsCurrent(current, tenant))
+    if (delegationIsCurrent(revision, tenant))
       presentPlatformError(cause, { source: 'workflow-delegation', phase: 'load' });
   }
 }
@@ -592,14 +623,13 @@ async function savePolicy() {
     });
     if (!delegationIsCurrent(current, tenant)) return;
     newPolicy();
-    await loadPolicies();
-    if (!delegationIsCurrent(current, tenant)) return;
     showSuccessMessage(
       workflowLanguage.t(
         'platform.screen.WorkflowWorkbenchView.delegation-saved',
         '委托规则已保存，仅影响后续新任务',
       ),
     );
+    await refreshPolicies(current, tenant);
   } catch (cause) {
     if (delegationIsCurrent(current, tenant))
       presentPlatformError(cause, { source: 'workflow-delegation', phase: 'action' });
@@ -619,7 +649,7 @@ async function togglePolicy(policy: Delegation) {
       path: `/workflow/delegation/${policy.enabled ? 'disable' : 'enable'}/${policy.id}`,
       body: { version: policy.version },
     });
-    if (delegationIsCurrent(current, tenant)) await loadPolicies();
+    if (delegationIsCurrent(current, tenant)) await refreshPolicies(current, tenant);
   } catch (cause) {
     if (delegationIsCurrent(current, tenant))
       presentPlatformError(cause, { source: 'workflow-delegation', phase: 'action' });
@@ -642,6 +672,7 @@ async function togglePolicy(policy: Delegation) {
       :disabled="editing"
       @update:active-key="
         board = $event;
+        filters.submitterUserId = undefined;
         page = 1;
         selected = undefined;
       "
@@ -738,8 +769,9 @@ async function togglePolicy(policy: Delegation) {
             ><RecordPicker
               v-model:value="filters.submitterUserId"
               :disabled="editing"
-              :context="accountContext"
-              :load-page="accountPage"
+              :context="context"
+              :load-page="submitterSource.loadPage"
+              :resolve-options="submitterSource.resolveOptions"
               mode="list"
               :title-of="pickerTitle"
           /></label>
@@ -814,7 +846,7 @@ async function togglePolicy(policy: Delegation) {
           )
         "
         :message="businessError"
-      /><UiButton v-if="businessError" @click="loadBusiness">{{
+      /><UiButton v-if="businessError && recordContext" @click="loadBusiness">{{
         workflowLanguage.t('platform.screen.WorkflowWorkbenchView.retry', '重试')
       }}</UiButton>
       <RecordDetailFields
@@ -866,115 +898,123 @@ async function togglePolicy(policy: Delegation) {
         "
         :message="policyError"
       />
-      <div class="policy-form">
-        <label class="workflow-field"
-          ><RecordFieldLabel required>{{
-            workflowLanguage.t('platform.screen.WorkflowWorkbenchView.rule-name', '规则名称')
-          }}</RecordFieldLabel
-          ><UiInput v-model:value="policyDraft.title" :disabled="delegationBusy" /></label
-        ><label class="workflow-field"
-          ><RecordFieldLabel required>{{
-            workflowLanguage.t('platform.screen.WorkflowWorkbenchView.delegate', '代办人')
-          }}</RecordFieldLabel
+      <UiError v-if="delegationLoadError" title="" :message="delegationLoadError" />
+      <template v-if="delegationAvailable">
+        <div class="policy-form">
+          <label class="workflow-field"
+            ><RecordFieldLabel required>{{
+              workflowLanguage.t('platform.screen.WorkflowWorkbenchView.rule-name', '规则名称')
+            }}</RecordFieldLabel
+            ><UiInput v-model:value="policyDraft.title" :disabled="delegationBusy" /></label
+          ><label class="workflow-field"
+            ><RecordFieldLabel required>{{
+              workflowLanguage.t('platform.screen.WorkflowWorkbenchView.delegate', '代办人')
+            }}</RecordFieldLabel
+            ><RecordPicker
+              v-model:value="policyDraft.delegateUserId"
+              :context="context"
+              :load-page="accountPage"
+              mode="list"
+              :title-of="pickerTitle"
+              :disabled="delegationBusy" /></label
+          ><label class="workflow-field"
+            >{{ workflowLanguage.t('platform.screen.WorkflowWorkbenchView.applicable-scope', '适用范围')
+            }}<UiSelect
+              v-model:value="policyDraft.moduleScopeType"
+              :disabled="delegationBusy"
+              :allow-clear="false"
+              :options="[
+                {
+                  value: 'all',
+                  label: workflowLanguage.t(
+                    'platform.screen.WorkflowWorkbenchView.all-business-modules',
+                    '全部业务模块',
+                  ),
+                },
+                {
+                  value: 'include',
+                  label: workflowLanguage.t(
+                    'platform.screen.WorkflowWorkbenchView.specified-business-modules',
+                    '指定业务模块',
+                  ),
+                },
+              ]" /></label
+          ><label class="workflow-field" v-if="policyDraft.moduleScopeType === 'include'"
+            >{{ workflowLanguage.t('platform.screen.WorkflowWorkbenchView.business-module', '业务模块')
+            }}<UiSelect
+              v-model:value="policyDraft.moduleAliases"
+              :disabled="delegationBusy"
+              :options="moduleOptions"
+              mode="multiple"
+              show-search /></label
+          ><UiCheckbox v-model:checked="policyDraft.principalCanProcess" :disabled="delegationBusy">{{
+            workflowLanguage.t(
+              'platform.screen.WorkflowWorkbenchView.retain-my-processing-permission',
+              '保留本人办理权限',
+            )
+          }}</UiCheckbox>
+        </div>
+        <p>
+          {{
+            workflowLanguage.t(
+              'platform.screen.WorkflowWorkbenchView.rules-affect-new-tasks-assigned-tasks-retain',
+              '规则仅影响后续新任务，已分派任务保留原人员与权限快照。',
+            )
+          }}
+        </p>
+        <h3>
+          {{
+            workflowLanguage.t(
+              'platform.screen.WorkflowWorkbenchView.existing-delegation-rules',
+              '现有委托规则',
+            )
+          }}
+        </h3>
+        <div v-for="policy in policies" :key="policy.id" class="policy-row">
+          <strong
+            >{{ policy.title }} ·
+            {{
+              policy.enabled
+                ? workflowLanguage.t('platform.screen.WorkflowWorkbenchView.enabled', '启用')
+                : workflowLanguage.t('platform.screen.WorkflowWorkbenchView.disabled', '停用')
+            }}</strong
           ><RecordPicker
-            v-model:value="policyDraft.delegateUserId"
-            :context="accountContext"
+            :value="policy.delegateUserId"
+            :context="context"
             :load-page="accountPage"
             mode="list"
             :title-of="pickerTitle"
-            :disabled="delegationBusy" /></label
-        ><label class="workflow-field"
-          >{{ workflowLanguage.t('platform.screen.WorkflowWorkbenchView.applicable-scope', '适用范围')
-          }}<UiSelect
-            v-model:value="policyDraft.moduleScopeType"
-            :disabled="delegationBusy"
-            :allow-clear="false"
-            :options="[
-              {
-                value: 'all',
-                label: workflowLanguage.t(
+            disabled
+          /><span>{{
+            policy.moduleScopeType === 'all'
+              ? workflowLanguage.t(
                   'platform.screen.WorkflowWorkbenchView.all-business-modules',
                   '全部业务模块',
-                ),
-              },
-              {
-                value: 'include',
-                label: workflowLanguage.t(
-                  'platform.screen.WorkflowWorkbenchView.specified-business-modules',
-                  '指定业务模块',
-                ),
-              },
-            ]" /></label
-        ><label class="workflow-field" v-if="policyDraft.moduleScopeType === 'include'"
-          >{{ workflowLanguage.t('platform.screen.WorkflowWorkbenchView.business-module', '业务模块')
-          }}<UiSelect
-            v-model:value="policyDraft.moduleAliases"
-            :disabled="delegationBusy"
-            :options="moduleOptions"
-            mode="multiple"
-            show-search /></label
-        ><UiCheckbox v-model:checked="policyDraft.principalCanProcess" :disabled="delegationBusy">{{
-          workflowLanguage.t(
-            'platform.screen.WorkflowWorkbenchView.retain-my-processing-permission',
-            '保留本人办理权限',
-          )
-        }}</UiCheckbox>
-      </div>
-      <p>
-        {{
-          workflowLanguage.t(
-            'platform.screen.WorkflowWorkbenchView.rules-affect-new-tasks-assigned-tasks-retain',
-            '规则仅影响后续新任务，已分派任务保留原人员与权限快照。',
-          )
-        }}
-      </p>
-      <h3>
-        {{
-          workflowLanguage.t(
-            'platform.screen.WorkflowWorkbenchView.existing-delegation-rules',
-            '现有委托规则',
-          )
-        }}
-      </h3>
-      <div v-for="policy in policies" :key="policy.id" class="policy-row">
-        <strong
-          >{{ policy.title }} ·
-          {{
-            policy.enabled
-              ? workflowLanguage.t('platform.screen.WorkflowWorkbenchView.enabled', '启用')
-              : workflowLanguage.t('platform.screen.WorkflowWorkbenchView.disabled', '停用')
-          }}</strong
-        ><RecordPicker
-          :value="policy.delegateUserId"
-          :context="accountContext"
-          :load-page="accountPage"
-          mode="list"
-          :title-of="pickerTitle"
-          disabled
-        /><span>{{
-          policy.moduleScopeType === 'all'
-            ? workflowLanguage.t('platform.screen.WorkflowWorkbenchView.all-business-modules', '全部业务模块')
-            : policy.moduleAliases?.map((alias) => moduleLabels[alias] ?? alias).join('、')
-        }}</span>
-        <div>
-          <UiButton :disabled="delegationBusy" @click="editPolicy(policy)">{{
-            workflowLanguage.t('platform.screen.WorkflowWorkbenchView.edit-rule', '编辑规则')
-          }}</UiButton
-          ><UiButton :disabled="delegationBusy" @click="togglePolicy(policy)">{{
-            policy.enabled
-              ? workflowLanguage.t('platform.screen.WorkflowWorkbenchView.disable-rule', '停用规则')
-              : workflowLanguage.t('platform.screen.WorkflowWorkbenchView.enable-rule', '启用规则')
-          }}</UiButton>
+                )
+              : policy.moduleAliases?.map((alias) => moduleLabels[alias] ?? alias).join('、')
+          }}</span>
+          <div>
+            <UiButton :disabled="delegationBusy" @click="editPolicy(policy)">{{
+              workflowLanguage.t('platform.screen.WorkflowWorkbenchView.edit-rule', '编辑规则')
+            }}</UiButton
+            ><UiButton :disabled="delegationBusy" @click="togglePolicy(policy)">{{
+              policy.enabled
+                ? workflowLanguage.t('platform.screen.WorkflowWorkbenchView.disable-rule', '停用规则')
+                : workflowLanguage.t('platform.screen.WorkflowWorkbenchView.enable-rule', '启用规则')
+            }}</UiButton>
+          </div>
         </div>
-      </div>
-      <template #operation
-        ><UiButton type="primary" :loading="delegationBusy" @click="savePolicy">{{
-          workflowLanguage.t('platform.screen.WorkflowWorkbenchView.save-delegation-rule', '保存委托规则')
-        }}</UiButton
-        ><UiButton :disabled="delegationBusy" @click="startNewPolicy">{{
-          workflowLanguage.t('platform.screen.WorkflowWorkbenchView.new-rule', '新建规则')
-        }}</UiButton></template
-      >
+      </template>
+      <template #operation>
+        <template v-if="delegationAvailable">
+          <UiButton type="primary" :loading="delegationBusy" @click="savePolicy">{{
+            workflowLanguage.t('platform.screen.WorkflowWorkbenchView.save-delegation-rule', '保存委托规则')
+          }}</UiButton>
+          <UiButton :disabled="delegationBusy" @click="startNewPolicy">{{
+            workflowLanguage.t('platform.screen.WorkflowWorkbenchView.new-rule', '新建规则')
+          }}</UiButton>
+        </template>
+      </template>
     </RecordDetailDrawer>
   </section>
 </template>

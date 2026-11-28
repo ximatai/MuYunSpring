@@ -1,9 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, isRef, ref, shallowRef, type Ref } from 'vue';
 import ModulePageHost from '@/dynamic-page-runtime/ModulePageHost.vue';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
-import { configureModuleContext, createHttpClient } from '@muyun/web-core';
+import {
+  configureModuleContext,
+  createHttpClient,
+  provideModuleContextConfig,
+  type HttpClient,
+} from '@muyun/web-core';
 import type { CurrentUser } from '@muyun/web-contracts';
 
 const descriptor = {
@@ -129,11 +134,17 @@ function runtime(
   };
 }
 
-function render(currentUser: CurrentUser) {
+function render(currentUser: CurrentUser | Ref<CurrentUser | undefined>, transport?: Ref<HttpClient>) {
   return mount(
     defineComponent({
       setup: () => {
-        provideCurrentUserContext(ref(currentUser));
+        provideCurrentUserContext(isRef(currentUser) ? currentUser : ref(currentUser));
+        if (transport)
+          provideModuleContextConfig({
+            get http() {
+              return transport.value;
+            },
+          });
         return () => h(ModulePageHost, { descriptor });
       },
     }),
@@ -341,6 +352,73 @@ describe('ModulePageHost tenant scope', () => {
     expect(otherUser.findComponent(tenantExplorerStub).props('selectedId')).toBeUndefined();
     otherUser.unmount();
   });
+
+  it.each(['identity', 'transport'] as const)(
+    'revokes a selected system scope and its pending requests on %s change even while editing',
+    async (change) => {
+      const requests: Request[] = [];
+      let finishOld!: (response: Response) => void;
+      globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        requests.push(request);
+        if (request.url.endsWith('/platform.module/crm.customer/context'))
+          return Response.json(runtime('LIST_DETAIL_CARD', [{ actionCode: 'create', authorized: true }]));
+        if (request.url.endsWith('/platform.module/iam.tenant/reference-context'))
+          return Response.json({ moduleAlias: 'iam.tenant', capabilities: [], actions: [] });
+        if (request.url.endsWith('/crm.customer/query'))
+          return new Promise<Response>((resolve) => {
+            finishOld = resolve;
+          });
+        throw new Error(`Unexpected request: ${request.url}`);
+      };
+      const user = ref<CurrentUser | undefined>({ userId: 'system-a', system: true });
+      const http = shallowRef<HttpClient>(createHttpClient({ baseUrl: 'http://api.local', token: 'first' }));
+      const wrapper = render(user, http);
+      try {
+        await flushPromises();
+        const oldExplorer = wrapper.getComponent(tenantExplorerStub);
+        const oldDirectory = oldExplorer.props('context');
+        oldExplorer.vm.$emit('select', { id: 'tenant-a', title: '甲租户' });
+        await flushPromises();
+        const oldList = wrapper.getComponent(listStub);
+        const oldBusiness = oldList.props('context');
+        const pending = expect(oldBusiness.crud.query()).rejects.toMatchObject({ name: 'AbortError' });
+        const request = requests.find((item) => item.url.endsWith('/crm.customer/query'))!;
+        expect(request.headers.get('X-MuYun-Tenant-Id')).toBe('tenant-a');
+        oldList.vm.$emit('action', { key: 'create', actionCode: 'create' });
+        await flushPromises();
+        expect(wrapper.getComponent(tenantExplorerStub).props('disabled')).toBe(true);
+
+        if (change === 'identity') user.value = { userId: 'system-b', system: true };
+        else http.value = createHttpClient({ baseUrl: 'http://api.local', token: 'second' });
+        await flushPromises();
+
+        const explorer = wrapper.getComponent(tenantExplorerStub);
+        expect(explorer.props('context')).not.toBe(oldDirectory);
+        expect(explorer.props('selectedId')).toBeUndefined();
+        expect(explorer.props('disabled')).toBe(false);
+        expect(wrapper.getComponent(listStub).props('ready')).toBe(false);
+        expect(request.signal.aborted).toBe(true);
+        await expect(oldBusiness.crud.query()).rejects.toMatchObject({ name: 'AbortError' });
+        await expect(
+          oldDirectory.http.request({ method: 'POST', path: '/iam.tenant/navigator/reference/query' }),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+        finishOld(Response.json({ records: [{ id: 'stale' }] }));
+        await pending;
+        expect(requests.filter((item) => item.url.endsWith('/crm.customer/query'))).toHaveLength(1);
+
+        explorer.vm.$emit('select', { id: 'tenant-b', title: '乙租户' });
+        await flushPromises();
+        expect(wrapper.getComponent(tenantExplorerStub).props('selectedId')).toBe('tenant-b');
+        expect(wrapper.getComponent(listStub).props('ready')).toBe(true);
+        expect(requests.at(-1)?.headers.get('X-MuYun-Tenant-Id')).toBe('tenant-b');
+        if (change === 'transport')
+          expect(requests.at(-1)?.headers.get('Authorization')).toBe('Bearer second');
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
 
   it('does not replace an editing tenant session and allows the next selection after cancel', async () => {
     globalThis.fetch = async (input) => {

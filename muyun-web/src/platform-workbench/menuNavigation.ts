@@ -20,6 +20,8 @@ export interface PageDescriptorResolveOptions {
   title?: string;
   platformRoutePrefixes?: string[];
   businessRoutePrefixes?: string[];
+  /** Exact application-owned menu paths and their authorized module aliases. */
+  businessMenuRoutes?: Readonly<Record<string, string>>;
   /** Registered module routes for framework-owned static business pages. */
   businessModuleRoutes?: Record<string, string>;
   /** Semantic overrides in the canonical dynamic module route catalog. */
@@ -34,6 +36,7 @@ export interface PageDescriptorUrlParseOptions {
   title?: string;
   platformRoutePrefixes?: string[];
   businessRoutePrefixes?: string[];
+  businessMenuRoutes?: Readonly<Record<string, string>>;
   businessRouteLayouts?: Record<string, PageLayoutMode>;
   dynamicModuleRoutes?: Record<string, string>;
 }
@@ -82,6 +85,7 @@ export function getMenuNavigationTarget(menu: MenuRecord): MenuNavigationTarget 
       menuType: 'route',
       openMode: menu.openMode,
       route: menu.route,
+      ...(menu.routeOverride ? { routeOverride: true } : {}),
       moduleAlias: menu.moduleAlias,
       entryParamsJson: menu.entryParamsJson,
     };
@@ -109,6 +113,59 @@ export function isTabMenuTarget(target: MenuNavigationTarget): boolean {
 
 export function isWindowMenuTarget(target: MenuNavigationTarget): boolean {
   return target.openMode === 'window';
+}
+
+/** Checks the host registration required by a menu-specific route. */
+export function canResolveMenuNavigationTarget(
+  target: MenuNavigationTarget | ModuleNavigationTarget,
+  options: PageDescriptorResolveOptions = {},
+  menus: MenuTreeNode[] = [],
+): boolean {
+  if (target.menuType !== 'route') return true;
+  const registeredModule = options.businessMenuRoutes?.[target.route];
+  if (registeredModule === undefined) return !target.routeOverride;
+  return (
+    registeredModule === target.moduleAlias &&
+    !registeredBusinessMenuRouteConflicts(menus, target.route, options)
+  );
+}
+
+export function registeredBusinessMenuRouteConflicts(
+  menus: MenuTreeNode[],
+  pathname: string,
+  options: PageDescriptorResolveOptions,
+): boolean {
+  const registeredModule = options.businessMenuRoutes?.[pathname];
+  if (registeredModule === undefined) return false;
+  return (
+    pathname === '/' ||
+    pathname === '/login' ||
+    pathname === '/_platform' ||
+    pathname.startsWith('/_platform/') ||
+    pathname === '/openapi' ||
+    pathname.startsWith('/openapi/') ||
+    options.dynamicModuleRoutes?.[pathname] !== undefined ||
+    Object.values(options.businessModuleRoutes ?? {}).includes(pathname) ||
+    dynamicModuleAliasFromPath(pathname) === registeredModule ||
+    hasCanonicalModuleMenuAt(menus, pathname, options)
+  );
+}
+
+export function hasCanonicalModuleMenuAt(
+  menus: MenuTreeNode[],
+  pathname: string,
+  options: PageDescriptorResolveOptions,
+): boolean {
+  const moduleAlias = dynamicModuleAliasFromPath(pathname, options);
+  if (!moduleAlias) return false;
+  function hasStandardMenu(nodes: MenuTreeNode[]): boolean {
+    return nodes.some(
+      ({ record, children }) =>
+        (record.moduleAlias === moduleAlias && getMenuNavigationTarget(record)?.menuType === 'module') ||
+        hasStandardMenu(children),
+    );
+  }
+  return hasStandardMenu(menus);
 }
 
 export function resolvePageDescriptor(
@@ -155,12 +212,20 @@ export function resolvePageDescriptor(
   }
 
   if (target.menuType === 'route') {
-    const dynamicModuleAlias = !isBusinessRoutePath(target.route, options)
-      ? (options.dynamicModuleRoutes?.[target.route] ??
-        (target.moduleAlias && target.route === canonicalDynamicModulePath(target.moduleAlias, options)
-          ? target.moduleAlias
-          : undefined))
-      : undefined;
+    if (!canResolveMenuNavigationTarget(target, options)) {
+      throw new Error(
+        `Menu ${target.menuId} requires route ${target.route} registered for ${target.moduleAlias}`,
+      );
+    }
+    const registeredModule = options.businessMenuRoutes?.[target.route];
+    const registeredBusinessMenuRoute = registeredModule !== undefined;
+    const dynamicModuleAlias =
+      !target.routeOverride && !registeredBusinessMenuRoute && !isBusinessRoutePath(target.route, options)
+        ? (options.dynamicModuleRoutes?.[target.route] ??
+          (target.moduleAlias && target.route === canonicalDynamicModulePath(target.moduleAlias, options)
+            ? target.moduleAlias
+            : undefined))
+        : undefined;
     if (dynamicModuleAlias) {
       return {
         pageType: 'dynamic-module',
@@ -179,7 +244,11 @@ export function resolvePageDescriptor(
       };
     }
     const routeTarget = routeTargetOf(target.route, target.query, target.moduleAlias);
-    const pageType = isBusinessRouteTarget(routeTarget, options) ? 'business-route' : 'platform-route';
+    const isBusinessRoute = registeredBusinessMenuRoute
+      ? registeredModule === target.moduleAlias
+      : isBusinessRouteTarget(routeTarget, options);
+    const pageType = isBusinessRoute ? 'business-route' : 'platform-route';
+    if (registeredBusinessMenuRoute && isBusinessRoute) routeTarget.addressByMenu = true;
     const descriptorBase = {
       openMode: 'workbench-route' as const,
       title: options.title,
@@ -284,20 +353,23 @@ function createPageInstanceKey(): string {
   return `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function findFirstNavigationMenu(nodes: MenuTreeNode[]): MenuRecord | undefined {
-  for (const node of nodes) {
-    const target = getMenuNavigationTarget(node.record);
-    if (target && isTabMenuTarget(target)) {
-      return node.record;
-    }
+export function findFirstNavigationMenu(
+  nodes: MenuTreeNode[],
+  options: PageDescriptorResolveOptions = {},
+): MenuRecord | undefined {
+  function find(siblings: MenuTreeNode[]): MenuRecord | undefined {
+    for (const node of siblings) {
+      const target = getMenuNavigationTarget(node.record);
+      if (target && isTabMenuTarget(target) && canResolveMenuNavigationTarget(target, options, nodes)) {
+        return node.record;
+      }
 
-    const childMenu: MenuRecord | undefined = findFirstNavigationMenu(node.children);
-    if (childMenu) {
-      return childMenu;
+      const childMenu = find(node.children);
+      if (childMenu) return childMenu;
     }
+    return undefined;
   }
-
-  return undefined;
+  return find(nodes);
 }
 
 export function tabKeyOf(descriptor: PageDescriptor): string {
@@ -343,7 +415,8 @@ export function pageInstanceKeyOf(descriptor: PageDescriptor): string | undefine
  * Serializes a descriptor to its public address.
  *
  * Dynamic module addresses are always derived from the canonical route catalog.
- * Workbench instance state and menu identity remain internal state, never URL state.
+ * Registered business menu routes carry the menu id so sibling entries can share a path.
+ * Workbench instance markers and menu parameters stay internal.
  */
 export function pageDescriptorToUrl(
   descriptor: PageDescriptor,
@@ -353,6 +426,9 @@ export function pageDescriptorToUrl(
     if (descriptor.target.route) {
       return appendQuery(descriptor.target.route, {
         ...publicAddressParams(descriptor.target.query ?? descriptor.params),
+        ...(descriptor.target.addressByMenu && descriptor.menuId
+          ? { [WORKBENCH_PUBLIC_MENU_ID_QUERY_KEY]: descriptor.menuId }
+          : {}),
       });
     }
 
@@ -437,8 +513,9 @@ export function pageDescriptorFromUrl(
   }
 
   const registeredWorkspaceView = registeredWorkspaceViewAt(path, query);
+  const registeredBusinessMenuRoute = options.businessMenuRoutes?.[path] !== undefined;
   const dynamicModuleAlias =
-    !registeredWorkspaceView && !isBusinessRoutePath(path, options)
+    !registeredWorkspaceView && !registeredBusinessMenuRoute && !isBusinessRoutePath(path, options)
       ? dynamicModuleAliasFromPath(path, options)
       : undefined;
   if (dynamicModuleAlias) {
@@ -556,9 +633,22 @@ export function pageDescriptorFromUrl(
   }
 
   const pageType =
-    registeredWorkspaceView || isBusinessRoutePath(path, options) ? 'business-route' : 'platform-route';
-  const menuId = workbenchQueryValue(query, WORKBENCH_MENU_ID_QUERY_KEY);
+    registeredWorkspaceView || registeredBusinessMenuRoute || isBusinessRoutePath(path, options)
+      ? 'business-route'
+      : 'platform-route';
+  const menuId = registeredBusinessMenuRoute
+    ? workbenchQueryValue(query, WORKBENCH_PUBLIC_MENU_ID_QUERY_KEY, WORKBENCH_MENU_ID_QUERY_KEY)
+    : workbenchQueryValue(query, WORKBENCH_MENU_ID_QUERY_KEY);
   const routeQuery = withoutKeys(query, [
+    ...(registeredBusinessMenuRoute
+      ? [
+          WORKBENCH_PUBLIC_MENU_ID_QUERY_KEY,
+          ...legacyWorkbenchQueryKeys,
+          'moduleAlias',
+          'uiConfigId',
+          'queryTemplateId',
+        ]
+      : []),
     WORKBENCH_ENTRY_PARAMS_QUERY_KEY,
     WORKBENCH_MENU_ID_QUERY_KEY,
     LEGACY_WORKBENCH_TITLE_QUERY_KEY,
@@ -573,7 +663,9 @@ export function pageDescriptorFromUrl(
       query: routeQuery,
     },
     params: routeQuery,
-    entryParamsJson: workbenchQueryValue(query, WORKBENCH_ENTRY_PARAMS_QUERY_KEY),
+    entryParamsJson: registeredBusinessMenuRoute
+      ? undefined
+      : workbenchQueryValue(query, WORKBENCH_ENTRY_PARAMS_QUERY_KEY),
     tabPolicy: menuId
       ? { identity: 'by-menu' as const, closable: true, cacheable: true }
       : { identity: 'by-target' as const, closable: true, cacheable: true },

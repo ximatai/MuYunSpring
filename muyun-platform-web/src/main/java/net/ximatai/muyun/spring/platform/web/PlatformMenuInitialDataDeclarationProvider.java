@@ -8,6 +8,7 @@ import net.ximatai.muyun.spring.platform.menu.Menu;
 import net.ximatai.muyun.spring.platform.menu.MenuPageMode;
 import net.ximatai.muyun.spring.platform.menu.MenuSchemeService;
 import net.ximatai.muyun.spring.platform.menu.MenuService;
+import net.ximatai.muyun.spring.platform.module.ModuleEntryType;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.annotation.AnnotationUtils;
@@ -88,6 +89,14 @@ public class PlatformMenuInitialDataDeclarationProvider implements InitialDataDe
         String route = redirectsToCanonicalModule ? "" : module.route().trim();
         String externalUrl = redirectsToCanonicalModule ? "" : module.externalUrl().trim();
         validateModuleEntry(module, route, externalUrl);
+        desired.setModuleAlias(targetModuleAlias);
+        if (!menu.route().isBlank()) {
+            var targetType = menuService.navigationEntryType(desired);
+            if (!route.isBlank() || !externalUrl.isBlank()
+                    || targetType != null && targetType != ModuleEntryType.MODULE)
+                throw new IllegalStateException("@PlatformMenu route requires a standard target module: " + menuId);
+            route = menu.route().trim();
+        }
         if ((!route.isBlank() || !externalUrl.isBlank())
                 && (!menu.defaultUiConfigId().isBlank() || !menu.defaultQueryTemplateId().isBlank()))
             throw new IllegalStateException("Default UI/query configuration requires a standard module entry: " + menuId);
@@ -96,7 +105,6 @@ public class PlatformMenuInitialDataDeclarationProvider implements InitialDataDe
         desired.setOpenMode(menu.openMode());
         desired.setParentId(menu.parent());
         desired.setTitle(menu.title().isBlank() ? module.title() : menu.title().trim());
-        desired.setModuleAlias(targetModuleAlias);
         desired.setSystemManaged(Boolean.TRUE);
         desired.setRoute(route.isBlank() ? null : route);
         desired.setExternalUrl(externalUrl.isBlank() ? null : externalUrl);

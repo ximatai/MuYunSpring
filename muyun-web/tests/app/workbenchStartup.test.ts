@@ -15,7 +15,13 @@ import {
   restoreWorkbenchStartupStateFromUrl,
   updateLockedMenuTabs,
 } from '@/app/workbenchStartup.ts';
-import { createMenuTab, getMenuNavigationTarget } from '@/platform-workbench/menuNavigation.ts';
+import {
+  createMenuTab,
+  findFirstNavigationMenu,
+  getMenuNavigationTarget,
+  pageDescriptorToUrl,
+  resolvePageDescriptor,
+} from '@/platform-workbench/menuNavigation.ts';
 import { presentWorkbenchRealtimeStatus } from '@/platform-workbench/realtimeStatus.ts';
 import {
   configureWorkspaceViewContributions,
@@ -847,6 +853,164 @@ it('restoreWorkbenchStartupStateFromUrl ignores explicit menu id when target doe
   assert.equal(restored.tabs?.[0]?.target?.menuId, 'metadata');
 });
 
+const todoMenuRoutes = { businessMenuRoutes: { '/app/todo': 'demo.todo_item' } };
+const todoMenuNodes: MenuTreeNode[] = [
+  {
+    record: {
+      id: 'todo-board',
+      schemeId: 'default',
+      title: '待办事项',
+      openMode: 'tab',
+      entryType: 'route',
+      routeOverride: true,
+      route: '/app/todo',
+      moduleAlias: 'demo.todo_item',
+      entryParamsJson: '{"view":"todo-board"}',
+    },
+    children: [],
+  },
+  {
+    record: {
+      id: 'todo-management',
+      schemeId: 'default',
+      title: '待办管理',
+      openMode: 'tab',
+      entryType: 'module',
+      moduleAlias: 'demo.todo_item',
+    },
+    children: [],
+  },
+];
+
+it.each([undefined, 'demo.other_item'])(
+  'requires an exact route registration to launch or restore a menu override (%s)',
+  async (registeredModule) => {
+    const options = {
+      businessRoutePrefixes: ['/app'],
+      businessMenuRoutes: registeredModule ? { '/app/todo': registeredModule } : undefined,
+    };
+    const board = todoMenuNodes[0]!.record;
+    const target = getMenuNavigationTarget(board)!;
+    const tab = createMenuTab(board, target, todoMenuRoutes);
+    assert.throws(
+      () => resolvePageDescriptor(target, options),
+      /requires route \/app\/todo registered for demo.todo_item/,
+    );
+    assert.throws(() => createMenuTab(board, target, options), /requires route/);
+    assert.equal(findFirstNavigationMenu(todoMenuNodes, options)?.id, 'todo-management');
+    assert.deepEqual(restoreLockedWorkbenchTabs([tab], todoMenuNodes, options), []);
+    assert.deepEqual(restoreSessionWorkbenchTabs([tab], todoMenuNodes, options), []);
+    const state = await loadWorkbenchStartupState(
+      {
+        sessionClient: { current: async () => currentUser },
+        menuClient: { mine: async () => ({ records: todoMenuNodes }) },
+      },
+      options,
+    );
+    assert.equal(state.activeTabKey, 'menu:todo-management');
+  },
+);
+
+it('continues using business-route prefixes for a native route menu', () => {
+  const native = { ...todoMenuNodes[0]!.record, routeOverride: false };
+  const options = { businessRoutePrefixes: ['/app'] };
+  const target = getMenuNavigationTarget(native)!;
+  const tab = createMenuTab(native, target, options);
+  assert.equal(tab.pageDescriptor?.pageType, 'business-route');
+  assert.equal(tab.fullPath, '/app/todo');
+});
+
+it('keeps standard management and an application route for the same module separately addressable', () => {
+  const [board, standard] = todoMenuNodes.map(({ record }) =>
+    createMenuTab(record, getMenuNavigationTarget(record)!, todoMenuRoutes),
+  );
+  assert.equal(board?.key, 'menu:todo-board');
+  assert.equal(board?.fullPath, '/app/todo?menu=todo-board');
+  assert.equal(standard?.key, 'menu:todo-management');
+  assert.equal(standard?.fullPath, '/demo/todo-item');
+  const startup = { session: { currentUser }, menus: todoMenuNodes, tabs: [] };
+  const first = restoreWorkbenchStartupStateFromUrl(startup, '/app/todo', todoMenuRoutes);
+  assert.equal(first.activeTabKey, board?.key);
+  assert.equal(first.tabs?.[0]?.pageDescriptor?.pageType, 'business-route');
+  assert.equal(first.tabs?.[0]?.pageDescriptor?.target.moduleAlias, 'demo.todo_item');
+  const second = restoreWorkbenchStartupStateFromUrl(first, standard!.fullPath!, todoMenuRoutes);
+  assert.equal(second.activeTabKey, standard?.key);
+  assert.equal(second.tabs?.[1]?.pageDescriptor?.pageType, 'dynamic-module');
+  const restored = restoreWorkbenchStartupStateFromUrl(second, board!.fullPath!, todoMenuRoutes);
+  assert.equal(restored.activeTabKey, board?.key);
+  assert.equal(restored.tabs?.length, 2);
+  assert.equal(restored.tabs?.[0]?.instanceKey, first.tabs?.[0]?.instanceKey);
+  assert.equal(activeTabUrlOf(restored), board?.fullPath);
+  assert.equal(pageDescriptorToUrl(restored.tabs![0]!.pageDescriptor!), '/app/todo?menu=todo-board');
+  const locked = restoreLockedWorkbenchTabs([board!], todoMenuNodes, todoMenuRoutes);
+  assert.equal(arrangeLockedMenuTabs(restored.tabs ?? [], locked)[0]?.fullPath, '/app/todo?menu=todo-board');
+});
+
+it('disambiguates a shared application path only with a matching visible menu identity', () => {
+  const [board, standard] = todoMenuNodes;
+  const archive = {
+    record: { ...board!.record, id: 'archive', entryParamsJson: '{"view":"archive"}' },
+    children: [],
+  };
+  const state = { session: { currentUser }, menus: [board!, standard!, archive], tabs: [] };
+  assert.strictEqual(restoreWorkbenchStartupStateFromUrl(state, '/app/todo', todoMenuRoutes), state);
+  const restored = restoreWorkbenchStartupStateFromUrl(
+    state,
+    '/app/todo?menu=archive&entryParamsJson=forged&_muyunEntryParams=forged&moduleAlias=iam.user&filter=recent',
+    todoMenuRoutes,
+  );
+  assert.equal(restored.activeTabKey, 'menu:archive');
+  const descriptor = restored.tabs?.[0]?.pageDescriptor;
+  assert.equal(descriptor?.entryParamsJson, '{"view":"archive"}');
+  assert.equal(descriptor?.target.moduleAlias, 'demo.todo_item');
+  assert.equal(descriptor?.params?.filter, 'recent');
+  assert.notProperty(descriptor?.params, 'moduleAlias');
+  const refreshed = { ...state, menus: [board!, standard!] };
+  assert.strictEqual(
+    restoreWorkbenchStartupStateFromUrl(refreshed, '/app/todo?menu=archive', todoMenuRoutes),
+    refreshed,
+  );
+  assert.deepEqual(restoreSessionWorkbenchTabs(restored.tabs ?? [], refreshed.menus, todoMenuRoutes), []);
+  const revoked = { ...state, menus: [standard!] };
+  assert.strictEqual(restoreWorkbenchStartupStateFromUrl(revoked, '/app/todo', todoMenuRoutes), revoked);
+});
+
+it.each(['demo.todo_item', 'demo.dashboard'])(
+  'keeps a canonical module address when an application registration claims it (%s)',
+  async (registeredModule) => {
+    const [board, standard] = todoMenuNodes;
+    const conflicting = {
+      record: { ...board!.record, route: '/demo/todo-item', moduleAlias: registeredModule },
+      children: [],
+    };
+    const menus = [
+      { record: { id: 'group', title: 'Group', schemeId: 'default' }, children: [conflicting] },
+      standard!,
+    ];
+    const state = { session: { currentUser }, menus, tabs: [] };
+    const options = {
+      businessMenuRoutes: { '/demo/todo-item': registeredModule },
+      businessRoutePrefixes: ['/demo'],
+    };
+    const restored = restoreWorkbenchStartupStateFromUrl(state, '/demo/todo-item?menu=todo-board', options);
+    assert.equal(restored.activeTabKey, 'menu:todo-management');
+    assert.equal(restored.tabs?.[0]?.pageDescriptor?.pageType, 'dynamic-module');
+    assert.equal(activeTabUrlOf(restored), '/demo/todo-item');
+
+    assert.equal(findFirstNavigationMenu(menus, options)?.id, 'todo-management');
+    const startup = await loadWorkbenchStartupState(
+      {
+        sessionClient: { current: async () => currentUser },
+        menuClient: { mine: async () => ({ records: menus }) },
+      },
+      options,
+    );
+    assert.equal(startup.activeTabKey, 'menu:todo-management');
+    assert.equal(activeTabUrlOf(startup), '/demo/todo-item');
+    assert.equal(restoreWorkbenchStartupStateFromUrl(startup, '/', options), startup);
+  },
+);
+
 it('activeTabUrlOf returns undefined when no active tab remains', () => {
   assert.equal(
     activeTabUrlOf({
@@ -1005,10 +1169,15 @@ it('restoreWorkbenchStartupStateFromUrl creates direct tab when URL has no menu 
     tabs: [],
   };
 
-  const restored = restoreWorkbenchStartupStateFromUrl(state, '/crm/customer/list?status=active');
+  const restored = restoreWorkbenchStartupStateFromUrl(
+    state,
+    '/crm/customer/list?status=active&_muyunMenuId=missing&_muyunEntryParams=forged',
+  );
 
   assert.equal(restored.activeTabKey, 'platform-route:/crm/customer/list');
   assert.equal(restored.tabs?.[0]?.target, undefined);
+  assert.equal(restored.tabs?.[0]?.pageDescriptor?.menuId, undefined);
+  assert.equal(restored.tabs?.[0]?.pageDescriptor?.entryParamsJson, undefined);
   assert.equal(platformRouteTargetOf(restored.tabs?.[0]).route, '/crm/customer/list');
 });
 
@@ -1142,9 +1311,9 @@ it('restoreWorkbenchStartupStateFromUrl does not restore window menus as workben
     '/_platform/external?_muyunMenuId=external-bi&_muyunTitle=External%20BI&mode=new-window&url=https%3A%2F%2Fbi.example.com%2Freport',
   );
 
-  assert.equal(restored.activeTabKey, 'menu:external-bi');
+  assert.equal(restored.activeTabKey, 'external-link:https://bi.example.com/report');
   assert.equal(restored.tabs?.[0]?.target, undefined);
-  assert.equal(restored.tabs?.[0]?.pageDescriptor?.menuId, 'external-bi');
+  assert.equal(restored.tabs?.[0]?.pageDescriptor?.menuId, undefined);
   assert.equal(restored.tabs?.[0]?.pageDescriptor?.openMode, 'new-window');
 });
 

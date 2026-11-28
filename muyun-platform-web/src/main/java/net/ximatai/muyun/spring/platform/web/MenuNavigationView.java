@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.platform.web;
 import net.ximatai.muyun.spring.platform.menu.Menu;
 import net.ximatai.muyun.spring.platform.menu.MenuOpenMode;
 import net.ximatai.muyun.spring.platform.menu.MenuPageMode;
+import net.ximatai.muyun.spring.platform.menu.MenuService;
 import net.ximatai.muyun.spring.platform.module.ModuleEntryType;
 
 import java.time.Instant;
@@ -11,8 +12,8 @@ import java.time.Instant;
  * Read-only menu payload used by the workbench navigation endpoint.
  *
  * <p>The menu table deliberately stores target fields rather than a second, duplicated entry type.
- * This projection adds the type resolved from the target module so browser clients can safely decide
- * whether the target is a dynamic module, an internal route, or an external link.</p>
+ * This projection resolves the menu's effective delivery type from its target module
+ * and any menu-specific route.</p>
  */
 public record MenuNavigationView(
         String id,
@@ -39,9 +40,14 @@ public record MenuNavigationView(
         String defaultQueryTemplateId,
         String entryParamsJson,
         ModuleEntryType entryType,
+        boolean routeOverride,
         String moduleDescription
 ) {
     public static MenuNavigationView from(Menu menu, ModuleEntryType entryType, String moduleDescription) {
+        return from(menu, new MenuService.NavigationEntry(entryType, false, moduleDescription));
+    }
+
+    public static MenuNavigationView from(Menu menu, MenuService.NavigationEntry entry) {
         return new MenuNavigationView(
                 menu.getId(),
                 menu.getTenantId(),
@@ -66,8 +72,9 @@ public record MenuNavigationView(
                 menu.getDefaultUiConfigId(),
                 menu.getDefaultQueryTemplateId(),
                 menu.getEntryParamsJson(),
-                entryType,
-                moduleDescription
+                entry.entryType(),
+                entry.routeOverride(),
+                entry.moduleDescription()
         );
     }
 }

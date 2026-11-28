@@ -18,6 +18,10 @@ import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.user.UserSessionService;
+import net.ximatai.muyun.spring.iam.role.RoleMenuVisibilityPolicyService;
+import net.ximatai.muyun.spring.iam.role.RoleService;
+import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
+import net.ximatai.muyun.spring.ability.TreeAbility;
 import net.ximatai.muyun.spring.platform.menu.Menu;
 import net.ximatai.muyun.spring.platform.menu.MenuOpenMode;
 import net.ximatai.muyun.spring.platform.menu.MenuScheme;
@@ -25,6 +29,9 @@ import net.ximatai.muyun.spring.platform.menu.MenuSchemeService;
 import net.ximatai.muyun.spring.platform.menu.MenuService;
 import net.ximatai.muyun.spring.platform.menu.MenuScopeType;
 import net.ximatai.muyun.spring.platform.module.ModuleEntryType;
+import net.ximatai.muyun.spring.platform.module.PlatformModule;
+import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
+import net.ximatai.muyun.spring.platform.support.TestMemoryDao;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -59,6 +66,66 @@ class MenuWebControllerTest {
     }
 
     @Test
+    void projectsBothDeliveriesThroughTheSameRoleAndTenantMenuPolicy() throws Exception {
+        String alias = "demo.todo_item";
+        var modules = new PlatformModuleService(new TestMemoryDao<PlatformModule>(), event -> {});
+        var schemes = new MenuSchemeService(new TestMemoryDao<MenuScheme>());
+        var roles = mock(RoleService.class);
+        var tenantApplications = mock(TenantApplicationService.class);
+        var menus = new MenuService(new TestMemoryDao<Menu>(), schemes, modules,
+                Optional.of(new RoleMenuVisibilityPolicyService(roles, tenantApplications)));
+        var module = new PlatformModule();
+        module.setAlias(alias);
+        module.setApplicationAlias("demo");
+        module.setTitle("待办事项");
+        modules.insert(module);
+        try (var ignored = TenantContext.use("tenant-a")) {
+            String scheme = schemes.insert(scheme("todo-scheme-a", "default"));
+            Menu board = menu("todo-board", scheme, "待办看板", alias);
+            board.setParentId(TreeAbility.ROOT_ID);
+            board.setSortOrder(1);
+            board.setRoute("/app/todo");
+            board.setEntryParamsJson("{\"view\":\"board\"}");
+            menus.insert(board);
+            Menu standard = menu("todo-standard", scheme, "待办管理", alias);
+            standard.setParentId(TreeAbility.ROOT_ID);
+            standard.setSortOrder(2);
+            menus.insert(standard);
+        }
+        try (var ignored = TenantContext.use("tenant-b")) {
+            schemes.insert(scheme("todo-scheme-b", "default"));
+        }
+        var sessions = mock(UserSessionService.class);
+        when(sessions.currentUser("allowed")).thenReturn(Optional.of(CurrentUser.tenantUser("allowed", "Allowed", "tenant-a")));
+        when(sessions.currentUser("denied")).thenReturn(Optional.of(CurrentUser.tenantUser("denied", "Denied", "tenant-a")));
+        when(sessions.currentUser("other-tenant")).thenReturn(Optional.of(CurrentUser.tenantUser("allowed", "Allowed", "tenant-b")));
+        when(tenantApplications.isModuleAvailable("tenant-a", alias)).thenReturn(true);
+        when(tenantApplications.isModuleAvailable("tenant-b", alias)).thenReturn(true);
+        when(roles.hasActionPermission("allowed", alias, "menu")).thenReturn(true);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new MenuWebController(menus))
+                .setMessageConverters(codeTitleEnumConverter())
+                .addFilters(new CurrentUserWebFilter(new BearerTokenCurrentUserProvider(sessions)))
+                .build();
+
+        mvc.perform(get("/platform.menu/mine").header("Authorization", "Bearer allowed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.records.length()").value(2))
+                .andExpect(jsonPath("$.records[0].record.entryType").value("route"))
+                .andExpect(jsonPath("$.records[0].record.routeOverride").value(true))
+                .andExpect(jsonPath("$.records[0].record.route").value("/app/todo"))
+                .andExpect(jsonPath("$.records[0].record.moduleAlias").value(alias))
+                .andExpect(jsonPath("$.records[0].record.entryParamsJson").value("{\"view\":\"board\"}"))
+                .andExpect(jsonPath("$.records[1].record.entryType").value("module"))
+                .andExpect(jsonPath("$.records[1].record.routeOverride").value(false))
+                .andExpect(jsonPath("$.records[1].record.moduleAlias").value(alias));
+        for (String token : List.of("denied", "other-tenant")) {
+            mvc.perform(get("/platform.menu/mine").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.records").isEmpty());
+        }
+    }
+
+    @Test
     void shouldExposeCurrentUserVisibleMenuTreeWithoutSchemeInput() throws Exception {
         MenuService menuService = mock(MenuService.class);
         MenuWebController controller = new MenuWebController(menuService);
@@ -70,8 +137,9 @@ class MenuWebControllerTest {
         when(menuService.currentUserVisibleRootMenus()).thenReturn(List.of(root));
         when(menuService.visibleChildren("scheme-1", "root-1")).thenReturn(List.of(child));
         when(menuService.visibleChildren("scheme-1", "menu-1")).thenReturn(List.of());
-        when(menuService.navigationEntryType(child)).thenReturn(ModuleEntryType.MODULE);
-        when(menuService.navigationModuleDescription(child)).thenReturn("维护购买方信息");
+        when(menuService.navigationEntry(root)).thenReturn(new MenuService.NavigationEntry(null, false, null));
+        when(menuService.navigationEntry(child)).thenReturn(
+                new MenuService.NavigationEntry(ModuleEntryType.MODULE, false, "维护购买方信息"));
 
         mvc.perform(get("/platform.menu/mine"))
                 .andExpect(status().isOk())
@@ -106,7 +174,8 @@ class MenuWebControllerTest {
             return List.of(child);
         });
         when(menuService.visibleChildren("scheme-1", "menu-1")).thenReturn(List.of());
-        when(menuService.navigationEntryType(child)).thenReturn(ModuleEntryType.MODULE);
+        when(menuService.navigationEntry(root)).thenReturn(new MenuService.NavigationEntry(null, false, null));
+        when(menuService.navigationEntry(child)).thenReturn(new MenuService.NavigationEntry(ModuleEntryType.MODULE, false, null));
 
         mvc.perform(get("/platform.menu/mine")
                         .header("Authorization", "Bearer token-1"))
@@ -318,6 +387,7 @@ class MenuWebControllerTest {
 
     private ObjectMapper codeTitleObjectMapper() {
         return new ObjectMapper()
+                .findAndRegisterModules()
                 .registerModule(new MuYunSpringJacksonConfiguration().codeTitleEnumJacksonModule());
     }
 

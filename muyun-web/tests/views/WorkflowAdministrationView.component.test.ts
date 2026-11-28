@@ -36,7 +36,7 @@ it.each(['refresh', 'query', 'select'])(
   async (transition) => {
     vi.mocked(confirmAction).mockResolvedValue(false);
     const request = vi.fn(async (options: HttpRequestOptions) => {
-      if (options.path.endsWith('/workbench/modules')) return {};
+      if (options.path === '/iam.workflow_workbench/modules') return {};
       if (options.path.endsWith('/instance/query'))
         return {
           records: [
@@ -225,7 +225,7 @@ it('localizes directory and node captions while preserving pending administratio
     },
   };
   const request = vi.fn(async (options: HttpRequestOptions) => {
-    if (options.path.endsWith('/workbench/modules'))
+    if (options.path === '/iam.workflow_workbench/modules')
       return {
         modules: {
           'demo.purchase': { moduleAlias: 'demo.purchase', title: '采购', titleText: directoryText() },

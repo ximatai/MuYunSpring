@@ -155,6 +155,84 @@ class WorkflowTenantReadRepositoryIT extends PlatformPostgresIntegrationTest {
         }
     }
 
+    @Test void workbenchSubmittersMatchBoardParticipationAndTenantScope() {
+        String tenant = "submitter-tenant-" + UUID.randomUUID();
+        String foreignTenant = "foreign-tenant-" + UUID.randomUUID();
+        var direct = fixture(tenant, "zoe", task -> task.setAssigneeId("reviewer"));
+        fixture(tenant, "zoe", task -> task.setAssigneeId("reviewer"));
+        fixture(tenant, "amy", task -> {
+            task.setAssignmentKind(WorkflowAssignmentKind.DELEGATED);
+            task.setDelegatedFromUserId("reviewer");
+            task.setPrincipalCanProcess(true);
+        });
+        fixture(tenant, "bea", task -> {
+            task.setAssignmentKind(WorkflowAssignmentKind.DELEGATED);
+            task.setDelegatedFromUserId("reviewer");
+            task.setPrincipalCanProcess(false);
+        });
+        fixture(tenant, "finished", task -> {
+            task.setTaskStatus(WorkflowTaskStatus.DONE);
+            task.setActualProcessorId("reviewer");
+        });
+        fixture(tenant, "transferred", task -> {
+            task.setTaskStatus(WorkflowTaskStatus.TRANSFERRED);
+            task.setTransferredBy("reviewer");
+        });
+        fixture(tenant, "noticed", task -> {
+            task.setTaskKind(WorkflowTaskKind.NOTICE);
+            task.setAssigneeId("reviewer");
+        });
+        fixture(tenant, "reviewer", task -> {});
+        var foreign = fixture(foreignTenant, "foreign", task -> {
+            task.setTaskStatus(WorkflowTaskStatus.TRANSFERRED);
+            task.setTransferredBy("reviewer");
+        });
+        try (var context = TenantContext.use(tenant)) {
+            var misplaced = new WorkflowTask();
+            misplaced.setInstanceId(foreign.instance().getId());
+            misplaced.setTaskKind(WorkflowTaskKind.APPROVAL);
+            misplaced.setAssigneeId("reviewer");
+            EntityLifecycle.prepareInsert(misplaced, Instant.now());
+            tasks.insert(misplaced);
+
+            assertSubmitters("todo", "amy", "zoe");
+            assertSubmitters("done", "finished", "transferred");
+            assertSubmitters("notice", "noticed");
+            assertSubmitters("tracking", "reviewer");
+            assertSubmitters("delegation", "amy", "bea");
+
+            var secondPage = runtime.workbenchSubmitters("todo", "reviewer", PageRequest.of(2, 1), null, null);
+            assertThat(secondPage.getTotal()).isEqualTo(2);
+            assertThat(secondPage.getRecords()).extracting(WorkflowRuntimeReadFacade.WorkbenchSubmitter::id)
+                    .containsExactly(direct.instance().getStartedBy());
+
+            var selected = runtime.workbenchSubmitters("todo", "reviewer", page, " ZO ",
+                    List.of("zoe", "foreign", "bea"));
+            assertThat(selected.getTotal()).isEqualTo(1);
+            assertThat(selected.getRecords()).extracting(WorkflowRuntimeReadFacade.WorkbenchSubmitter::id)
+                    .containsExactly("zoe");
+        }
+    }
+
+    private void assertSubmitters(String board, String... expected) {
+        var candidates = runtime.workbenchSubmitters(board, "reviewer", page, null, null);
+        var cardSubmitters = runtime.workbenchCards(board, "reviewer", page, WorkflowWorkbenchQueryRequest.empty())
+                .stream().map(WorkflowWorkbenchCard::submitterUserId).distinct().toList();
+        assertThat(candidates.getTotal()).isEqualTo(expected.length);
+        assertThat(candidates.getRecords()).extracting(WorkflowRuntimeReadFacade.WorkbenchSubmitter::id)
+                .containsExactly(expected).containsExactlyInAnyOrderElementsOf(cardSubmitters);
+    }
+
+    private Fixture fixture(String tenant, String submitter, java.util.function.Consumer<WorkflowTask> configureTask) {
+        var fixture = fixture(tenant);
+        fixture.instance().setStartedBy(submitter);
+        instances.updateById(fixture.instance());
+        fixture.task().setAssigneeId("another-reviewer");
+        configureTask.accept(fixture.task());
+        tasks.updateById(fixture.task());
+        return fixture;
+    }
+
     @Test void selectorReadsGlobalAndCallerOwnedConfigurationAndRejectsOtherTenantEvenForSystemAdministrator() {
         var shared = configuration(null, "shared"); var own = configuration("read-tenant-a", "own");
         var foreign = configuration("read-tenant-b", "foreign");

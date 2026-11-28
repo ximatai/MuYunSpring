@@ -217,27 +217,30 @@ public class MenuService extends AbstractAbilityService<Menu> implements
         return TreeAbility.super.children(schemeScope(schemeId), parentId);
     }
 
-    /**
-     * Resolves the entry type that the workbench must receive with a visible menu.
-     * Containers intentionally have no type; an entry with a missing module is left unresolved so
-     * the web client can report its configuration error instead of guessing a route.
-     */
     /** Module-owned discovery text projected only for already visible menu entries. */
     public String navigationModuleDescription(Menu menu) {
-        if (menu == null || !hasText(menu.getModuleAlias())) return null;
-        PlatformModule module = moduleService.resolveVisibleModule(menu.getModuleAlias());
-        return module == null ? null : module.getDescription();
+        return navigationEntry(menu).moduleDescription();
     }
 
+    /** Resolves the delivery type of this menu independently of the target module's default entry. */
     public ModuleEntryType navigationEntryType(Menu menu) {
+        return navigationEntry(menu).entryType();
+    }
+
+    public record NavigationEntry(ModuleEntryType entryType, boolean routeOverride, String moduleDescription) {}
+
+    /** Resolves the delivery facts of a menu after visibility has been established. */
+    public NavigationEntry navigationEntry(Menu menu) {
         if (menu == null || !hasText(menu.getModuleAlias())) {
-            return null;
+            return new NavigationEntry(null, false, null);
         }
         PlatformModule module = moduleService.resolveVisibleModule(menu.getModuleAlias());
         if (module == null) {
-            return null;
+            return new NavigationEntry(null, false, null);
         }
-        return module.getEntryType() == null ? ModuleEntryType.MODULE : module.getEntryType();
+        ModuleEntryType moduleType = moduleEntryType(module);
+        boolean routeOverride = moduleType == ModuleEntryType.MODULE && hasText(menu.getRoute());
+        return new NavigationEntry(routeOverride ? ModuleEntryType.ROUTE : moduleType, routeOverride, module.getDescription());
     }
 
     public List<Menu> visibleRootMenus(String schemeId) {
@@ -264,11 +267,20 @@ public class MenuService extends AbstractAbilityService<Menu> implements
     }
 
     public Menu currentUserVisibleModuleMenu(String moduleAlias) {
+        return currentUserVisibleModuleMenu(moduleAlias, false);
+    }
+
+    /** Finds a visible entry that can supply standard page configuration. */
+    public Menu currentUserVisibleStandardModuleMenu(String moduleAlias) {
+        return currentUserVisibleModuleMenu(moduleAlias, true);
+    }
+
+    private Menu currentUserVisibleModuleMenu(String moduleAlias, boolean standardOnly) {
         String validAlias = PlatformNameRules.requireModuleAlias(moduleAlias);
         CurrentUser user = CurrentUserContext.currentUser()
                 .orElseThrow(() -> new AuthenticationRequiredException("current user is required"));
         MenuScheme scheme = schemeService.resolveCurrentUserScheme(user);
-        return findVisibleModuleMenu(scheme.getId(), TreeAbility.ROOT_ID, validAlias, new LinkedHashSet<>());
+        return findVisibleModuleMenu(scheme.getId(), TreeAbility.ROOT_ID, validAlias, standardOnly, new LinkedHashSet<>());
     }
 
     public List<Menu> visibleChildren(String schemeId, String parentId) {
@@ -311,22 +323,19 @@ public class MenuService extends AbstractAbilityService<Menu> implements
         return null;
     }
 
-    private Menu findVisibleModuleMenu(String schemeId, String parentId, String moduleAlias, Set<String> visiting) {
+    private Menu findVisibleModuleMenu(String schemeId, String parentId, String moduleAlias,
+                                       boolean standardOnly, Set<String> visiting) {
         for (Menu menu : visibleChildren(schemeId, parentId, visiting)) {
-            if (isModuleEntryMenu(menu, moduleAlias)) {
+            if (Objects.equals(menu.getModuleAlias(), moduleAlias)
+                    && (!standardOnly || navigationEntryType(menu) == ModuleEntryType.MODULE)) {
                 return menu;
             }
-            Menu found = findVisibleModuleMenu(schemeId, menu.getId(), moduleAlias, visiting);
+            Menu found = findVisibleModuleMenu(schemeId, menu.getId(), moduleAlias, standardOnly, visiting);
             if (found != null) {
                 return found;
             }
         }
         return null;
-    }
-
-    private boolean isModuleEntryMenu(Menu menu, String moduleAlias) {
-        return isModuleEntryMenu(menu)
-                && Objects.equals(menu.getModuleAlias(), moduleAlias);
     }
 
     private boolean isModuleEntryMenu(Menu menu) {
@@ -415,14 +424,21 @@ public class MenuService extends AbstractAbilityService<Menu> implements
     }
 
     private void syncModuleEntry(Menu menu, PlatformModule module) {
-        ModuleEntryType entryType = module.getEntryType() == null ? ModuleEntryType.MODULE : module.getEntryType();
-        switch (entryType) {
+        switch (moduleEntryType(module)) {
             case MODULE -> {
                 if (hasText(menu.getRoute())) {
                     requireBlank(menu.getExternalUrl(), TextReference.code(
                             "platform.rejection.menu.route-url-denied",
                             "Route menu cannot have externalUrl"));
-                    clearModulePresentation(menu);
+                    String route = menu.getRoute().trim();
+                    if (!isValidRouteOverride(route)) {
+                        throw PlatformErrors.badRequestText(TextReference.code(
+                                "platform.rejection.menu.route-override-path",
+                                "Menu route must be a literal workbench path: {value1}"), Map.of("value1", route));
+                    }
+                    requireBlankEntryPresentation(menu);
+                    menu.setRoute(route);
+                    menu.setExternalUrl(null);
                     return;
                 }
                 menu.setRoute(null);
@@ -441,6 +457,25 @@ public class MenuService extends AbstractAbilityService<Menu> implements
                 menu.setEntryParamsJson(null);
             }
         }
+    }
+
+    /** A menu override identifies an exact registered workbench path. */
+    public static boolean isValidRouteOverride(String route) {
+        return route != null && route.length() <= 256
+                && route.matches("(?:/[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*)+");
+    }
+
+    private ModuleEntryType moduleEntryType(PlatformModule module) {
+        return module.getEntryType() == null ? ModuleEntryType.MODULE : module.getEntryType();
+    }
+
+    private void requireBlankEntryPresentation(Menu menu) {
+        if (menu.getPageMode() != null || hasText(menu.getDefaultUiConfigId()) || hasText(menu.getDefaultQueryTemplateId())) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.rejection.menu.route-override-presentation",
+                    "Menu route cannot specify standard page mode or default UI/query configuration"));
+        }
+        clearModulePresentation(menu);
     }
 
     private void clearModulePresentation(Menu menu) {

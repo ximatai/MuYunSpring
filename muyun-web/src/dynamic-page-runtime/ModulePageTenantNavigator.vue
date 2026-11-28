@@ -1,39 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
-import {
-  ManagementExplorerColumn,
-  TenantScopeExplorer,
-  type QueryListRecord,
-} from '@muyun/platform-components';
+import { ManagementExplorerColumn, TenantScopeExplorer } from '@muyun/platform-components';
 import type { TenantScopeController } from './useTenantScopeController';
 
 defineOptions({ name: 'ModulePageTenantNavigator' });
 const props = defineProps<{ controller: TenantScopeController; column?: boolean }>();
 const language = useLanguageContext();
-const explorer = computed(() => ({
-  context: props.controller.tenantScopeContext.value!,
-  selectedId: props.controller.selectedId.value || undefined,
-  reloadKey: props.controller.tenantScopeReloadKey.value,
-  disabled: props.controller.blocked.value,
-}));
-const events = {
-  refresh: () => props.controller.refreshTenantScope(),
-  loaded: (records: QueryListRecord[], full?: boolean, total?: number) =>
-    props.controller.handleTenantScopeLoaded(records, full, total),
-  select: (record: QueryListRecord) => props.controller.changeTenantScope(record),
-  deselect: () => props.controller.changeTenantScope(undefined),
-};
+const explorer = computed(() => props.controller.explorer.value);
 </script>
 
 <template>
   <ManagementExplorerColumn
-    v-if="column"
+    v-if="explorer && column"
     collapsible
     :title="language.t('platform.navigator.management-scope', '管理范围')"
     :has-selection="Boolean(controller.selectedId.value)"
   >
-    <TenantScopeExplorer v-bind="explorer" v-on="events" />
+    <TenantScopeExplorer :key="explorer.key" v-bind="explorer.props" v-on="explorer.on" />
   </ManagementExplorerColumn>
-  <TenantScopeExplorer v-else v-bind="explorer" v-on="events" />
+  <TenantScopeExplorer v-else-if="explorer" :key="explorer.key" v-bind="explorer.props" v-on="explorer.on" />
 </template>

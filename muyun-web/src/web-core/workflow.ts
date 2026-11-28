@@ -54,6 +54,7 @@ export async function refreshWorkflowRecordActions(
 export function createWorkflowClient(http: HttpClient) {
   const { post, readPost, get } = workflowRequests(http);
   const runtime = '/workflow/runtime';
+  const workbench = '/iam.workflow_workbench';
   const recordPath = (moduleAlias: string, recordId: string) =>
     `${runtime}/record/${encodeURIComponent(moduleAlias)}/${encodeURIComponent(recordId)}`;
   const instancePath = (id: string) => `${runtime}/instance/${encodeURIComponent(id)}`;
@@ -118,13 +119,12 @@ export function createWorkflowClient(http: HttpClient) {
       post<unknown>(`${instancePath(id)}/actions/${encodeURIComponent(code)}`, payload),
     workbench: async (board: string, pageNumber = 0, moduleAlias?: string) =>
       (
-        await readPost<{ records: WorkflowWorkbenchCard[] }>(`${runtime}/workbench/${board}/query`, {
+        await readPost<{ records: WorkflowWorkbenchCard[] }>(`${workbench}/${board}/query`, {
           page: { pageNum: pageNumber + 1, pageSize: 30 },
           moduleAlias,
         })
       ).records,
-    workbenchModules: () =>
-      get<import('@muyun/web-contracts').ModuleTitleCatalog>(`${runtime}/workbench/modules`),
+    workbenchModules: () => get<import('@muyun/web-contracts').ModuleTitleCatalog>(`${workbench}/modules`),
     workbenchPage: (
       board: string,
       pageNum = 1,
@@ -139,9 +139,20 @@ export function createWorkflowClient(http: HttpClient) {
             moduleTitles?: import('@muyun/web-contracts').ModuleTitleCatalog;
           };
         }
-      >(`${runtime}/workbench/${board}/page`, {
+      >(`${workbench}/${board}/page`, {
         query: { ...filters, page: { pageNum, pageSize } },
         keyword,
+      }),
+    workbenchSubmitters: (
+      board: string,
+      pageNum: number,
+      pageSize: number,
+      filter: { keyword?: string; selectedIds?: string[] } = {},
+    ) =>
+      http.request<WebPageResponse<{ id: string; title: string }>>({
+        method: 'POST',
+        path: `${workbench}/${board}/submitters/query`,
+        body: { ...filter, page: { pageNum, pageSize } },
       }),
     taskViews: async (id: string) =>
       (await get<{ records: WorkflowTask[] }>(`${instancePath(id)}/tasks/view`)).records,

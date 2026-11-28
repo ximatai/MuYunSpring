@@ -1149,6 +1149,56 @@ class WorkflowRuntimeReadFacadeTest {
         verifyNoInteractions(instanceDao);
     }
 
+    @Test
+    void submitterCandidatesBatchInstancesAndReadOnlySelectedSubmitterTitles() {
+        var titles = mock(WorkflowUserTitleResolver.class);
+        var summaries = mock(WorkflowRecordSummaryResolver.class);
+        var read = readFacade(titles, summaries);
+        var visible = java.util.stream.IntStream.range(0, 502).mapToObj(index -> {
+            var task = task("task-" + index, WorkflowTaskKind.APPROVAL, WorkflowTaskStatus.TODO);
+            task.setInstanceId("instance-" + index);
+            return task;
+        }).toList();
+        when(taskDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(visible);
+        when(instanceDao.query(any(Criteria.class), any(PageRequest.class))).thenAnswer(invocation -> {
+            Criteria criteria = invocation.getArgument(0);
+            var instanceIds = criteria.getClauses().stream().filter(clause -> clause.getField().equals("id"))
+                    .findFirst().orElseThrow().getValues();
+            assertThat(criteria.getClauses()).anySatisfy(clause -> {
+                assertThat(clause.getField()).isEqualTo("startedBy");
+                assertThat(clause.getValues()).containsExactly("starter-1");
+            });
+            assertThat(instanceIds).hasSizeBetween(1, 500);
+            return instanceIds.stream().map(id -> instance(id.toString())).toList();
+        });
+        when(titles.titles(java.util.Set.of("starter-1"))).thenReturn(Map.of("starter-1", "Visible Submitter"));
+
+        var result = read.workbenchSubmitters("todo", "user-1", PageRequest.of(1, 1), " visible ",
+                List.of("starter-1"));
+
+        assertThat(result.getTotal()).isEqualTo(1);
+        assertThat(result.getRecords()).containsExactly(
+                new WorkflowRuntimeReadFacade.WorkbenchSubmitter("starter-1", "Visible Submitter"));
+        verify(instanceDao, times(2)).query(any(Criteria.class), any(PageRequest.class));
+        org.mockito.Mockito.verifyNoMoreInteractions(instanceDao);
+        verify(titles).titles(java.util.Set.of("starter-1"));
+        verifyNoInteractions(nodeDao, routeDao, eventDao, summaries, availabilityService, actionPolicyService);
+    }
+
+    @Test
+    void trackingSubmittersOnlyCheckForOneVisibleInstance() {
+        when(instanceDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(instance("instance-1")));
+
+        assertThat(facade.workbenchSubmitters("tracking", "starter-1", PageRequest.of(1, 10), null,
+                List.of("another-user")).getTotal()).isZero();
+        assertThat(facade.workbenchSubmitters("tracking", "starter-1", PageRequest.of(1, 10), null, null).getRecords())
+                .containsExactly(new WorkflowRuntimeReadFacade.WorkbenchSubmitter("starter-1", "starter-1"));
+        var request = org.mockito.ArgumentCaptor.forClass(PageRequest.class);
+        verify(instanceDao).query(any(Criteria.class), request.capture());
+        assertThat(request.getValue().getLimit()).isEqualTo(1);
+        verifyNoInteractions(taskDao, nodeDao, routeDao, eventDao);
+    }
+
     private WorkflowInstance instance(String id) {
         WorkflowInstance instance = new WorkflowInstance();
         instance.setId(id);

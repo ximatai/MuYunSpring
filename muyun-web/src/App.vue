@@ -26,7 +26,12 @@ import {
   provideModuleMenuWorkspace,
 } from './platform-admin-runtime/module-menu/moduleMenuWorkspace';
 import { type RouteLocationNormalizedLoaded } from 'vue-router';
-import { Workbench, pageDescriptorToUrl, type WorkbenchRealtimeStatus } from '@muyun/platform-workbench';
+import {
+  Workbench,
+  canResolveMenuNavigationTarget,
+  pageDescriptorToUrl,
+  type WorkbenchRealtimeStatus,
+} from '@muyun/platform-workbench';
 import {
   UiThemeProvider,
   UiLanguageProvider,
@@ -884,6 +889,7 @@ function forceLocalLogout() {
 }
 
 function handleSelectMenu(menu: MenuRecord, target: MenuNavigationTarget) {
+  if (!canResolveMenuNavigationTarget(target, platformAdminRouteResolveOptions)) return;
   if (target.openMode === 'window') {
     openWindow(menuTargetUrl(menu, target));
     return;

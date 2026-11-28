@@ -14,6 +14,7 @@ it('keeps the tenant explorer and its search mounted while a new tenant business
   let finishSecond: (() => void) | undefined;
   let finishSecondDiscovery: (() => void) | undefined;
   const businessRequests: string[] = [];
+  let firstSignal: AbortSignal | undefined;
   const tenants = [
     { id: 'tenant-a', title: '测试租户甲' },
     { id: 'tenant-b', title: '测试租户乙' },
@@ -80,10 +81,12 @@ it('keeps the tenant explorer and its search mounted while a new tenant business
     if (request.url.endsWith('/crm.customer/query')) {
       const tenant = request.headers.get('X-MuYun-Tenant-Id') ?? '';
       businessRequests.push(tenant);
-      if (tenant === 'tenant-a')
+      if (tenant === 'tenant-a') {
+        firstSignal = request.signal;
         await new Promise<void>((resolve) => {
           finishFirst = resolve;
         });
+      }
       if (tenant === 'tenant-b')
         await new Promise<void>((resolve) => {
           finishSecond = resolve;
@@ -102,8 +105,12 @@ it('keeps the tenant explorer and its search mounted while a new tenant business
       const title = ref('等待业务数据');
       onMounted(async () => {
         if (!props.ready) return;
-        const result = await (props.context as ModuleContext<QueryListRecord>).crud.query();
-        title.value = String(result.records[0]?.title ?? '');
+        try {
+          const result = await (props.context as ModuleContext<QueryListRecord>).crud.query();
+          title.value = String(result.records[0]?.title ?? '');
+        } catch (cause) {
+          if (!(cause instanceof DOMException && cause.name === 'AbortError')) throw cause;
+        }
       });
       return () => h('div', { class: 'tenant-switch-business-panel' }, title.value);
     },
@@ -160,6 +167,7 @@ it('keeps the tenant explorer and its search mounted while a new tenant business
     expect(organizationColumn.isConnected).toBe(true);
     expect(wrapper.text()).not.toContain('加载页面入口');
     expect(wrapper.text()).toContain('加载租户数据');
+    expect(firstSignal?.aborted).toBe(true);
     expect(
       (() => {
         const { x, y } = explorer.getBoundingClientRect();

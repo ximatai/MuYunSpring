@@ -25,6 +25,9 @@ public @interface PlatformMenu {
      */
     String moduleAlias() default "";
 
+    /** Optional application-owned workbench path for an entry of a standard module. */
+    String route() default "";
+
     int order() default 100;
 
     /** Personal entries may require login without a role grant; application entitlement still applies. */

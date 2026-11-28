@@ -124,7 +124,7 @@ class StaticModuleDefinitionScannerTest {
     }
 
     @Test
-    void personalWorkflowEntryPublishesOnlyLoginRequiredIamMenuAndSelfQuery() {
+    void personalWorkflowEntryPublishesLoginRequiredIamMenuAndReadActions() {
         try (GenericApplicationContext context = new GenericApplicationContext()) {
             context.registerBean(net.ximatai.muyun.spring.iam.web.WorkflowWorkbenchWebController.class,
                     () -> new net.ximatai.muyun.spring.iam.web.WorkflowWorkbenchWebController(
@@ -134,7 +134,7 @@ class StaticModuleDefinitionScannerTest {
             assertThat(definition.applicationAlias()).isEqualTo("iam");
             assertThat(definition.moduleAlias()).isEqualTo("iam.workflow_workbench");
             assertThat(definition.entryRoute()).isEqualTo("/workflow/workbench");
-            assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode).containsExactlyInAnyOrder("menu", "query");
+            assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode).containsExactlyInAnyOrder("menu", "query", "page", "stats", "modules", "submitterCandidates");
             assertThat(definition.actions()).allSatisfy(action -> {
                 assertThat(action.accessMode()).isEqualTo(EntityActionAccessMode.LOGIN_REQUIRED);
                 var policy = action.executionPolicy();

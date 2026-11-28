@@ -10,14 +10,18 @@ import type {
   MenuTab,
   MenuTreeNode,
   PageDescriptor,
+  RouteMenuTarget,
   WorkbenchStartupState,
 } from '@muyun/web-contracts';
 import {
   createMenuTab,
+  canResolveMenuNavigationTarget,
   findFirstNavigationMenu,
   getMenuNavigationTarget,
+  hasCanonicalModuleMenuAt,
   isTabMenuTarget,
   pageDescriptorToUrl,
+  registeredBusinessMenuRouteConflicts,
   resolvePageDescriptor,
   tabIdentityKeyOf,
   tabKeyOf,
@@ -82,9 +86,12 @@ export function openMenuTab(
     // A shared URL may have opened this key before its menu route was ready.
     // Once the user selects the menu, let the authoritative menu entry restore
     // its title and descriptor while retaining that page instance's URL state.
-    const refreshed = existing.pageDescriptor
-      ? createRestoredMenuTab(menu, target, existing.pageDescriptor, options, existing.instanceKey)
-      : tab;
+    const refreshed =
+      existing.pageDescriptor &&
+      tab.pageDescriptor &&
+      matchesPageDescriptor(tab.pageDescriptor, existing.pageDescriptor)
+        ? createRestoredMenuTab(menu, target, existing.pageDescriptor, options, existing.instanceKey)
+        : tab;
     return {
       tabs: tabs.map((item) => (item.key === tab.key ? refreshed : item)),
       activeTabKey: tab.key,
@@ -130,7 +137,9 @@ export function activeTabUrlOf(state: WorkbenchStartupState): string | undefined
   }
   const descriptor =
     activeTab?.pageDescriptor ??
-    (activeTab?.target ? resolvePageDescriptor(activeTab.target, { title: activeTab.title }) : undefined);
+    (activeTab?.target && canResolveMenuNavigationTarget(activeTab.target)
+      ? resolvePageDescriptor(activeTab.target, { title: activeTab.title })
+      : undefined);
   if (
     descriptor?.pageType === 'platform-route' &&
     isModuleOpenApiPage(descriptor) &&
@@ -153,12 +162,30 @@ export function restoreWorkbenchStartupStateFromUrl(
   }
 
   const pathname = url.split(/[?#]/, 1)[0] ?? '';
+  let parseOptions = options;
+  const registeredModule = options.businessMenuRoutes?.[pathname];
+  if (registeredModule !== undefined) {
+    if (!registeredBusinessMenuRouteConflicts(state.menus, pathname, options)) {
+      return restoreRegisteredBusinessMenuRoute(state, url, pathname, registeredModule, options, newInstance);
+    }
+    // An application registration cannot take over a previously supported address.
+    const businessMenuRoutes = { ...options.businessMenuRoutes };
+    delete businessMenuRoutes[pathname];
+    parseOptions = {
+      ...options,
+      businessMenuRoutes,
+      ...(hasCanonicalModuleMenuAt(state.menus, pathname, options) &&
+      !Object.values(options.businessModuleRoutes ?? {}).includes(pathname)
+        ? { businessRoutePrefixes: [] }
+        : {}),
+    };
+  }
   const openApiModuleAlias = moduleAliasFromOpenApiPath(pathname);
   const descriptor = openApiModuleAlias
     ? createModuleOpenApiPageDescriptor(openApiModuleAlias)
     : isOpenApiCatalogPath(pathname)
       ? createOpenApiCatalogPageDescriptor(language)
-      : tryPageDescriptorFromUrl(url, options);
+      : tryPageDescriptorFromUrl(url, parseOptions);
   if (!descriptor) {
     return state;
   }
@@ -185,21 +212,29 @@ export function restoreWorkbenchStartupStateFromUrl(
       ? withPageInstanceKey(effectiveDescriptor)
       : effectiveDescriptor;
   const menu =
-    explicitMenu && menuMatchesDescriptor(explicitMenu, descriptorForOpen, options)
+    explicitMenu && menuMatchesDescriptor(explicitMenu, descriptorForOpen, parseOptions)
       ? explicitMenu
-      : findMenuByDescriptor(state.menus, descriptorForOpen, options);
+      : findMenuByDescriptor(state.menus, descriptorForOpen, parseOptions);
   const target = menu === explicitMenu ? explicitTarget : menu ? getMenuNavigationTarget(menu) : undefined;
   const tab = workspaceDescriptor
-    ? createDirectTab(descriptorForOpen, options)
+    ? createDirectTab(descriptorForOpen, parseOptions)
     : menu && target && isTabMenuTarget(target)
       ? createRestoredMenuTab(
           menu,
           target,
           descriptorForOpen,
-          options,
+          parseOptions,
           existingTabs.find((existing) => existing.key === `menu:${menu.id}`)?.instanceKey,
         )
-      : createDirectTab(descriptorForOpen, options);
+      : createDirectTab(
+          {
+            ...descriptorForOpen,
+            menuId: undefined,
+            entryParamsJson: undefined,
+            tabPolicy: { ...descriptorForOpen.tabPolicy, identity: 'by-target' },
+          },
+          parseOptions,
+        );
   const tabs = upsertTab(existingTabs, tab);
 
   return {
@@ -207,6 +242,54 @@ export function restoreWorkbenchStartupStateFromUrl(
     tabs,
     activeTabKey: tab.key,
   };
+}
+
+function restoreRegisteredBusinessMenuRoute(
+  state: WorkbenchStartupState,
+  url: string,
+  pathname: string,
+  moduleAlias: string,
+  options: PageDescriptorResolveOptions,
+  newInstance: boolean,
+): WorkbenchStartupState {
+  const incoming = tryPageDescriptorFromUrl(url, options);
+  if (incoming?.pageType !== 'business-route') return state;
+  const requestedMenuId = incoming.menuId;
+
+  const matches: { menu: MenuRecord; target: RouteMenuTarget }[] = [];
+  function collect(nodes: MenuTreeNode[]) {
+    for (const { record, children } of nodes) {
+      const target = getMenuNavigationTarget(record);
+      if (
+        target?.menuType === 'route' &&
+        target.route === pathname &&
+        target.moduleAlias === moduleAlias &&
+        (!requestedMenuId || requestedMenuId === record.id)
+      ) {
+        matches.push({ menu: record, target });
+      }
+      collect(children);
+    }
+  }
+  collect(state.menus);
+  if (matches.length !== 1) return state;
+
+  const { menu, target } = matches[0]!;
+  const tabs = state.tabs ?? [];
+  const descriptor = newInstance ? withPageInstanceKey(incoming) : incoming;
+  const tab = isTabMenuTarget(target)
+    ? createRestoredMenuTab(
+        menu,
+        target,
+        descriptor,
+        options,
+        tabs.find((existing) => existing.key === `menu:${menu.id}`)?.instanceKey,
+      )
+    : createDirectTab(
+        resolvePageDescriptor({ ...target, query: incoming.params }, { ...options, title: menu.title }),
+        options,
+      );
+  return { ...state, tabs: upsertTab(tabs, tab), activeTabKey: tab.key };
 }
 
 /**
@@ -333,17 +416,32 @@ function refreshCurrentTabFromLockedMenu(currentTab: MenuTab, lockedTab: MenuTab
   if (!currentDescriptor || !lockedDescriptor || !lockedTab.target) {
     return currentTab;
   }
-
-  const descriptor: PageDescriptor = {
-    ...currentDescriptor,
-    title: lockedTab.title,
-    menuId: lockedTab.target.menuId,
-    tabPolicy: lockedDescriptor.tabPolicy,
-  };
+  const descriptor: PageDescriptor =
+    isRouteDescriptor(lockedDescriptor) && lockedDescriptor.target.addressByMenu
+      ? mergeLockedBusinessMenuDescriptor(lockedDescriptor, currentDescriptor)
+      : {
+          ...currentDescriptor,
+          title: lockedTab.title,
+          menuId: lockedTab.target.menuId,
+          entryParamsJson: lockedDescriptor.entryParamsJson,
+          tabPolicy: lockedDescriptor.tabPolicy,
+        };
   return {
     ...lockedTab,
     ...createDirectTab(descriptor),
     target: lockedTab.target,
+  };
+}
+
+function mergeLockedBusinessMenuDescriptor(
+  locked: Extract<PageDescriptor, { pageType: 'platform-route' | 'business-route' }>,
+  current: PageDescriptor,
+): PageDescriptor {
+  if (!isRouteDescriptor(current) || !matchesPageDescriptor(locked, current)) return locked;
+  return {
+    ...locked,
+    params: current.params,
+    target: { ...locked.target, query: current.target.query },
   };
 }
 
@@ -367,6 +465,7 @@ export function restoreLockedWorkbenchTabs(
       if (restoredKeys.has(menuId)) return [];
       const available = availableMenus.get(menuId);
       if (!available) return [];
+      if (!canResolveMenuNavigationTarget(available.target, options, menus)) return [];
       restoredKeys.add(menuId);
       return [createMenuTab(available.menu, available.target, options)];
     }
@@ -463,7 +562,7 @@ export function reorderMenuTabs(tabs: MenuTab[], keys: string[], lockedTabKeys: 
 }
 
 function initialTabOf(menus: WorkbenchStartupState['menus'], options: PageDescriptorResolveOptions) {
-  const menu = findFirstNavigationMenu(menus);
+  const menu = findFirstNavigationMenu(menus, options);
   const target = menu ? getMenuNavigationTarget(menu) : undefined;
   return menu && target ? createMenuTab(menu, target, options) : undefined;
 }
@@ -524,8 +623,8 @@ function createRestoredMenuTab(
           ...title,
           menuId: menu.id,
           target: {
-            ...descriptor.target,
-            moduleAlias: descriptor.target.moduleAlias ?? resolvedDescriptor.target.moduleAlias,
+            ...resolvedDescriptor.target,
+            query: descriptor.target.query,
           },
           tabPolicy: resolvedDescriptor.tabPolicy,
         }
@@ -536,7 +635,7 @@ function createRestoredMenuTab(
             menuId: menu.id,
             target: {
               ...descriptor.target,
-              moduleAlias: descriptor.target.moduleAlias ?? resolvedDescriptor.target.moduleAlias,
+              moduleAlias: resolvedDescriptor.target.moduleAlias,
             },
             tabPolicy: resolvedDescriptor.tabPolicy,
           }
@@ -549,7 +648,7 @@ function createRestoredMenuTab(
 
   return {
     ...tab,
-    ...createDirectTab(pageDescriptor, options),
+    ...createDirectTab({ ...pageDescriptor, entryParamsJson: resolvedDescriptor.entryParamsJson }, options),
     target,
   };
 }
@@ -604,9 +703,10 @@ function menuMatchesDescriptor(
   options: PageDescriptorResolveOptions,
 ): boolean {
   const target = getMenuNavigationTarget(menu);
-  const menuDescriptor = target
-    ? resolvePageDescriptor(target, { ...options, title: menu.title })
-    : undefined;
+  const menuDescriptor =
+    target && canResolveMenuNavigationTarget(target, options)
+      ? resolvePageDescriptor(target, { ...options, title: menu.title })
+      : undefined;
   return menuDescriptor ? matchesPageDescriptor(menuDescriptor, descriptor) : false;
 }
 

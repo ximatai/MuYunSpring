@@ -355,7 +355,17 @@ class MenuServiceContractTest {
                 assertThat(menu.getModuleAlias()).isEqualTo("crm.customer");
                 assertThat(menu.getRoute()).isEqualTo("/customer");
                 assertThat(menu.getPageMode()).isNull();
+                assertThat(menuService.navigationEntry(menu).entryType()).isEqualTo(ModuleEntryType.ROUTE);
+                assertThat(menuService.navigationEntry(menu).routeOverride()).isTrue();
             });
+            for (String invalidPath : List.of("//example.com/customer", "/app/../customer",
+                    "/app/customer?menu=other", "/app/:customer", "/app/%2Fcustomer")) {
+                Menu invalid = moduleMenu(firstSchemeId, "错误页面", TreeAbility.ROOT_ID, "crm.customer");
+                invalid.setRoute(invalidPath);
+                assertThatThrownBy(() -> menuService.insert(invalid))
+                        .isInstanceOf(PlatformException.class)
+                        .hasMessageContaining("literal workbench path");
+            }
             Menu groupWithOpenMode = groupMenu(firstSchemeId, "错误分组打开方式", TreeAbility.ROOT_ID);
             groupWithOpenMode.setOpenMode(MenuOpenMode.TAB);
             assertThatThrownBy(() -> menuService.insert(groupWithOpenMode))

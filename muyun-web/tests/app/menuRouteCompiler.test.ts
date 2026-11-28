@@ -165,6 +165,52 @@ it('rejects every conflicting menu that claims the same URL but permits an exact
   assert.deepEqual(issueCodes(same), []);
 });
 
+it('compiles separate standard and custom routes for one module and protects the standard address', () => {
+  const standard = menu({
+    id: 'todo-standard',
+    entryType: 'module',
+    openMode: 'tab',
+    moduleAlias: 'demo.todo_item',
+  });
+  const board = menu({
+    id: 'todo-board',
+    entryType: 'route',
+    routeOverride: true,
+    openMode: 'tab',
+    moduleAlias: standard.moduleAlias,
+    route: '/app/todo',
+  });
+  const definition: StaticRouteDefinition = {
+    ...staticDefinition,
+    moduleAlias: 'demo.todo_item',
+    route: '/app/todo',
+  };
+  const compiled = validateAndCompileMenuRoutes([board, standard], [definition], loaderTable());
+  assert.deepEqual(
+    compiled.validRoutes.map(({ path }) => path),
+    ['/app/todo', '/demo/todo-item'],
+  );
+  assert.deepEqual(issueCodes(compiled), []);
+  assert.deepEqual(issueCodes(validateAndCompileMenuRoutes([board], [], loaderTable())), [
+    'ROUTE_NOT_REGISTERED',
+  ]);
+
+  const collision: StaticRouteDefinition = { ...definition, route: '/demo/todo-item' };
+  const conflicted = validateAndCompileMenuRoutes(
+    [{ ...board, route: collision.route }, standard],
+    [collision],
+    loaderTable(),
+  );
+  assert.deepEqual(
+    conflicted.compiledRoutes.map(({ menu }) => menu.id),
+    ['todo-standard'],
+  );
+  assert.deepEqual(
+    conflicted.issues.map(({ code, menuId }) => [code, menuId]),
+    [['ROUTE_CONFLICT', 'todo-board']],
+  );
+});
+
 it('registers non-menu static branches with the same verified module route', () => {
   const roleAuthorization: StaticRouteDefinition = {
     route: '/iam/role/authorization',

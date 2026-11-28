@@ -5069,17 +5069,22 @@ describe('ModulePageHost', () => {
         wrapper.unmount();
         wrapper = mountHost();
         await flushPromises();
-        const restored = wrapper
-          .findComponent({ name: 'ModulePageHostRuntime' })
-          .props('session') as ModulePageSessionView;
+        const readSession = () =>
+          wrapper.findComponent({ name: 'ModulePageHostRuntime' }).props('session') as ModulePageSessionView;
+        const original = readSession();
+        let restored = original;
         expect(restored.recordSaveNeedsCheck).toBe(true);
         expect(restored.editingRecord).toBeUndefined();
         expect(restored.placedPageActions).toContainEqual(expect.objectContaining({ title: '核实保存结果' }));
         user.value = { userId: 'another-user', system: false };
         await flushPromises();
-        expect(restored.recordSaveNeedsCheck).toBe(false);
+        const replacement = readSession();
+        expect(replacement).not.toBe(original);
+        expect(replacement.recordSaveNeedsCheck).toBe(false);
         user.value = { userId: 'save-user', system: false };
         await flushPromises();
+        restored = readSession();
+        expect(restored).not.toBe(original);
         expect(restored.recordSaveNeedsCheck).toBe(true);
         await restored.checkRecordSave();
         expect(restored.recordSaveNeedsCheck).toBe(false);
@@ -6395,7 +6400,7 @@ describe('ModulePageHost', () => {
     });
     await flushPromises();
     let tenant = wrapper.findComponent({ name: 'TenantScopeExplorer' });
-    tenant.vm.$emit('loaded', [{ id: 'tenant-a', title: '甲租户' }], true, 2);
+    tenant.vm.$emit('loaded', [{ id: 'tenant-a', title: '甲租户' }], false, 1);
     await flushPromises();
     expect(tenant.props('selectedId')).toBeUndefined();
     tenant.vm.$emit('loaded', [{ id: 'tenant-a', title: '甲租户' }], true, 1);
@@ -6414,12 +6419,12 @@ describe('ModulePageHost', () => {
     const afterSwitch = wrapper.findComponent({ name: 'RecordQueryListPanel' });
     expect(afterSwitch.vm).not.toBe(beforeSwitch);
     await afterSwitch.props('context').crud.query();
-    await oldContext.crud.query();
+    await expect(oldContext.crud.query()).rejects.toMatchObject({ name: 'AbortError' });
     expect(
       requestHeaders
         .filter((request) => request.url.endsWith('/crm.customer/query'))
         .map((request) => request.tenant),
-    ).toEqual(['tenant-b', 'tenant-a']);
+    ).toEqual(['tenant-b']);
     await wrapper.findComponent({ name: 'TenantScopeExplorer' }).props('context').runtime.ready;
     expect(
       requestHeaders

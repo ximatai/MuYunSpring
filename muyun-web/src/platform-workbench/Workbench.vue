@@ -27,7 +27,11 @@ import { createConstructionPlanSession } from './constructionPlanSession';
 import WorkbenchBrandControl from './WorkbenchBrandControl.vue';
 import WorkbenchAssistantPanel from './WorkbenchAssistantPanel.vue';
 import WorkbenchMenu from './WorkbenchMenu.vue';
-import { getMenuNavigationTarget, resolvePageDescriptor } from './menuNavigation';
+import {
+  canResolveMenuNavigationTarget,
+  getMenuNavigationTarget,
+  resolvePageDescriptor,
+} from './menuNavigation';
 import {
   createWorkbenchAssistantCapabilities,
   workbenchAssistantMenuCatalog,
@@ -338,7 +342,9 @@ function pageDescriptorOf(tab: MenuTab | undefined): PageDescriptor | undefined 
   }
   const descriptor =
     tab?.pageDescriptor ??
-    (tab?.target ? resolvePageDescriptor(tab.target, { title: tab.title }) : undefined);
+    (tab?.target && canResolveMenuNavigationTarget(tab.target)
+      ? resolvePageDescriptor(tab.target, { title: tab.title })
+      : undefined);
   const menu = menuRecordOf(tab);
   return descriptor?.titleText && menu?.titleText ? { ...descriptor, titleText: menu.titleText } : descriptor;
 }

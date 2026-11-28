@@ -208,7 +208,7 @@
 
 ## 工作台入口
 
-工作台入口归在 `/workflow/runtime/workbench` 下，详见 [workbench/WEB_API.md](workbench/WEB_API.md)。
+工作台入口归在 `/iam.workflow_workbench` 下，详见 [workbench/WEB_API.md](workbench/WEB_API.md)。
 
 ## 动态模块挂接线索
 

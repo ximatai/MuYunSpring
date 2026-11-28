@@ -143,6 +143,14 @@ if (allowed) await logout();
 
 处理中的操作会阻止退出；草稿确认期间若开始处理操作，守卫会再次检查并阻止退出。确认丢弃不会清空页面状态，实际销毁由宿主执行。强制失效的登录会话仍应按安全恢复流程清理，不能被草稿确认阻止。
 
+## 同一模块的自定义菜单页面
+
+宿主在代码菜单中使用 `@PlatformMenu(route = "/app/todo")`，或在菜单配置 API 中填写同一个 `route`。同模块保留一条空 `route` 的菜单即可独立打开标准管理页。宿主直接消费 `/platform.menu/mine`，通过 `AppWorkbenchShell` 的 `resolveOptions.businessMenuRoutes` 传入精确的路径与模块映射，例如 `{ '/app/todo': 'demo.todo_item' }`。页面注册和渲染使用同一份目录，只有描述符的 `target.route` 和 `target.moduleAlias` 都与目录项匹配时才装载该组件。
+
+宿主自行初始化页签时，给 `findFirstNavigationMenu(menus, resolveOptions)` 与 `createMenuTab(menu, target, resolveOptions)` 传入同一份配置。固定路由覆盖要求精确登记，`businessRoutePrefixes` 仍适用于既有原生路由。
+
+每条自定义菜单使用独立的页签。工作台生成的分享地址携带 `menu`，按当前可见菜单校验路径、模块和入口标识，并从菜单记录读取入口参数。裸路径在恰好一个可见入口匹配时可以直接打开。宿主分配路径时须避开平台保留路径和已有模块标准地址。工作台路由匹配不会替代服务端模块动作和数据权限。
+
 ## 自有壳的外部登录与个人绑定
 
 根包公开 `useExternalLoginHost`、`ExternalLoginHostOptions`、`ExternalLoginHost`、
@@ -205,38 +213,45 @@ AUTO 返回的 `confirmation` 是服务端只读资料，宿主使用公开确�
 
 ## 自定义业务页的执行租户选择
 
-公开入口提供 `TenantScopeExplorer` 与 `ManagementExplorerColumn`，复用内部标准页面的租户列表、
-远程搜索、刷新和折叠交互。所需 `ModuleContext`、`QueryListRecord`、`CurrentUser`、`HttpClient`
-同样从 `@ximatai/muyun-web-app` 导入，无需内部文件路径或源码 alias。
+从 `@ximatai/muyun-web-app` 导入 `useTenantScope`，传入当前身份与未绑定执行租户的宿主 HTTP
+客户端。租户必填的自定义页面使用返回的 `session` 发起业务请求，按需用 `TenantScopeExplorer`
+显示平台租户选择。完整示例见 [TenantScopedOverviewExample.vue](../../muyun-web/examples/business-web/src/views/TenantScopedOverviewExample.vue)。
 
-完整最小页面见 [TenantScopedOverviewExample.vue](../../muyun-web/examples/business-web/src/views/TenantScopedOverviewExample.vue)。
-业务应用拥有该页面，传入当前身份、宿主 HTTP 客户端和自己的概览接口：
+```ts
+const { explorer, session } = useTenantScope({
+  currentUser: () => props.currentUser,
+  http: () => props.http,
+  preferenceKey: 'business.overview',
+});
+```
 
 ```vue
-<TenantScopedOverviewExample
-  :current-user="currentUser"
-  :http="http"
-  overview-path="/business.overview"
+<TenantScopeExplorer
+  v-if="explorer"
+  :key="explorer.key"
+  v-bind="explorer.props"
+  v-on="explorer.on"
 />
 ```
 
-接入约定：
+- 普通租户身份固定使用其 `tenantId`。系统身份通过 IAM 授权引用目录选择。身份缺失、普通身份缺少
+  租户或系统身份尚未选定时，`session` 为空，业务请求等待有效作用域。选择器客户端仅用于读取授权目录。
+- 首次成功的未筛选结果可恢复同账号、同页面的浏览器标签页偏好，且所选租户必须出现在新候选中。
+  未恢复偏好时，仅在完整载入后确认恰好一项才自动选择。搜索和候选加载失败均不触发自动
+  选择。系统身份可清空选择；清空后同一目录的刷新不自动重选。可选的 `blocked` 在编辑或提交期间
+  禁止交互切换。候选加载失败保留已选范围，业务请求失败由页面呈现并在同一范围重试。
+- `session.http` 固定发送该会话的 `X-MuYun-Tenant-Id`。租户、身份、宿主客户端或可选
+  `contextKey` 变化以及页面卸载时，旧会话的 `signal` 会取消，旧客户端拒绝新请求。
+  已发请求收到取消信号，传输层迟到的结果或错误会以取消结束。已经打开的响应流会终止读取并取消
+  上游。业务页面观察 `session` 替换以清理
+  已展示数据、更新缓存键或重建业务子视图，提交异步结果前可检查捕获会话的 `signal`。调用方可另传
+  请求级取消信号处理同一范围内的刷新或筛选。
+- 身份或宿主上下文变化会替换候选目录，旧目录的选择事件失效。身份和上下文的失效优先于编辑门禁。
+  使用 `ManagementExplorerColumn` 折叠时，将列放在 `ManagementWorkspace` 内并设置
+  `collapsible`，工作区的 `explorerCount` 与实际显示列数一致。
 
-- 系统身份已加载且 `system === true` 时显示选择器。候选通过
-  `createModuleContext<QueryListRecord>({ moduleAlias: 'iam.tenant', runtimeAccess: 'REFERENCE', http })`
-  读取，继续接受 `iam.tenant` 的授权引用校验；不使用管理查询或客户端自造的租户目录。
-- 折叠列必须放在 `ManagementWorkspace` 内，显式设置 `collapsible`；`explorerCount` 与实际显示列数一致。
-  普通租户用户隐藏选择列，固定使用身份中的 `tenantId`；身份或执行租户缺失时暂停业务读取。
-- 租户目录使用未绑定执行租户的宿主客户端。业务请求为当前范围创建
-  `withHttpHeaders(http, { 'X-MuYun-Tenant-Id': tenantId })`，不改写全局客户端、登录身份或其他页签。
-- 身份、租户或接口改变时同步清空旧内容，取消旧请求，并拒绝已失效会话的迟到成功或错误。
-  同一轮宿主更新完成后才发送请求，避免组合中间状态。即使传输层忽略取消，旧响应也不能回填；
-  页面卸载使用同一释放边界。
-
-此选择只确定请求执行范围，不授予跨租户权限。业务接口仍须执行动作授权、有效租户校验和领域范围约束；
-候选读取成功不保证某个业务动作可执行。业务自有的详情请求、角色内容差异与编辑门禁由业务处理。
-
-安装包消费者验证会检查示例的 Vue 类型、独立构建与组件交互，不替代业务后端授权验收。
+业务接口仍须执行动作授权、有效租户校验和领域范围约束。请求取消不会回滚服务端已经提交的操作。
+安装包消费者验证覆盖示例的 Vue 类型、独立构建和组件交互。
 
 ## 自定义业务页的搜索与导航面板
 

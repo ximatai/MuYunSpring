@@ -161,6 +161,13 @@ export { UiLanguageProvider, registerUiLanguageLocales } from '../vue-ui-antdv';
 export { default as LanguageSelector } from '../platform-workbench/LanguageSelector.vue';
 
 // Specialized business pages compose the same surfaces as the standard module runner.
+export { useTenantScope } from '../platform-components/useTenantScope';
+export type {
+  TenantScope,
+  TenantScopeExplorerBinding,
+  TenantScopeOptions,
+  TenantScopeSession,
+} from '../platform-components/useTenantScope';
 export {
   ManagementWorkspace,
   ManagementExplorerColumn,

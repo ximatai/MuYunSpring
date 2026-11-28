@@ -5,7 +5,6 @@ import net.ximatai.muyun.spring.platform.workflow.WorkflowOpinionInput;
 import com.fasterxml.jackson.databind.JsonNode;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.spring.web.WebListResponse;
-import net.ximatai.muyun.spring.web.WebPageRequest;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.CustomActionEndpoint;
@@ -18,7 +17,6 @@ import net.ximatai.muyun.spring.platform.workflow.WorkflowInstanceActionResult;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowModuleTaskContinueResult;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowModuleTaskProcessBundle;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowModuleTaskRuntimeService;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowNoticeReadStatus;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowRejectResubmitMode;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowRuntimeReadFacade;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowRuntimeRenderBundle;
@@ -27,18 +25,9 @@ import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskActionFacade;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskActionRequest;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskActionResult;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskAvailableAction;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowWorkbenchCard;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowWorkbenchQueryRequest;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowWorkbenchSort;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowWorkbenchStats;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowAssignmentKind;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowInstanceStatus;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowManualBranchCandidatePrecheckView;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowManualBranchCandidateView;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowManualRouteSelection;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowOvertimeStatus;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskKind;
-import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskStatus;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowRuntimeAddSignExplanationView;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowSubmitFacade;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowSubmitPreviewView;
@@ -58,7 +47,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import net.ximatai.muyun.spring.web.BusinessMutation;
 
-import java.time.Instant;
 import java.util.List;
 
 @RestController
@@ -223,21 +211,6 @@ public class WorkflowRuntimeWebController {
         });
     }
 
-    @GetMapping("/workbench/modules")
-    public net.ximatai.muyun.spring.platform.module.ModuleTitleCatalog workbenchModules() {
-        currentOperatorId();
-        return runtimeReadFacade.workbenchModuleTitles();
-    }
-
-    @PostMapping("/workbench/{board}/page")
-    public net.ximatai.muyun.spring.web.WebPageResponse<WorkflowWorkbenchCard> workbenchPage(
-            @PathVariable String board, @RequestBody(required = false) WorkflowWorkbenchPageWebRequest request) {
-        var query = normalizeWorkbenchRequest(request == null ? null : request.query());
-        var result = runtimeReadFacade.workbenchPage(board, currentOperatorId(), page(query.page()),
-                query.toQueryRequest(), request == null ? null : request.keyword());
-        return net.ximatai.muyun.spring.web.WebPageResponse.from(result.page(), java.util.Map.of("modules", result.modules(), "moduleTitles", result.moduleTitles()));
-    }
-
     @GetMapping("/instance/{instanceId}/tasks/view")
     public WebListResponse<net.ximatai.muyun.spring.platform.workflow.WorkflowHistoryTaskView> taskViews(@PathVariable String instanceId) {
         return new WebListResponse<>(runtimeReadFacade.instanceTaskViews(instanceId));
@@ -246,55 +219,6 @@ public class WorkflowRuntimeWebController {
     @GetMapping("/instance/{instanceId}/events/view")
     public WebListResponse<net.ximatai.muyun.spring.platform.workflow.WorkflowHistoryEventView> eventViews(@PathVariable String instanceId) {
         return new WebListResponse<>(runtimeReadFacade.instanceEventViews(instanceId));
-    }
-
-    @PostMapping("/workbench/todo/query")
-    public WebListResponse<WorkflowWorkbenchCard> todoCards(
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return new WebListResponse<>(runtimeReadFacade.todoCards(currentOperatorId(),
-                page(normalized.page()), normalized.toQueryRequest()));
-    }
-
-    @PostMapping("/workbench/done/query")
-    public WebListResponse<WorkflowWorkbenchCard> doneCards(
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return new WebListResponse<>(runtimeReadFacade.doneCards(currentOperatorId(),
-                page(normalized.page()), normalized.toQueryRequest()));
-    }
-
-    @PostMapping("/workbench/notice/query")
-    public WebListResponse<WorkflowWorkbenchCard> noticeCards(
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return new WebListResponse<>(runtimeReadFacade.noticeCards(currentOperatorId(),
-                page(normalized.page()), normalized.toQueryRequest()));
-    }
-
-    @PostMapping("/workbench/tracking/query")
-    public WebListResponse<WorkflowWorkbenchCard> trackingCards(
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return new WebListResponse<>(runtimeReadFacade.trackingCards(currentOperatorId(),
-                page(normalized.page()), normalized.toQueryRequest()));
-    }
-
-    @PostMapping("/workbench/delegation/query")
-    public WebListResponse<WorkflowWorkbenchCard> delegationCards(
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return new WebListResponse<>(runtimeReadFacade.delegationCards(currentOperatorId(),
-                page(normalized.page()), normalized.toQueryRequest()));
-    }
-
-    @PostMapping("/workbench/{board}/stats")
-    public WorkflowWorkbenchStats workbenchStats(
-            @PathVariable String board,
-            @RequestBody(required = false) WorkflowWorkbenchWebRequest request) {
-        WorkflowWorkbenchWebRequest normalized = normalizeWorkbenchRequest(request);
-        return runtimeReadFacade.workbenchStats(board, currentOperatorId(),
-                normalized.toQueryRequest());
     }
 
     @GetMapping("/task/{taskId}/module-task/prepare")
@@ -319,15 +243,6 @@ public class WorkflowRuntimeWebController {
                     request == null ? null : request.selectedRouteKeyOrDirectLinkKey(),
                     request == null ? null : request.selectedReason());
         });
-    }
-
-    private WorkflowWorkbenchWebRequest normalizeWorkbenchRequest(WorkflowWorkbenchWebRequest request) {
-        return request == null ? WorkflowWorkbenchWebRequest.empty() : request;
-    }
-
-    private PageRequest page(WebPageRequest request) {
-        WebPageRequest normalized = request == null ? WebPageRequest.DEFAULT : request;
-        return PageRequest.of(normalized.pageNum(), normalized.pageSize());
     }
 
     private String currentOperatorIdOrNull() {
@@ -416,50 +331,6 @@ record WorkflowSubmitWebRequest(String operatorId,
     }
 }
 
-record WorkflowWorkbenchWebRequest(
-        String operatorId,
-        WebPageRequest page,
-        String moduleAlias,
-        String recordId,
-        String definitionId,
-        String workflowVersionId,
-        String definitionVersionId,
-        WorkflowInstanceStatus instanceStatus,
-        String nodeKey,
-        WorkflowTaskKind taskKind,
-        WorkflowTaskStatus taskStatus,
-        WorkflowAssignmentKind assignmentKind,
-        WorkflowOvertimeStatus overtimeStatus,
-        WorkflowNoticeReadStatus readStatus,
-        Instant startedFrom,
-        Instant startedTo,
-        Instant receivedFrom,
-        Instant receivedTo,
-        Instant completedFrom,
-        Instant completedTo,
-        Instant lastOperatedFrom,
-        Instant lastOperatedTo,
-        Instant dueFrom,
-        Instant dueTo,
-        Boolean addedByAddSign,
-        String addSignSourceNodeKey,
-        String submitterUserId,
-        List<WorkflowWorkbenchSort> sorts) {
-    static WorkflowWorkbenchWebRequest empty() {
-        return new WorkflowWorkbenchWebRequest(null, WebPageRequest.DEFAULT, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, List.of());
-    }
-
-    WorkflowWorkbenchQueryRequest toQueryRequest() {
-        return new WorkflowWorkbenchQueryRequest(moduleAlias, recordId, definitionId, workflowVersionId,
-                definitionVersionId, instanceStatus, nodeKey, taskKind, taskStatus, assignmentKind, overtimeStatus,
-                readStatus, startedFrom, startedTo, receivedFrom, receivedTo, completedFrom, completedTo,
-                lastOperatedFrom, lastOperatedTo, dueFrom, dueTo, addedByAddSign, addSignSourceNodeKey,
-                submitterUserId, sorts);
-    }
-}
-
 record WorkflowModuleTaskContinueWebRequest(String operatorId,
                                             String reason, String reasonSourceLanguage,
                                             String selectedRouteKey,
@@ -471,6 +342,5 @@ record WorkflowModuleTaskContinueWebRequest(String operatorId,
     }
 }
 
-record WorkflowWorkbenchPageWebRequest(WorkflowWorkbenchWebRequest query, String keyword) { }
 
 record WorkflowManualBranchPlanWebRequest(String taskId, List<WorkflowManualRouteSelection> manualRouteSelections) { }

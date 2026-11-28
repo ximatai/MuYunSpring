@@ -75,6 +75,16 @@ export function useModuleHttpClient(): HttpClient {
   return context?.value?.http ?? resolveModuleHttpClient({}, config);
 }
 
+/** Lets hosts observe an injected transport replacement without recreating one per render. */
+export function useModuleHttpClientSource(moduleAlias: string) {
+  const config = inject(moduleContextConfigKey, undefined);
+  const context = inject(moduleContextKey, undefined);
+  return computed(() => {
+    const current = context?.value;
+    return current?.moduleAlias === moduleAlias ? current.http : resolveModuleHttpClient({}, config);
+  });
+}
+
 export function createModuleContext<TRecord>(options: ModuleContextOptions): ModuleContext<TRecord> {
   const http = resolveModuleHttpClient(options);
   return moduleContextOf<TRecord>(

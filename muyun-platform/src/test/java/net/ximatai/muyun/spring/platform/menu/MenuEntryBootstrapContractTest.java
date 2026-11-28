@@ -191,7 +191,12 @@ class MenuEntryBootstrapContractTest {
                 String schemeId = schemeService.insert(scheme());
                 String uiConfigId = publishedUiConfig("crm.customer", "list", PlatformUiSetType.LIST, true);
                 String templateId = queryTemplate("crm.customer", "default", true);
+                Menu board = moduleMenu(schemeId, "客户看板", "crm.customer");
+                board.setRoute("/app/customers");
+                board.setSortOrder(1);
+                String boardId = menuService.insert(board);
                 Menu menu = moduleMenu(schemeId, "客户", "crm.customer");
+                menu.setSortOrder(2);
                 menu.setDefaultUiConfigId(uiConfigId);
                 menu.setDefaultQueryTemplateId(templateId);
                 String menuId = menuService.insert(menu);
@@ -205,6 +210,9 @@ class MenuEntryBootstrapContractTest {
                 assertThat(moduleBootstrap.entry().menuId()).isEqualTo(menuId);
                 assertThat(moduleBootstrap.entry().defaultUiConfigId()).isEqualTo(uiConfigId);
                 assertThat(moduleBootstrap.clientType()).isEqualTo(PlatformUiClientType.WEB);
+                assertThatThrownBy(() -> bootstrapService.bootstrapByMenu(boardId))
+                        .isInstanceOf(PlatformException.class)
+                        .hasMessageContaining("requires module entry menu");
             }
         }
     }

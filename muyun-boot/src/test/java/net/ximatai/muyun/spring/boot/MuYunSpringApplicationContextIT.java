@@ -116,6 +116,12 @@ import net.ximatai.muyun.spring.iam.role.RoleService;
 import net.ximatai.muyun.spring.iam.role.RoleSharePolicy;
 import net.ximatai.muyun.spring.iam.role.TenantScopePolicy;
 import net.ximatai.muyun.spring.iam.logging.LoginAuditGovernanceService;
+import net.ximatai.muyun.spring.common.model.EntityLifecycle;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowInstance;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowInstanceDao;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowTask;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskDao;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowTaskKind;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
@@ -2172,6 +2178,119 @@ class MuYunSpringApplicationContextIT {
         } finally {
             userSessionService.logout(token);
         }
+    }
+
+    @Test
+    void personalWorkflowWorkbenchServesTenantMemberWithoutGovernanceGrants() {
+        String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+        String tenant = insertActiveTenant("workflow_member_" + suffix);
+        String foreignTenant = insertActiveTenant("workflow_foreign_" + suffix);
+        String user = "workflow_user_" + suffix;
+        String visibleSubmitter = "workflow_submitter_" + suffix;
+        String hiddenSubmitter = "workflow_hidden_" + suffix;
+        insertUser(tenant, user, user);
+        insertUser(tenant, visibleSubmitter, visibleSubmitter);
+        insertUser(tenant, hiddenSubmitter, hiddenSubmitter);
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id in (?, ?, ?)",
+                user, visibleSubmitter, hiddenSubmitter);
+        openTenantApplication(tenant, "iam");
+        String token = issueActiveSessionToken(tenant, user, user);
+        String pagePath = "/iam.workflow_workbench/todo/page";
+        String statsPath = "/iam.workflow_workbench/todo/stats";
+        String submitterPath = "/iam.workflow_workbench/todo/submitters/query";
+        try {
+            var headers = bearerHeaders(token);
+            var requests = Map.ofEntries(
+                    Map.entry("/iam.workflow_workbench/query", HttpMethod.POST),
+                    Map.entry(pagePath, HttpMethod.POST),
+                    Map.entry(statsPath, HttpMethod.POST),
+                    Map.entry(submitterPath, HttpMethod.POST),
+                    Map.entry("/iam.workflow_workbench/modules", HttpMethod.GET),
+                    Map.entry("/workflow/runtime/workbench/todo/page", HttpMethod.POST),
+                    Map.entry("/platform.module/iam.workflow_workbench/context", HttpMethod.GET),
+                    Map.entry("/iam.user/selector/query", HttpMethod.POST),
+                    Map.entry("/platform.module/iam.tenant/reference-context", HttpMethod.GET),
+                    Map.entry("/platform.module/iam.user/view-context", HttpMethod.GET),
+                    Map.entry("/workflow/delegation/query", HttpMethod.POST));
+            var responses = new java.util.TreeMap<String, ResponseEntity<JsonNode>>();
+            requests.forEach((path, method) -> responses.put(path, restTemplate.exchange(path, method,
+                    method == HttpMethod.POST ? new HttpEntity<>(Map.of(), headers) : new HttpEntity<>(headers), JsonNode.class)));
+            assertThat(responses).allSatisfy((path, response) -> {
+                int expected = Set.of("/iam.user/selector/query", "/workflow/delegation/query",
+                        "/platform.module/iam.tenant/reference-context", "/platform.module/iam.user/view-context")
+                        .contains(path) ? 403 : 200;
+                assertThat(response.getStatusCode().value()).as("%s: %s", path, response.getBody()).isEqualTo(expected);
+            });
+            assertThat(responses.get(pagePath).getBody().path("records")).isEmpty();
+            assertThat(responses.get(pagePath).getBody().path("total").asInt()).isZero();
+            assertThat(responses.get(submitterPath).getBody().path("records")).isEmpty();
+
+            String personalTask = insertWorkbenchTask(tenant, user, visibleSubmitter);
+            insertWorkbenchTask(tenant, hiddenSubmitter, hiddenSubmitter);
+            String foreignTask = insertWorkbenchTask(foreignTenant, user, hiddenSubmitter);
+            var misplacedTask = new WorkflowTask();
+            misplacedTask.setTenantId(tenant);
+            misplacedTask.setInstanceId(applicationContext.getBean(WorkflowTaskDao.class).findById(foreignTask).getInstanceId());
+            misplacedTask.setTaskKind(WorkflowTaskKind.APPROVAL);
+            misplacedTask.setAssigneeId(user);
+            EntityLifecycle.prepareInsert(misplacedTask, Instant.now());
+            applicationContext.getBean(WorkflowTaskDao.class).insert(misplacedTask);
+
+            var page = restTemplate.postForEntity(pagePath,
+                    new HttpEntity<>(Map.of("query", Map.of("operatorId", hiddenSubmitter)), headers), JsonNode.class);
+            assertThat(page.getStatusCode()).as("workbench rows: %s", page.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(page.getBody().path("total").asInt()).isEqualTo(1);
+            assertThat(page.getBody().at("/records/0/taskId").asText()).isEqualTo(personalTask);
+            assertThat(page.getBody().at("/records/0/business/readable").asBoolean()).isFalse();
+
+            var candidates = restTemplate.postForEntity(submitterPath,
+                    new HttpEntity<>(Map.of("selectedIds", List.of(visibleSubmitter, hiddenSubmitter)), headers), JsonNode.class);
+            assertThat(candidates.getStatusCode()).as("submitters: %s", candidates.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(candidates.getBody().path("records")).hasSize(1);
+            assertThat(candidates.getBody().at("/records/0/id").asText()).isEqualTo(visibleSubmitter);
+            assertThat(candidates.getBody().at("/records/0/title").asText()).isNotBlank();
+            assertThat(candidates.getBody().at("/records/0").size()).isEqualTo(2);
+
+            var filtered = restTemplate.postForEntity(pagePath,
+                    new HttpEntity<>(Map.of("query", Map.of("submitterUserId", hiddenSubmitter)), headers), JsonNode.class);
+            assertThat(filtered.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(filtered.getBody().path("total").asInt()).isZero();
+            var stats = restTemplate.postForEntity(statsPath, new HttpEntity<>(Map.of(), headers), JsonNode.class);
+            assertThat(stats.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(stats.getBody().at("/items/0/count").asInt()).isEqualTo(1);
+
+            headers.set(CurrentUserWebFilter.TENANT_HEADER, foreignTenant);
+            assertThat(restTemplate.postForEntity(pagePath, new HttpEntity<>(Map.of(), headers), JsonNode.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            assertThat(restTemplate.postForEntity(submitterPath, new HttpEntity<>(Map.of(), headers), JsonNode.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        } finally {
+            userSessionService.logout(token);
+        }
+    }
+
+    private String insertWorkbenchTask(String tenant, String assignee, String submitter) {
+        var instance = new WorkflowInstance();
+        instance.setTenantId(tenant);
+        instance.setDefinitionId("workbench-fixture");
+        instance.setWorkflowVersionId("workbench-fixture");
+        instance.setVersionNo(1);
+        instance.setModuleAlias("iam.user");
+        instance.setRecordId(submitter);
+        instance.setSnapshotText("{}");
+        instance.setStartedBy(submitter);
+        instance.setStartedAt(Instant.now());
+        EntityLifecycle.prepareInsert(instance, instance.getStartedAt());
+        applicationContext.getBean(WorkflowInstanceDao.class).insert(instance);
+
+        var task = new WorkflowTask();
+        task.setTenantId(tenant);
+        task.setInstanceId(instance.getId());
+        task.setTaskKind(WorkflowTaskKind.APPROVAL);
+        task.setAssigneeId(assignee);
+        EntityLifecycle.prepareInsert(task, instance.getStartedAt());
+        applicationContext.getBean(WorkflowTaskDao.class).insert(task);
+        return task.getId();
     }
 
     @Test

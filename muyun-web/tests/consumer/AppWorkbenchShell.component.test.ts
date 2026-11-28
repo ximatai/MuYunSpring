@@ -9,6 +9,10 @@ import Workbench from '@/platform-workbench/Workbench.vue';
 import RecordDetailDrawer from '@/platform-components/RecordDetailDrawer.vue';
 import { useWorkbenchNavigation, type WorkbenchNavigation } from '@/platform-workbench/workbenchNavigation';
 import type { MenuTreeNode, WorkbenchStartupState } from '@/web-contracts';
+import {
+  getMenuNavigationTarget,
+  type PageDescriptorResolveOptions,
+} from '@/platform-workbench/menuNavigation';
 import { configureUserPreferenceBackend } from '@/web-core/userPreferences';
 import {
   clearWorkspaceViewUnsavedState,
@@ -185,14 +189,18 @@ it('forwards a failed-load retry to the consumer that owns startup', async () =>
   wrapper.unmount();
 });
 
-it('uses the consumer router to apply an active tab change', async () => {
+async function mountRoutedShell(
+  initialState: WorkbenchStartupState,
+  path: string,
+  resolveOptions: PageDescriptorResolveOptions = {},
+) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
   });
-  await router.push('/a');
+  await router.push(path);
   await router.isReady();
-  const startupState = ref<WorkbenchStartupState>(startup());
+  const startupState = ref(initialState);
   const ShellHarness = defineComponent({
     setup() {
       return () =>
@@ -201,6 +209,7 @@ it('uses the consumer router to apply an active tab change', async () => {
           {
             startup: startupState.value,
             location: router.currentRoute.value.fullPath,
+            resolveOptions,
             realtimeStatus: 'connected',
             themeAppearance: 'dark',
             'onUpdate:startup': (value: WorkbenchStartupState) => (startupState.value = value),
@@ -211,12 +220,19 @@ it('uses the consumer router to apply an active tab change', async () => {
     },
   });
   const wrapper = mount(ShellHarness, { global: { plugins: [router] } });
+  await flushPromises();
+  return { wrapper, router, startupState };
+}
+
+it('uses the consumer router to apply an active tab change', async () => {
+  const { wrapper, router } = await mountRoutedShell(startup(), '/a');
   const workbench = wrapper.findComponent(Workbench);
 
   await workbench.vm.$emit('changeTab', 'menu:B');
   await flushPromises();
 
   expect(router.currentRoute.value.fullPath).toBe('/b?InstanceKey=menu%3AB');
+  wrapper.unmount();
 });
 
 it('creates independent tabs when the same user page opens twice', async () => {
@@ -445,6 +461,72 @@ it('preserves descriptor URL semantics when a menu opens in a new window', async
   expect(open).toHaveBeenCalledWith('https://bi.example.com/report', '_blank', 'noopener,noreferrer');
   open.mockRestore();
 });
+
+function todoStartup() {
+  const standard = {
+    id: 'todo-standard',
+    schemeId: 'test',
+    title: '待办管理',
+    entryType: 'module' as const,
+    moduleAlias: 'demo.todo_item',
+    openMode: 'tab' as const,
+  };
+  const board = {
+    ...standard,
+    id: 'todo-board',
+    title: '待办看板',
+    entryType: 'route' as const,
+    routeOverride: true,
+    route: '/app/todo',
+    entryParamsJson: '{"view":"board"}',
+  };
+  const start: WorkbenchStartupState = {
+    ...startup(),
+    menus: [board, standard].map((record) => ({ record, children: [] })),
+    tabs: [],
+    activeTabKey: undefined,
+  };
+  return { start, board };
+}
+
+it('switches and restores the standard and registered application entries for a shared module', async () => {
+  const { start, board } = todoStartup();
+  const options = { businessMenuRoutes: { '/app/todo': 'demo.todo_item' } };
+  const { wrapper, startupState, router } = await mountRoutedShell(start, '/demo/todo-item', options);
+  expect(startupState.value.activeTabKey).toBe('menu:todo-standard');
+  await wrapper.findComponent(Workbench).vm.$emit('selectMenu', board, getMenuNavigationTarget(board)!);
+  await flushPromises();
+  expect(startupState.value.tabs?.map((tab) => tab.key)).toEqual(['menu:todo-standard', 'menu:todo-board']);
+  const address = router.currentRoute.value.fullPath;
+  expect(address).toBe('/app/todo?menu=todo-board');
+  wrapper.unmount();
+
+  const refreshed = await mountRoutedShell(start, address, options);
+  expect(refreshed.startupState.value.activeTabKey).toBe('menu:todo-board');
+  expect(refreshed.startupState.value.tabs?.[0]?.pageDescriptor).toMatchObject({
+    pageType: 'business-route',
+    target: { route: '/app/todo', moduleAlias: 'demo.todo_item' },
+    entryParamsJson: '{"view":"board"}',
+  });
+  refreshed.wrapper.unmount();
+});
+
+it.each([undefined, 'demo.other_item'])(
+  'blocks menu clicks without the exact application route registration (%s)',
+  async (registeredModule) => {
+    const { start, board } = todoStartup();
+    const { wrapper, startupState, router } = await mountRoutedShell(start, '/demo/todo-item', {
+      businessRoutePrefixes: ['/app'],
+      businessMenuRoutes: registeredModule ? { '/app/todo': registeredModule } : undefined,
+    });
+    const workbench = wrapper.findComponent(Workbench);
+    await workbench.vm.$emit('selectMenu', board, getMenuNavigationTarget(board)!);
+    await flushPromises();
+    expect(startupState.value.tabs?.map((tab) => tab.key)).toEqual(['menu:todo-standard']);
+    expect(router.currentRoute.value.fullPath).toBe('/demo/todo-item');
+    wrapper.unmount();
+  },
+);
 
 it('refreshes menus without replacing open pages or the active tab', async () => {
   const menus = [

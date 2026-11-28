@@ -121,7 +121,31 @@ export function validateAndCompileMenuRoutes(
     grouped.set(path, [...(grouped.get(path) ?? []), item]);
   }
   const rejected = new Set<string>();
+  const rejectedOverrides = new Set<string>();
   for (const [path, entries] of grouped) {
+    const entriesWithoutOverride = entries.filter(({ menu }) => !menu.routeOverride);
+    const base = entriesWithoutOverride[0];
+    if (
+      base?.menu.entryType === 'module' &&
+      entriesWithoutOverride.every(({ route }) => routeSignature(route) === routeSignature(base.route))
+    ) {
+      for (const { menu } of entries) {
+        if (!menu.routeOverride) continue;
+        rejectedOverrides.add(menu.id);
+        issues.push(
+          issue(
+            'ROUTE_CONFLICT',
+            menu,
+            declaredRouteText(
+              'platform.screen.menuRouteCompiler.the-standard-dynamic-module-address-is-occupied-by-a-static',
+              '动态模块标准地址已被静态页面占用：{value1}',
+              { value1: path },
+            ),
+          ),
+        );
+      }
+      continue;
+    }
     const baseline = routeSignature(entries[0]!.route);
     if (entries.some((entry) => routeSignature(entry.route) !== baseline)) {
       rejected.add(path);
@@ -139,7 +163,9 @@ export function validateAndCompileMenuRoutes(
         );
     }
   }
-  const accepted = compiledRoutes.filter((entry) => !rejected.has(entry.route.path));
+  const accepted = compiledRoutes.filter(
+    (entry) => !rejected.has(entry.route.path) && !rejectedOverrides.has(entry.menu.id),
+  );
   const relatedRoutes = definitions
     .filter(
       (definition) =>

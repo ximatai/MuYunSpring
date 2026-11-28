@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 @Service
 public class WorkflowRuntimeReadFacade {
     private static final PageRequest ALL = new PageRequest(0, Integer.MAX_VALUE);
+    private static final int WORKBENCH_INSTANCE_BATCH_SIZE = 500;
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final Set<WorkflowRouteStatus> MANUAL_BRANCH_CANDIDATE_STATUSES = EnumSet.of(
             WorkflowRouteStatus.CANDIDATE,
@@ -329,16 +330,7 @@ public class WorkflowRuntimeReadFacade {
     /** One filtered snapshot owns rows, exact total and available module labels. */
     public WorkflowWorkbenchPage workbenchPage(String board, String operator, PageRequest pageRequest,
                                                WorkflowWorkbenchQueryRequest request, String keyword) {
-        List<WorkflowWorkbenchCard> source = switch (board.toUpperCase(java.util.Locale.ROOT)) {
-            case "TODO" -> todoCards(operator, ALL, request);
-            case "DONE" -> doneCards(operator, ALL, request);
-            case "NOTICE" -> noticeCards(operator, ALL, request);
-            case "TRACKING" -> trackingCards(operator, ALL, request);
-            case "DELEGATION" -> delegationCards(operator, ALL, request);
-            default -> throw PlatformErrors.badRequestText(TextReference.code(
-                    "platform.rejection.workflow-runtime-read.unsupported-workbench-view",
-                    "unsupported workflow workbench board: {value1}"), Map.of("value1", String.valueOf(board)));
-        };
+        var source = workbenchCards(board, operator, ALL, request);
         Map<String, WorkflowRecordSummary> summaries = new LinkedHashMap<>();
         var moduleTitles = new LinkedHashMap<>(recordSummaryResolver.moduleTitles().modules());
         var enriched = source.stream().map(card -> {
@@ -352,6 +344,83 @@ public class WorkflowRuntimeReadFacade {
         var directory = new net.ximatai.muyun.spring.platform.module.ModuleTitleCatalog(moduleTitles);
         return new WorkflowWorkbenchPage(PageResult.of(pageItems(filtered, normalizedPage), filtered.size(), normalizedPage), directory.originalTitles(), directory);
     }
+
+    public List<WorkflowWorkbenchCard> workbenchCards(String board, String operator, PageRequest pageRequest,
+                                                       WorkflowWorkbenchQueryRequest request) {
+        return switch (board.toUpperCase(java.util.Locale.ROOT)) {
+            case "TODO" -> todoCards(operator, pageRequest, request);
+            case "DONE" -> doneCards(operator, pageRequest, request);
+            case "NOTICE" -> noticeCards(operator, pageRequest, request);
+            case "TRACKING" -> trackingCards(operator, pageRequest, request);
+            case "DELEGATION" -> delegationCards(operator, pageRequest, request);
+            default -> throw unsupportedWorkbenchBoard(board);
+        };
+    }
+
+    /** Candidate identities are drawn from the same personal board as the task rows. */
+    public PageResult<WorkbenchSubmitter> workbenchSubmitters(String board, String operator, PageRequest pageRequest,
+                                                              String keyword, List<String> selectedIds) {
+        var selected = selectedIds == null ? Set.<String>of() : new LinkedHashSet<>(selectedIds);
+        var submitters = switch (board.toUpperCase(java.util.Locale.ROOT)) {
+            case "TODO" -> taskSubmitters(todoTasks(operator), selected);
+            case "DONE" -> taskSubmitters(doneTasks(operator), selected);
+            case "NOTICE" -> taskSubmitters(noticeTasks(operator), selected);
+            case "TRACKING" -> trackingSubmitter(operator, selected);
+            case "DELEGATION" -> taskSubmitters(delegationTasks(operator), selected);
+            default -> throw unsupportedWorkbenchBoard(board);
+        };
+        var titles = submitters.isEmpty() ? Map.<String, String>of() : userTitleResolver.titles(submitters);
+        String search = keyword == null ? "" : keyword.strip().toLowerCase(java.util.Locale.ROOT);
+        var filtered = submitters.stream()
+                .map(id -> {
+                    String displayTitle = title(id, titles);
+                    return new WorkbenchSubmitter(id, displayTitle == null ? id : displayTitle);
+                })
+                .filter(item -> item.title().toLowerCase(java.util.Locale.ROOT).contains(search))
+                .sorted(Comparator.comparing(WorkbenchSubmitter::title, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(WorkbenchSubmitter::id))
+                .toList();
+        var normalizedPage = page(pageRequest);
+        return PageResult.of(pageItems(filtered, normalizedPage), filtered.size(), normalizedPage);
+    }
+
+    private Set<String> taskSubmitters(List<WorkflowTask> tasks, Set<String> selected) {
+        var tasksByInstance = tasks.stream().collect(Collectors.groupingBy(WorkflowTask::getInstanceId));
+        var instanceIds = new ArrayList<>(tasksByInstance.keySet());
+        var selectedFilter = selected.stream().filter(Objects::nonNull).toList();
+        var result = new LinkedHashSet<String>();
+        for (int offset = 0; offset < instanceIds.size(); offset += WORKBENCH_INSTANCE_BATCH_SIZE) {
+            var batch = instanceIds.subList(offset,
+                    Math.min(instanceIds.size(), offset + WORKBENCH_INSTANCE_BATCH_SIZE));
+            var criteria = WorkflowTenantScope.criteria().in("id", batch);
+            // Keep the predicate bounded while applying the full selection below.
+            if (!selectedFilter.isEmpty() && selectedFilter.size() <= WORKBENCH_INSTANCE_BATCH_SIZE) {
+                criteria.in("startedBy", selectedFilter);
+            }
+            for (var instance : instanceDao.query(criteria, new PageRequest(0, batch.size()))) {
+                var related = tasksByInstance.get(instance.getId());
+                if (related != null && related.stream().anyMatch(task -> belongsToInstance(task, instance))
+                        && (selected.isEmpty() || selected.contains(instance.getStartedBy()))) {
+                    addUserId(result, instance.getStartedBy());
+                }
+            }
+        }
+        return result;
+    }
+
+    private Set<String> trackingSubmitter(String operator, Set<String> selected) {
+        var criteria = trackingCriteria(operator);
+        if (!selected.isEmpty() && !selected.contains(operator)) return Set.of();
+        return instanceDao.query(criteria, new PageRequest(0, 1)).isEmpty() ? Set.of() : Set.of(operator);
+    }
+
+    private static PlatformException unsupportedWorkbenchBoard(String board) {
+        return PlatformErrors.badRequestText(TextReference.code(
+                "platform.rejection.workflow-runtime-read.unsupported-workbench-view",
+                "unsupported workflow workbench board: {value1}"), Map.of("value1", String.valueOf(board)));
+    }
+
+    public record WorkbenchSubmitter(String id, String title) {}
 
     private static boolean matchesBusinessTitle(WorkflowRecordSummary summary, String search) {
         if (summary == null || !summary.readable() || summary.title() == null) return false;
@@ -393,17 +462,23 @@ public class WorkflowRuntimeReadFacade {
 
     public List<WorkflowWorkbenchCard> todoCards(String assigneeId, PageRequest pageRequest,
                                                  WorkflowWorkbenchQueryRequest request) {
+        return pageItems(cards("TODO", todoTasks(assigneeId, Sort.asc("dueAt"), Sort.desc("createdAt")), request),
+                page(pageRequest));
+    }
+
+    private List<WorkflowTask> todoTasks(String assigneeId, Sort... sorts) {
         String validAssigneeId = requireText(assigneeId, TextReference.code(
                 "platform.rejection.workflow-runtime-read.select-a-task-assignee",
                 "workflow assignee id must not be blank"));
-        List<WorkflowTask> tasks = taskDao.query(WorkflowTenantScope.criteria()
+        return taskDao.query(WorkflowTenantScope.criteria()
+                        .andGroup(group -> group.eq("assigneeId", validAssigneeId)
+                                .orEq("delegatedFromUserId", validAssigneeId))
                         .eq("taskStatus", WorkflowTaskStatus.TODO)
                         .in("taskKind", List.of(WorkflowTaskKind.APPROVAL, WorkflowTaskKind.BUSINESS,
                                 WorkflowTaskKind.RESUBMIT)),
-                ALL, Sort.asc("dueAt"), Sort.desc("createdAt")).stream()
+                ALL, sorts).stream()
                 .filter(task -> assignmentPolicyService.canSeeTodo(task, validAssigneeId))
                 .toList();
-        return pageItems(cards("TODO", tasks, request), page(pageRequest));
     }
 
     public List<WorkflowWorkbenchCard> doneCards(String processorId, PageRequest pageRequest) {
@@ -412,17 +487,23 @@ public class WorkflowRuntimeReadFacade {
 
     public List<WorkflowWorkbenchCard> doneCards(String processorId, PageRequest pageRequest,
                                                  WorkflowWorkbenchQueryRequest request) {
+        return pageItems(cards("DONE", doneTasks(processorId, Sort.desc("completedAt"), Sort.desc("updatedAt")), request),
+                page(pageRequest));
+    }
+
+    private List<WorkflowTask> doneTasks(String processorId, Sort... sorts) {
         String validProcessorId = requireText(processorId, TextReference.code(
                 "platform.rejection.workflow-runtime-read.select-a-task-processor",
                 "workflow processor id must not be blank"));
-        List<WorkflowTask> tasks = taskDao.query(WorkflowTenantScope.criteria()
+        return taskDao.query(WorkflowTenantScope.criteria()
+                        .andGroup(group -> group.eq("actualProcessorId", validProcessorId)
+                                .orEq("transferredBy", validProcessorId))
                         .in("taskStatus", List.of(WorkflowTaskStatus.DONE, WorkflowTaskStatus.REJECTED,
                                 WorkflowTaskStatus.ROLLED_BACK, WorkflowTaskStatus.TRANSFERRED)),
-                ALL, Sort.desc("completedAt"), Sort.desc("updatedAt")).stream()
+                ALL, sorts).stream()
                 .filter(task -> validProcessorId.equals(task.getActualProcessorId())
                         || validProcessorId.equals(task.getTransferredBy()))
                 .toList();
-        return pageItems(cards("DONE", tasks, request), page(pageRequest));
     }
 
     public List<WorkflowWorkbenchCard> noticeCards(String assigneeId, PageRequest pageRequest) {
@@ -431,15 +512,19 @@ public class WorkflowRuntimeReadFacade {
 
     public List<WorkflowWorkbenchCard> noticeCards(String assigneeId, PageRequest pageRequest,
                                                    WorkflowWorkbenchQueryRequest request) {
+        return pageItems(cards("NOTICE", noticeTasks(assigneeId, Sort.desc("createdAt")), request),
+                page(pageRequest));
+    }
+
+    private List<WorkflowTask> noticeTasks(String assigneeId, Sort... sorts) {
         String validAssigneeId = requireText(assigneeId, TextReference.code(
                 "platform.rejection.workflow-runtime-read.select-a-task-assignee",
                 "workflow assignee id must not be blank"));
-        List<WorkflowTask> tasks = taskDao.query(WorkflowTenantScope.criteria()
+        return taskDao.query(WorkflowTenantScope.criteria()
                         .eq("assigneeId", validAssigneeId)
                         .eq("taskKind", WorkflowTaskKind.NOTICE)
                         .in("taskStatus", List.of(WorkflowTaskStatus.TODO, WorkflowTaskStatus.NOTICED)),
-                ALL, Sort.desc("createdAt"));
-        return pageItems(cards("NOTICE", tasks, request), page(pageRequest));
+                ALL, sorts);
     }
 
     public WorkflowWorkbenchStats workbenchStats(String boardType, String operatorId) {
@@ -718,11 +803,8 @@ public class WorkflowRuntimeReadFacade {
 
     public List<WorkflowWorkbenchCard> trackingCards(String starterId, PageRequest pageRequest,
                                                      WorkflowWorkbenchQueryRequest request) {
-        String validStarterId = requireText(starterId, TextReference.code(
-                "platform.rejection.workflow-runtime-read.select-a-workflow-initiator",
-                "workflow starter id must not be blank"));
-        List<WorkflowInstance> instances = instanceDao.query(WorkflowTenantScope.criteria().eq("startedBy", validStarterId),
-                ALL, Sort.desc("startedAt"), Sort.desc("updatedAt"));
+        List<WorkflowInstance> instances = instanceDao.query(trackingCriteria(starterId), ALL,
+                Sort.desc("startedAt"), Sort.desc("updatedAt"));
         Map<String, String> userTitles = userTitles(List.of(), instances);
         List<WorkflowWorkbenchCard> cards = instances.stream()
                 .map(instance -> card("TRACKING", instance, null, currentAddSignNode(instance),
@@ -733,30 +815,42 @@ public class WorkflowRuntimeReadFacade {
         return pageItems(cards, page(pageRequest));
     }
 
+    private Criteria trackingCriteria(String starterId) {
+        String validStarterId = requireText(starterId, TextReference.code(
+                "platform.rejection.workflow-runtime-read.select-a-workflow-initiator",
+                "workflow starter id must not be blank"));
+        return WorkflowTenantScope.criteria().eq("startedBy", validStarterId);
+    }
+
     public List<WorkflowWorkbenchCard> delegationCards(String principalId, PageRequest pageRequest) {
         return delegationCards(principalId, pageRequest, WorkflowWorkbenchQueryRequest.empty());
     }
 
     public List<WorkflowWorkbenchCard> delegationCards(String principalId, PageRequest pageRequest,
                                                        WorkflowWorkbenchQueryRequest request) {
-        String validPrincipalId = requireText(principalId, TextReference.code(
-                "platform.rejection.workflow-runtime-read.select-an-approval-principal",
-                "workflow delegation principal id must not be blank"));
-        List<WorkflowTask> tasks = taskDao.query(WorkflowTenantScope.criteria()
-                        .eq("assignmentKind", WorkflowAssignmentKind.DELEGATED)
-                        .eq("delegatedFromUserId", validPrincipalId)
-                        .eq("taskStatus", WorkflowTaskStatus.TODO),
-                ALL, Sort.asc("dueAt"), Sort.desc("createdAt"));
+        var tasks = delegationTasks(principalId, Sort.asc("dueAt"), Sort.desc("createdAt"));
         Map<String, List<WorkflowTask>> tasksByInstance = new LinkedHashMap<>();
         for (WorkflowTask task : tasks) {
             tasksByInstance.computeIfAbsent(task.getInstanceId(), ignored -> new java.util.ArrayList<>()).add(task);
         }
         List<WorkflowWorkbenchCard> cards = tasksByInstance.values().stream()
                 .map(this::delegationCard)
+                .filter(Objects::nonNull)
                 .filter(card -> matches(card, request))
                 .sorted(sorter("DELEGATION", request))
                 .toList();
         return pageItems(cards, page(pageRequest));
+    }
+
+    private List<WorkflowTask> delegationTasks(String principalId, Sort... sorts) {
+        String validPrincipalId = requireText(principalId, TextReference.code(
+                "platform.rejection.workflow-runtime-read.select-an-approval-principal",
+                "workflow delegation principal id must not be blank"));
+        return taskDao.query(WorkflowTenantScope.criteria()
+                        .eq("assignmentKind", WorkflowAssignmentKind.DELEGATED)
+                        .eq("delegatedFromUserId", validPrincipalId)
+                        .eq("taskStatus", WorkflowTaskStatus.TODO),
+                ALL, sorts);
     }
 
     private List<WorkflowWorkbenchCard> cards(String boardType, List<WorkflowTask> tasks) {
@@ -768,18 +862,32 @@ public class WorkflowRuntimeReadFacade {
         Map<String, WorkflowInstance> instances = new LinkedHashMap<>();
         Map<String, WorkflowNodeInstance> nodes = new LinkedHashMap<>();
         for (WorkflowTask task : tasks) {
-            instances.computeIfAbsent(task.getInstanceId(), instanceDao::findById);
+            instances.computeIfAbsent(task.getInstanceId(), this::workbenchInstance);
             if (task.getNodeInstanceId() != null) {
-                nodes.computeIfAbsent(task.getNodeInstanceId(), nodeDao::findById);
+                nodes.computeIfAbsent(task.getNodeInstanceId(), id -> WorkflowTenantScope.visible(nodeDao.findById(id)));
             }
         }
         Map<String, String> userTitles = userTitles(tasks, instances.values());
         return tasks.stream()
+                .filter(task -> belongsToInstance(task, instances.get(task.getInstanceId())))
                 .map(task -> card(boardType, instances.get(task.getInstanceId()), task,
-                        nodes.get(task.getNodeInstanceId()), assigneeIds(task), userTitles))
+                        workbenchNode(task, nodes.get(task.getNodeInstanceId())), assigneeIds(task), userTitles))
                 .filter(card -> matches(card, request))
                 .sorted(sorter(boardType, request))
                 .toList();
+    }
+
+    private WorkflowInstance workbenchInstance(String id) {
+        return WorkflowTenantScope.visible(instanceDao.findById(id));
+    }
+
+    private static boolean belongsToInstance(WorkflowTask task, WorkflowInstance instance) {
+        return instance != null && Objects.equals(task.getTenantId(), instance.getTenantId());
+    }
+
+    private static WorkflowNodeInstance workbenchNode(WorkflowTask task, WorkflowNodeInstance node) {
+        return node != null && Objects.equals(task.getInstanceId(), node.getInstanceId())
+                && Objects.equals(task.getTenantId(), node.getTenantId()) ? node : null;
     }
 
     private List<String> assigneeIds(WorkflowTask task) {
@@ -805,24 +913,21 @@ public class WorkflowRuntimeReadFacade {
     }
 
     private WorkflowWorkbenchCard delegationCard(List<WorkflowTask> tasks) {
-        WorkflowTask representative = tasks.stream()
-                .sorted(Comparator.comparing(WorkflowTask::getCreatedAt,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .findFirst()
-                .orElseThrow(() -> PlatformErrors.badRequestText(TextReference.code(
-                        "platform.rejection.workflow-runtime-read.select-a-task-to-delegate",
-                        "workflow delegation task must not be empty")));
-        WorkflowInstance instance = instanceDao.findById(representative.getInstanceId());
-        WorkflowNodeInstance node = representative.getNodeInstanceId() == null
-                ? null
-                : nodeDao.findById(representative.getNodeInstanceId());
-        List<String> currentAssigneeIds = tasks.stream()
+        WorkflowInstance instance = workbenchInstance(tasks.getFirst().getInstanceId());
+        var validTasks = tasks.stream().filter(task -> belongsToInstance(task, instance)).toList();
+        if (validTasks.isEmpty()) return null;
+        WorkflowTask representative = validTasks.stream()
+                .min(Comparator.comparing(WorkflowTask::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .orElseThrow();
+        WorkflowNodeInstance node = representative.getNodeInstanceId() == null ? null
+                : workbenchNode(representative, nodeDao.findById(representative.getNodeInstanceId()));
+        List<String> currentAssigneeIds = validTasks.stream()
                 .flatMap(task -> assigneeIds(task).stream())
                 .filter(value -> value != null && !value.isBlank())
                 .distinct()
                 .toList();
         return card("DELEGATION", instance, representative, node, currentAssigneeIds,
-                userTitles(tasks, List.of(instance)), tasks.size());
+                userTitles(validTasks, List.of(instance)), validTasks.size());
     }
 
     private WorkflowWorkbenchCard card(String boardType,

@@ -24,6 +24,7 @@ import {
   type OpenRouteOptions,
 } from '../platform-workbench/workbenchNavigation';
 import {
+  canResolveMenuNavigationTarget,
   getMenuNavigationTarget,
   pageDescriptorToUrl,
   withPageInstanceKey,
@@ -180,6 +181,21 @@ function update(startup: WorkbenchStartupState, mode: 'push' | 'replace' | undef
 }
 
 function selectMenu(menu: MenuRecord, target: MenuNavigationTarget) {
+  if (!canResolveMenuNavigationTarget(target, props.resolveOptions, props.startup.menus)) return;
+  if (target.menuType === 'route' && props.resolveOptions.businessMenuRoutes?.[target.route] !== undefined) {
+    const url = menuTargetUrl(menu, target, props.resolveOptions);
+    const restored = restoreWorkbenchStartupStateFromUrl(
+      props.startup,
+      url,
+      props.resolveOptions,
+      false,
+      language,
+    );
+    if (restored === props.startup || restored.activeTabKey !== `menu:${menu.id}`) return;
+    if (target.openMode === 'window') window.open(url, '_blank', 'noopener,noreferrer');
+    else update(restored, 'push');
+    return;
+  }
   if (target.openMode === 'window') {
     window.open(menuTargetUrl(menu, target), '_blank', 'noopener,noreferrer');
     return;

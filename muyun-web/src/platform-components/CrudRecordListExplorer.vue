@@ -117,7 +117,7 @@ const emit = defineEmits<{
   select: [record: CrudRecordListBase];
   deselect: [];
   action: [action: UiRecordInlineAction, record: CrudRecordListBase];
-  loaded: [records: CrudRecordListBase[], total?: number];
+  loaded: [records: CrudRecordListBase[], total?: number, failed?: boolean];
   restored: [];
   recycleBinSummary: [total: number | undefined];
   sorted: [];
@@ -292,7 +292,7 @@ async function loadRecords(reason: UiTreeChangeReason = 'reset') {
     appliedKeyword.value = '';
   }
   try {
-    await context.runtime.ready;
+    await context.runtime.load();
     if (requestSeq !== recordsRequestSeq) return;
     const searchFields = context.runtime.snapshot()?.uiDescriptor?.page?.quickSearchFields;
     if (keyword && searchFields != null) request.quickSearchFields = [...searchFields];
@@ -343,7 +343,7 @@ async function loadRecords(reason: UiTreeChangeReason = 'reset') {
   } catch (cause) {
     if (requestSeq !== recordsRequestSeq) return;
     loadError.value = true;
-    if (reason === 'reset') emit('loaded', []);
+    if (reason === 'reset') emit('loaded', [], undefined, true);
     presentPlatformError(cause, { language, source: 'crud-record-list-explorer', phase: 'load' });
   } finally {
     if (requestSeq === recordsRequestSeq) loading.value = false;

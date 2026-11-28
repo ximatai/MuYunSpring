@@ -23,12 +23,18 @@ const emit = defineEmits<{
   /** Only the first unfiltered response represents the user's full candidate set. */
   loaded: [records: QueryListRecord[], initialFullResult: boolean, total?: number];
   refresh: [];
+  'load-failed': [];
 }>();
 
 const keyword = ref('');
 const initialFullResultDelivered = ref(false);
 
-function handleLoaded(records: QueryListRecord[], total?: number) {
+function handleLoaded(records: QueryListRecord[], total?: number, failed?: boolean) {
+  if (failed) {
+    emit('load-failed');
+    emit('loaded', [], false);
+    return;
+  }
   // Only an unfiltered response can stand for the full candidate set; an earlier search result must not consume it.
   const unfiltered = !keyword.value.trim();
   const initialFullResult = unfiltered && !initialFullResultDelivered.value;
@@ -56,7 +62,7 @@ function handleLoaded(records: QueryListRecord[], total?: number) {
       :empty-description="
         language.t('platform.screen.TenantScopeExplorer.no-accessible-active-tenants', '没有可访问的活跃租户')
       "
-      @loaded="(records, total) => handleLoaded(records as QueryListRecord[], total)"
+      @loaded="(records, total, failed) => handleLoaded(records as QueryListRecord[], total, failed)"
       @select="!disabled && emit('select', $event as QueryListRecord)"
       @deselect="!disabled && emit('deselect')"
     />

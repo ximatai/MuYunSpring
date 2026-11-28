@@ -121,6 +121,7 @@ class TenantMenuPageConfigurationRepositoryIT extends PlatformPostgresIntegratio
         items.insert(mixedLocalItem);
 
         String sourceId;
+        String boardSourceId;
         try (TenantContext.Scope ignored = TenantContext.system("Seed declared system menu")) {
             var scheme = new MenuScheme();
             scheme.setId(MenuSchemeService.ADMIN_SCHEME_ID);
@@ -130,7 +131,15 @@ class TenantMenuPageConfigurationRepositoryIT extends PlatformPostgresIntegratio
             schemeService.insert(scheme);
             Menu source = menu(MenuSchemeService.ADMIN_SCHEME_ID, "global-config", "global-query");
             source.setSystemManaged(true);
+            source.setSortOrder(2);
             sourceId = PlatformManagedMutationContext.runAsPlatformManaged(() -> menuService.insert(source));
+            Menu board = menu(MenuSchemeService.ADMIN_SCHEME_ID, null, null);
+            board.setTitle("Customer board");
+            board.setSortOrder(1);
+            board.setSystemManaged(true);
+            board.setRoute("/app/customers");
+            board.setEntryParamsJson("{\"view\":\"board\"}");
+            boardSourceId = PlatformManagedMutationContext.runAsPlatformManaged(() -> menuService.insert(board));
             assertThat(snapshots.snapshot("crm.customer").uiConfigs()).extracting(PlatformUiConfig::getId)
                     .containsExactly("global-config");
         }
@@ -139,6 +148,7 @@ class TenantMenuPageConfigurationRepositoryIT extends PlatformPostgresIntegratio
         provisioner.afterTenantCreated("tenant-a");
         provisioner.reconcileTenantAdminMenus("tenant-a");
         String copyId = DefaultTenantMenuProvisioner.tenantMenuId("tenant-a", sourceId);
+        String boardCopyId = DefaultTenantMenuProvisioner.tenantMenuId("tenant-a", boardSourceId);
         try (TenantContext.Scope ignored = TenantContext.system("Manage tenant menu with an explicit scheme")) {
             String schemeId = DefaultTenantMenuProvisioner.tenantAdminSchemeId("tenant-a");
             String ownMenuId = menuService.insert(menu(schemeId, "local-config", "local-query"));
@@ -153,6 +163,12 @@ class TenantMenuPageConfigurationRepositoryIT extends PlatformPostgresIntegratio
         try (TenantContext.Scope ignored = TenantContext.use("tenant-a");
              CurrentUserContext.Scope user = CurrentUserContext.use(CurrentUser.tenantUser("u", "user", "tenant-a", null))) {
             Menu copy = menuService.select(copyId);
+            Menu boardCopy = menuService.currentUserVisibleMenu(boardCopyId);
+            assertThat(boardCopy).isNotNull();
+            assertThat(boardCopy.getRoute()).isEqualTo("/app/customers");
+            assertThat(boardCopy.getEntryParamsJson()).isEqualTo("{\"view\":\"board\"}");
+            assertThat(menuService.navigationEntry(boardCopy).routeOverride()).isTrue();
+            assertThat(menuService.currentUserVisibleStandardModuleMenu("crm.customer").getId()).isEqualTo(copyId);
             assertThat(copy.getDefaultUiConfigId()).isEqualTo("global-config");
             assertThat(copy.getDefaultQueryTemplateId()).isEqualTo("global-query");
             assertThat(configService.select("global-config")).isNull();

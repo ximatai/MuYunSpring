@@ -237,8 +237,6 @@ it('record containers delegate chain errors to page feedback', () => {
   assert.match(treeSource, /tree\.value = \[\]/);
   assert.match(treeSource, /expandedKeys\.value = \[\]/);
   assert.match(treeSource, /emit\('loaded', \[\]\)/);
-  assert.match(crudListSource, /records\.value = \[\]/);
-  assert.match(crudListSource, /emit\('loaded', \[\]\)/);
 
   assert.notMatch(treeSource, /UiError/);
   assert.notMatch(crudListSource, /UiError/);

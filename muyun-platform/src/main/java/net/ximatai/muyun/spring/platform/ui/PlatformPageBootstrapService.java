@@ -120,7 +120,7 @@ public class PlatformPageBootstrapService {
     public PlatformPageBootstrap bootstrapByModule(String moduleAlias, PlatformUiClientType clientType) {
         PlatformUiClientType requestedClientType = clientType == null ? PlatformUiClientType.WEB : clientType;
         String validAlias = PlatformNameRules.requireModuleAlias(moduleAlias);
-        Menu menu = menuService.currentUserVisibleModuleMenu(validAlias);
+        Menu menu = menuService.currentUserVisibleStandardModuleMenu(validAlias);
         if (menu == null) {
             throw PlatformErrors.badRequestText(TextReference.code(
                     "platform.rejection.platform-page-bootstrap.module-menu-is-not-visible-or-does-not-exist",

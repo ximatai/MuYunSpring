@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.platform.web.workflow;
 
+import net.ximatai.muyun.spring.iam.web.WorkflowWorkbenchWebController;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
@@ -91,7 +92,8 @@ class WorkflowRuntimeWebControllerTest {
         submitReadFacade = mock(WorkflowSubmitReadFacade.class);
         mvc = MockMvcBuilders
                 .standaloneSetup(new WorkflowRuntimeWebController(runtimeReadFacade, taskActionFacade,
-                        instanceActionFacade, moduleTaskRuntimeService, submitFacade, submitReadFacade))
+                        instanceActionFacade, moduleTaskRuntimeService, submitFacade, submitReadFacade),
+                        new WorkflowWorkbenchWebController(runtimeReadFacade))
                 .addFilters(new CurrentUserWebFilter(() -> Optional.of(
                         CurrentUser.tenantUser("user-1", "User", "tenant-a"))))
                 .build();
@@ -374,7 +376,7 @@ class WorkflowRuntimeWebControllerTest {
         ArgumentCaptor<PageRequest> pageCaptor = ArgumentCaptor.forClass(PageRequest.class);
         ArgumentCaptor<WorkflowWorkbenchQueryRequest> queryCaptor =
                 ArgumentCaptor.forClass(WorkflowWorkbenchQueryRequest.class);
-        when(runtimeReadFacade.todoCards(eq("user-1"), pageCaptor.capture(), queryCaptor.capture()))
+        when(runtimeReadFacade.workbenchCards(eq("todo"), eq("user-1"), pageCaptor.capture(), queryCaptor.capture()))
                 .thenReturn(List.of(card));
 
         mvc.perform(post("/workflow/runtime/workbench/todo/query")
@@ -412,18 +414,18 @@ class WorkflowRuntimeWebControllerTest {
 
     @Test
     void shouldExposeDoneNoticeAndTrackingWorkbenchBoards() throws Exception {
-        when(runtimeReadFacade.doneCards(eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
+        when(runtimeReadFacade.workbenchCards(eq("done"), eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
                 org.mockito.ArgumentMatchers.any(WorkflowWorkbenchQueryRequest.class)))
                 .thenReturn(List.of());
-        when(runtimeReadFacade.noticeCards(eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
+        when(runtimeReadFacade.workbenchCards(eq("notice"), eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
                 org.mockito.ArgumentMatchers.any(WorkflowWorkbenchQueryRequest.class)))
                 .thenReturn(List.of());
-        when(runtimeReadFacade.delegationCards(eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
+        when(runtimeReadFacade.workbenchCards(eq("delegation"), eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
                 org.mockito.ArgumentMatchers.any(WorkflowWorkbenchQueryRequest.class)))
                 .thenReturn(List.of());
         ArgumentCaptor<WorkflowWorkbenchQueryRequest> trackingQueryCaptor =
                 ArgumentCaptor.forClass(WorkflowWorkbenchQueryRequest.class);
-        when(runtimeReadFacade.trackingCards(eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
+        when(runtimeReadFacade.workbenchCards(eq("tracking"), eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
                 trackingQueryCaptor.capture()))
                 .thenReturn(List.of());
 
@@ -458,7 +460,7 @@ class WorkflowRuntimeWebControllerTest {
                 ArgumentCaptor.forClass(WorkflowWorkbenchQueryRequest.class);
         ArgumentCaptor<WorkflowWorkbenchQueryRequest> statsQueryCaptor =
                 ArgumentCaptor.forClass(WorkflowWorkbenchQueryRequest.class);
-        when(runtimeReadFacade.noticeCards(eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
+        when(runtimeReadFacade.workbenchCards(eq("notice"), eq("user-1"), org.mockito.ArgumentMatchers.any(PageRequest.class),
                 noticeQueryCaptor.capture()))
                 .thenReturn(List.of());
         when(runtimeReadFacade.workbenchStats(eq("notice"), eq("user-1"), statsQueryCaptor.capture()))

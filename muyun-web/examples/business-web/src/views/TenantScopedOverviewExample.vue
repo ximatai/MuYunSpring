@@ -1,113 +1,65 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import {
   ManagementWorkspace,
   ManagementExplorerColumn,
   TenantScopeExplorer,
   UiButton,
-  createModuleContext,
-  withHttpHeaders,
+  useTenantScope,
   type CurrentUser,
   type HttpClient,
-  type ModuleContext,
-  type QueryListRecord,
 } from '@ximatai/muyun-web-app';
 
-// The owning business supplies its authorized overview endpoint and current session transport.
 const props = defineProps<{ currentUser?: CurrentUser; http: HttpClient; overviewPath: string }>();
-const identity = computed(() =>
-  JSON.stringify([props.currentUser?.userId, props.currentUser?.system, props.currentUser?.tenantId]),
-);
-const selectedTenantId = ref('');
-const tenantContext = shallowRef<ModuleContext<QueryListRecord>>();
-const tenantReloadKey = ref(0);
-const reloadKey = ref(0);
-const tenantId = computed(() => {
-  const user = props.currentUser;
-  if (!user) return '';
-  return user.system ? selectedTenantId.value : (user.tenantId ?? '');
+const { explorer, session } = useTenantScope({
+  currentUser: () => props.currentUser,
+  http: () => props.http,
+  preferenceKey: 'business.overview',
 });
+const reloadKey = ref(0);
 const overview = shallowRef<Record<string, unknown>>();
 const loading = ref(false);
 const failed = ref(false);
 
 watch(
-  [identity, () => props.http],
-  () => {
-    selectedTenantId.value = '';
-    tenantContext.value =
-      props.currentUser?.system === true
-        ? createModuleContext<QueryListRecord>({
-            moduleAlias: 'iam.tenant',
-            runtimeAccess: 'REFERENCE',
-            http: props.http,
-          })
-        : undefined;
-  },
-  { immediate: true, flush: 'sync' },
-);
-
-watch(
-  [identity, tenantId, () => props.http, () => props.overviewPath, reloadKey],
-  async (_, __, onCleanup) => {
+  [session, () => props.overviewPath, reloadKey],
+  async ([scope, path], _, onCleanup) => {
     overview.value = undefined;
     failed.value = false;
     loading.value = false;
-    if (!tenantId.value) return;
-    const controller = new AbortController();
-    let active = true;
-    onCleanup(() => {
-      active = false;
-      controller.abort();
-    });
+    if (!scope) return;
+    // Also cancel a replaced or manually refreshed read within the same tenant session.
+    const read = new AbortController();
+    onCleanup(() => read.abort());
     loading.value = true;
     try {
-      // Clear old facts synchronously, but wait for the host's props to settle before sending.
-      await Promise.resolve();
-      if (!active) return;
-      // Freeze the execution tenant for this request; do not mutate the shared session client.
-      const scopedHttp = withHttpHeaders(props.http, { 'X-MuYun-Tenant-Id': tenantId.value });
-      const result = await scopedHttp.request<Record<string, unknown>>({
-        path: props.overviewPath,
-        signal: controller.signal,
-      });
-      if (active) overview.value = result;
+      const result = await scope.http.request<Record<string, unknown>>({ path, signal: read.signal });
+      if (!read.signal.aborted && !scope.signal.aborted) overview.value = result;
     } catch {
-      if (active) failed.value = true;
+      if (!read.signal.aborted && !scope.signal.aborted) failed.value = true;
     } finally {
-      if (active) loading.value = false;
+      if (!read.signal.aborted && !scope.signal.aborted) loading.value = false;
     }
   },
-  { immediate: true, flush: 'sync' },
+  { immediate: true },
 );
-
-function selectTenant(record: QueryListRecord) {
-  selectedTenantId.value = record.id == null ? '' : String(record.id);
-}
 </script>
 
 <template>
-  <ManagementWorkspace :explorer-count="tenantContext ? 1 : 0">
+  <ManagementWorkspace :explorer-count="explorer ? 1 : 0">
     <ManagementExplorerColumn
-      v-if="tenantContext"
-      :key="identity"
+      v-if="explorer"
+      :key="explorer.key"
       collapsible
       title="管理范围"
-      :has-selection="Boolean(tenantId)"
+      :has-selection="Boolean(session)"
     >
-      <TenantScopeExplorer
-        :context="tenantContext"
-        :selected-id="tenantId || undefined"
-        :reload-key="tenantReloadKey"
-        @select="selectTenant"
-        @deselect="selectedTenantId = ''"
-        @refresh="tenantReloadKey++"
-      />
+      <TenantScopeExplorer v-bind="explorer.props" v-on="explorer.on" />
     </ManagementExplorerColumn>
     <section class="tenant-overview-example">
       <h2>业务概览</h2>
       <p v-if="!currentUser">等待身份加载</p>
-      <p v-else-if="!tenantId">{{ currentUser.system ? '请选择执行租户' : '当前身份缺少执行租户' }}</p>
+      <p v-else-if="!session">{{ currentUser.system ? '请选择执行租户' : '当前身份缺少执行租户' }}</p>
       <template v-else>
         <UiButton :disabled="loading" @click="reloadKey++">刷新概览</UiButton>
         <p v-if="loading">正在加载</p>

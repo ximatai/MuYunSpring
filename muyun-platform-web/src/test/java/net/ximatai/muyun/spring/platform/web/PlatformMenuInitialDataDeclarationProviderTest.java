@@ -101,8 +101,29 @@ class PlatformMenuInitialDataDeclarationProviderTest {
     }
 
     @Test
+    void oneModuleCanDeclareStandardAndRoutedEntries() {
+        try (var context = context(SeparatePresentationsWeb.class)) {
+            registerStaticModules(context);
+            initializePlatformMenus(context);
+            assertThat(moduleService.resolveVisibleModule("platform.presentations").getEntryType())
+                    .isEqualTo(net.ximatai.muyun.spring.platform.module.ModuleEntryType.MODULE);
+            assertThat(menuService.select("read.standard")).satisfies(menu -> {
+                assertThat(menu.getRoute()).isNull();
+                assertThat(menu.getPageMode()).isEqualTo(MenuPageMode.LIST);
+            });
+            assertThat(menuService.select("read.board")).satisfies(menu -> {
+                assertThat(menu.getModuleAlias()).isEqualTo("platform.presentations");
+                assertThat(menu.getRoute()).isEqualTo("/app/read-board");
+                assertThat(menu.getPageMode()).isNull();
+                assertThat(menuService.navigationEntry(menu).routeOverride()).isTrue();
+            });
+        }
+    }
+
+    @Test
     void rejectsPresentationConfigurationThatTheDeclaredEntryCannotConsume() {
-        for (var type : List.of(RouteUiConfigWeb.class, RouteQueryConfigWeb.class, ExternalParamsWeb.class)) {
+        for (var type : List.of(RouteUiConfigWeb.class, RouteQueryConfigWeb.class, ExternalParamsWeb.class,
+                InvalidRouteOverrideWeb.class, NativeRouteOverrideWeb.class)) {
             try (var context = context(type)) {
                 var provider = new PlatformMenuInitialDataDeclarationProvider(menuService, context);
                 assertThatThrownBy(provider::declarations).isInstanceOf(IllegalStateException.class);
@@ -136,6 +157,22 @@ class PlatformMenuInitialDataDeclarationProviderTest {
             alias = "platform.named_route", title = "Read views", route = "/platform/read")
     @PlatformMenu(id = "read.route.current", parent = PlatformMenuGroups.MODELING, entryParamsJson = "{\"view\":\"current\"}")
     static class NamedRouteEntriesWeb {}
+
+    @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
+            alias = "platform.presentations", title = "Read views")
+    @PlatformMenu(id = "read.standard", parent = PlatformMenuGroups.MODELING)
+    @PlatformMenu(id = "read.board", parent = PlatformMenuGroups.MODELING, route = "/app/read-board")
+    static class SeparatePresentationsWeb {}
+
+    @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
+            alias = "platform.invalid_override", title = "Invalid route")
+    @PlatformMenu(parent = PlatformMenuGroups.MODELING, route = "/app/read?menu=other")
+    static class InvalidRouteOverrideWeb {}
+
+    @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
+            alias = "platform.native_route", title = "Native route", route = "/app/native")
+    @PlatformMenu(parent = PlatformMenuGroups.MODELING, route = "/app/custom")
+    static class NativeRouteOverrideWeb {}
 
     @Test
     void shouldRegisterPlatformAdminSchemeGroupsAndModuleMenus() {

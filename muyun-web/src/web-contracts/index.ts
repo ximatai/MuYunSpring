@@ -673,6 +673,8 @@ export interface MenuRecord extends StandardEnabledTreeEntity {
   title: string;
   schemeId: string;
   entryType?: MenuEntryType;
+  /** This menu supplies a registered route for a standard module. */
+  routeOverride?: boolean;
   openMode?: MenuOpenMode;
   moduleAlias?: string;
   route?: string;
@@ -708,6 +710,7 @@ export interface ModuleMenuTarget {
 }
 
 export interface RouteMenuTarget {
+  routeOverride?: boolean;
   menuId: string;
   menuType: 'route';
   openMode: MenuOpenMode;
@@ -795,6 +798,8 @@ export interface RoutePageTarget {
   defaultUiConfigId?: string;
   defaultQueryTemplateId?: string;
   route?: string;
+  /** Carries the authorized menu id when this path can serve distinct menu entries. */
+  addressByMenu?: boolean;
   routeName?: string;
   pageKey?: string;
   moduleAlias?: string;

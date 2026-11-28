@@ -9,7 +9,23 @@ export type {
   ModuleRuntimeContextState,
 } from './runtimeContext';
 export type { ModuleAbilityClients, ModuleAbilities } from './abilities';
-export * from './moduleContext';
+export {
+  configureModuleContext,
+  createModuleContext,
+  createModuleTreeContext,
+  ModuleContextProvider,
+  ModuleHttpProvider,
+  provideModuleContextConfig,
+  useModuleContext,
+  useModuleHttpClient,
+  useModuleTreeContext,
+} from './moduleContext';
+export type {
+  ModuleContext,
+  ModuleContextConfig,
+  ModuleContextOptions,
+  ModuleTreeContext,
+} from './moduleContext';
 
 export * from './pageActionEntries';
 

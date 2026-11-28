@@ -356,6 +356,24 @@ describe('CrudRecordListExplorer', () => {
     wrapper.unmount();
   });
 
+  it('clears stale rows and reports a failed reset instead of a successful empty directory', async () => {
+    const context = createContext([], [{ id: 'previous' }]);
+    const wrapper = shallowMount(CrudRecordListExplorer, { props: { context } });
+    try {
+      await flushPromises();
+      expect(wrapper.emitted('loaded')?.at(-1)).toEqual([[{ id: 'previous' }], 1]);
+      context.crud.query = async () => {
+        throw new Error('Directory unavailable');
+      };
+      await wrapper.setProps({ keyword: 'search' });
+      await flushPromises();
+      expect(wrapper.findComponent({ name: 'RecordListExplorer' }).props('records')).toEqual([]);
+      expect(wrapper.emitted('loaded')?.at(-1)).toEqual([[], undefined, true]);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('forwards upstream navigator criteria and reloads when they change', async () => {
     const requests: Array<WebQueryRequest | undefined> = [];
     const wrapper = shallowMount(CrudRecordListExplorer, {
@@ -611,7 +629,11 @@ function createContext(
   };
   return {
     moduleAlias,
-    runtime: { ready: Promise.resolve({}), snapshot: () => ({ sortPartitionFields }) },
+    runtime: {
+      load: async () => ({}),
+      ready: Promise.resolve({}),
+      snapshot: () => ({ sortPartitionFields }),
+    },
     crud,
     abilities: {
       has: () => false,

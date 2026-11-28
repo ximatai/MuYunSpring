@@ -7,7 +7,6 @@ import {
   ModuleHttpProvider,
   useAssistantSurfaceHost,
   useModuleContext,
-  withHttpHeaders,
   type AssistantInvocationToken,
 } from '@muyun/web-core';
 import {
@@ -30,6 +29,7 @@ import {
   RecordPanelState,
   type QueryListRecord,
 } from '@muyun/platform-components';
+import { useModuleHttpClientSource } from '../web-core/module/moduleContext';
 import { usePageDataChange } from '../platform-admin-runtime/pageRealtime';
 import ModulePageHostRuntime from './ModulePageHostRuntime.vue';
 import { assistantBusinessScopeKey } from './assistantBusinessScope';
@@ -83,7 +83,13 @@ function reloadConfigurationWhenIdle() {
   configurationChanged.value = false;
   startBusinessSession();
 }
-const tenantController = useTenantScopeController(controlContext, Boolean(props.recordOnly), blocked);
+const controlHttp = useModuleHttpClientSource(props.descriptor.target.moduleAlias);
+const tenantController = useTenantScopeController(
+  controlContext,
+  controlHttp,
+  Boolean(props.recordOnly),
+  blocked,
+);
 const tenantScope = tenantController.selected;
 const inheritedAssistantScope = inject(assistantBusinessScopeKey, undefined);
 const effectiveAssistantScope = computed(() =>
@@ -108,22 +114,47 @@ interface TenantScopeSettlement {
   reject(cause: Error): void;
 }
 const tenantScopeSettlements = new Set<TenantScopeSettlement>();
-const sessionHttp = computed(() => {
-  // Every generation gets a fresh transport. Existing sessions retain the one
-  // they captured, so late responses cannot bleed into the replacement session.
-  void generation.value;
-  if (props.recordOnly) return controlContext.http;
-  const tenantId = tenantScope.value?.id == null ? undefined : String(tenantScope.value.id);
-  return withHttpHeaders(controlContext.http, { 'X-MuYun-Tenant-Id': tenantId });
+const sessionHttp = computed(() =>
+  props.recordOnly
+    ? controlHttp.value
+    : (tenantController.session.value?.http ?? tenantController.context.value!.http),
+);
+const businessTenantPolicy = computed(() => {
+  const sourceGeneration = generation.value;
+  return {
+    tenantScopeExplorerCount: tenantController.tenantScopeExplorerCount,
+    tenantScopeFixedByIdentity: tenantController.tenantScopeFixedByIdentity,
+    setRequired(required: boolean) {
+      if (sourceGeneration === generation.value) tenantController.setRequired(required);
+    },
+  };
 });
+const scopeBoundary = computed(() => tenantController.session.value ?? tenantController.context.value);
+let identityContext = tenantController.context.value;
 function startBusinessSession() {
   generation.value += 1;
   pending.value = true;
   failure.value = undefined;
   settleTenantScopeWaiters();
 }
-watch([tenantScope, () => props.reloadKey], startBusinessSession, { flush: 'sync' });
-function acceptSession(session: ModulePageSessionView) {
+watch(
+  [scopeBoundary, () => props.reloadKey],
+  () => {
+    if (identityContext !== tenantController.context.value) {
+      identityContext = tenantController.context.value;
+      view.value = undefined;
+      if (blocked.value) {
+        blocked.value = false;
+        interaction.value = { dirty: false, busy: false };
+        emit('interaction-state-change', { editing: false, busy: false, dirty: false });
+      }
+    }
+    startBusinessSession();
+  },
+  { flush: 'sync' },
+);
+function acceptSession(session: ModulePageSessionView, sourceGeneration: number) {
+  if (sourceGeneration !== generation.value) return;
   view.value = session;
   failure.value = undefined;
   pending.value = false;
@@ -131,7 +162,8 @@ function acceptSession(session: ModulePageSessionView) {
     emit('record-only-ready', session.selectedRecord);
   }
 }
-function rejectSession(session: ModulePageSessionView, message: string) {
+function rejectSession(session: ModulePageSessionView, message: string, sourceGeneration: number) {
+  if (sourceGeneration !== generation.value) return;
   // Keep the stable renderer mounted after an initial business bootstrap error.
   // It owns the tenant explorer, so a system user can select a tenant and retry.
   if (!view.value) view.value = session;
@@ -344,11 +376,12 @@ defineExpose({
   </p>
   <ModulePageBusinessSession
     :key="generation"
+    :generation="generation"
     :descriptor="descriptor"
     :require-configured-page="requireConfiguredPage"
     :record-only="recordOnly"
     :tenant-scope="tenantScope"
-    :tenant-controller="tenantController"
+    :tenant-controller="businessTenantPolicy"
     :http="recordOnly ? undefined : sessionHttp"
     @ready="acceptSession"
     @failed="rejectSession"

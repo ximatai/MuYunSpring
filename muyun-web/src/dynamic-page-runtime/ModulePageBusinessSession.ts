@@ -10,6 +10,7 @@ import type { QueryListRecord } from '@muyun/platform-components';
 export default defineComponent({
   name: 'ModulePageBusinessSession',
   props: {
+    generation: { type: Number, required: true },
     descriptor: { type: Object as PropType<ModulePageSessionProps['descriptor']>, required: true },
     requireConfiguredPage: Boolean,
     recordOnly: Object as PropType<ModulePageSessionProps['recordOnly']>,
@@ -21,8 +22,9 @@ export default defineComponent({
     http: Object as PropType<ModulePageSessionProps['http']>,
   },
   emits: {
-    ready: (session: ModulePageSessionView) => Boolean(session),
-    failed: (session: ModulePageSessionView, message: string) => Boolean(session) && Boolean(message),
+    ready: (session: ModulePageSessionView, generation: number) => Boolean(session) && generation >= 0,
+    failed: (session: ModulePageSessionView, message: string, generation: number) =>
+      Boolean(session) && Boolean(message) && generation >= 0,
     'interaction-state-change': (state: { editing: boolean; busy: boolean; dirty?: boolean }) =>
       Boolean(state),
     'record-only-change': (mutation: {
@@ -32,13 +34,14 @@ export default defineComponent({
     'record-only-close': () => true,
   },
   setup(props, { emit }) {
+    const generation = props.generation;
     const session = proxyRefs(
       useModulePageSession(props, emit, () => {
         if (session.pageBootstrapError) {
-          emit('failed', session, session.pageBootstrapError);
+          emit('failed', session, session.pageBootstrapError, generation);
           return;
         }
-        emit('ready', session);
+        emit('ready', session, generation);
       }),
     );
     return () => null;

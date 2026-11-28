@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.platform.menu.MenuService;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import java.util.HashSet;
 import java.util.List;
@@ -24,6 +25,8 @@ final class PlatformMenuDeclarations {
                 throw new IllegalStateException("Duplicate @PlatformMenu id: " + menu.id());
             if (menu.accessMode() != menus.getFirst().accessMode())
                 throw new IllegalStateException("Menus of one module must share accessMode: " + type.getName());
+            if (!menu.route().isBlank() && !MenuService.isValidRouteOverride(menu.route().trim()))
+                throw new IllegalStateException("Invalid @PlatformMenu route for " + type.getName() + ": " + menu.route());
             if (!menu.entryParamsJson().isBlank()) {
                 try {
                     if (!JSON.readTree(menu.entryParamsJson()).isObject())

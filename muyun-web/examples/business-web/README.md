@@ -51,8 +51,8 @@
 ## 自定义业务页的租户选择
 
 `TenantScopedOverviewExample.vue` 只依赖公开包，接收当前用户、宿主客户端和概览接口路径。
-它组合 `ManagementWorkspace`、`ManagementExplorerColumn`、`TenantScopeExplorer`，使用
-`iam.tenant` 的授权引用候选，为业务请求绑定执行租户，处理空选择、身份变更、取消与迟到响应。
+它使用 `useTenantScope` 获取租户会话及授权候选，组合 `ManagementWorkspace`、
+`ManagementExplorerColumn` 和 `TenantScopeExplorer`，并通过会话客户端加载业务概览。
 组件由业务宿主接入，不在默认的本地 fixture 演示页自动访问真实后端。
 完整用法和服务端边界见[消费者接入文档](../../../docs/frontend/LOCAL_CONSUMER.md#自定义业务页的执行租户选择)。
 安装包消费者测试会实际构建并挂载本组件，确保业务无需使用内部路径或源码 alias。

@@ -75,7 +75,7 @@ describe('workflow client public contracts', () => {
     expect(result.total).toBe(42);
     expect(request).toHaveBeenLastCalledWith({
       method: 'POST',
-      path: '/workflow/runtime/workbench/todo/page',
+      path: '/iam.workflow_workbench/todo/page',
       headers: { 'X-MuYun-Content-Languages': 'zh-CN,en,de' },
       body: {
         query: {
@@ -91,7 +91,7 @@ describe('workflow client public contracts', () => {
     await client.eventViews('i/1');
     expect(request).toHaveBeenLastCalledWith({ path: '/workflow/runtime/instance/i%2F1/events/view' });
     await client.workbenchModules();
-    expect(request).toHaveBeenLastCalledWith({ path: '/workflow/runtime/workbench/modules' });
+    expect(request).toHaveBeenLastCalledWith({ path: '/iam.workflow_workbench/modules' });
   });
   it('unwraps server records for tasks, actions, manual routes, workbench and archived instances', async () => {
     const records = [{ id: 'one' }];
@@ -112,7 +112,7 @@ describe('workflow client public contracts', () => {
       expect(result).toBe(records);
     expect(request).toHaveBeenCalledWith({
       method: 'POST',
-      path: '/workflow/runtime/workbench/todo/query',
+      path: '/iam.workflow_workbench/todo/query',
       headers: { 'X-MuYun-Content-Languages': 'zh-CN,en,de' },
       body: { page: { pageNum: 2, pageSize: 30 }, moduleAlias: 'demo.purchase' },
     });

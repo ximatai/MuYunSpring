@@ -216,6 +216,7 @@ class DefaultTenantMenuProvisionerTest {
                     .getFirst();
             copiedUser.setPlatformManaged(Boolean.FALSE);
             copiedUser.setRoute("/tenant-owned-users");
+            copiedUser.setPageMode(null);
             menuService.update(copiedUser);
         }
 

@@ -32,15 +32,18 @@ export type {
 export type { WorkspaceViewHost } from './workspaceViewHost';
 export {
   createMenuTab,
+  canResolveMenuNavigationTarget,
   canonicalDynamicModulePath,
   dynamicModuleAliasFromPath,
   findFirstNavigationMenu,
   getMenuNavigationTarget,
+  hasCanonicalModuleMenuAt,
   isTabMenuTarget,
   isWindowMenuTarget,
   pageDescriptorFromUrl,
   pageDescriptorToUrl,
   pageInstanceKeyOf,
+  registeredBusinessMenuRouteConflicts,
   resolvePageDescriptor,
   tabIdentityKeyOf,
   tabKeyOf,

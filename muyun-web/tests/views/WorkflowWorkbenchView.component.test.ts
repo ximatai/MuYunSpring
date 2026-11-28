@@ -4,6 +4,7 @@ import { defineComponent, h, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
 import {
   createLanguageContext,
+  AppError,
   businessContentLanguageContext,
   provideLanguageContext,
   ModuleContextProvider,
@@ -49,15 +50,16 @@ function page(id: string) {
 function mountWorkbench(
   request: (options: HttpRequestOptions) => Promise<unknown>,
   language?: ReturnType<typeof createLanguageContext>,
+  currentUser = { system: true } as CurrentUser,
 ) {
   const context = {
-    moduleAlias: 'workflow.workbench',
+    moduleAlias: 'iam.workflow_workbench',
     http: { request },
   } as unknown as ModuleContext<unknown>;
   const harness = defineComponent({
     setup() {
       if (language) provideLanguageContext(language);
-      provideCurrentUserContext(ref({ system: true } as CurrentUser));
+      provideCurrentUserContext(ref(currentUser));
       return () => h(ModuleContextProvider, { context }, { default: () => h(WorkflowWorkbenchView) });
     },
   });
@@ -73,10 +75,84 @@ function mountWorkbench(
     },
   });
 }
+it('serves a role-free member without loading the IAM account or tenant directory', async () => {
+  const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
+    if (options.path === '/iam.workflow_workbench/todo/page') {
+      const query = (options.body as { query: { submitterUserId?: string } }).query;
+      return query.submitterUserId
+        ? {
+            ...page('matching-task'),
+            records: [
+              {
+                ...page('matching-task').records[0],
+                moduleAlias: 'demo.todo_item',
+                business: { readable: false },
+              },
+            ],
+          }
+        : { records: [], total: 0, pages: 0 };
+    }
+    if (options.path === '/iam.workflow_workbench/todo/submitters/query')
+      return { records: [{ id: 'starter', title: 'Visible submitter' }], total: 1 };
+    if (options.path === '/workflow/delegation/query')
+      throw new AppError('Forbidden', { code: 'ACCESS_DENIED', status: 403 });
+    throw new Error(`Unexpected request ${options.path}`);
+  });
+  const wrapper = mountWorkbench(request, createLanguageContext({ languageTag: 'en' }), {
+    system: false,
+    userId: 'member',
+    tenantId: 'tenant-a',
+  } as CurrentUser);
+  try {
+    await flushPromises();
+    const list = wrapper.findComponent(surface);
+    expect(list.props('rows')).toEqual([]);
+    expect(wrapper.text()).not.toContain('Unable to load tasks');
+    expect(wrapper.findAllComponents({ name: 'RecordPicker' })).toHaveLength(1);
+    const submitter = wrapper.findComponent({ name: 'RecordPicker' });
+    await expect(
+      submitter.props('loadPage')({ keyword: 'Visible', pageNum: 1, pageSize: 10 }),
+    ).resolves.toEqual({ records: [{ id: 'starter', title: 'Visible submitter' }], total: 1 });
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'POST',
+      path: '/iam.workflow_workbench/todo/submitters/query',
+      body: { keyword: 'Visible', page: { pageNum: 1, pageSize: 10 } },
+    });
+    submitter.vm.$emit('update:value', 'starter');
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Search')!
+      .trigger('click');
+    await flushPromises();
+    expect(list.props('rows')).toEqual([expect.objectContaining({ id: 'matching-task' })]);
+    list.vm.$emit('row-click', list.props('rows')[0]);
+    await flushPromises();
+    expect(wrapper.text()).toContain('permission to read this business record');
+    expect(wrapper.findComponent({ name: 'WorkflowRecordPanel' }).exists()).toBe(false);
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Personal delegation settings')!
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('You do not have permission to view personal delegation settings.');
+    expect(wrapper.findAllComponents({ name: 'RecordPicker' })).toHaveLength(1);
+    expect(list.props('rows')).toHaveLength(1);
+    expect(request.mock.calls.map(([call]) => call.path)).toEqual([
+      '/iam.workflow_workbench/todo/page',
+      '/iam.workflow_workbench/todo/submitters/query',
+      '/iam.workflow_workbench/todo/page',
+      '/workflow/delegation/query',
+    ]);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('retains the owning business session while interface and reading languages change', async () => {
   const language = createLanguageContext({ languageTag: 'en' });
   const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
-    if (options.path.endsWith('/workbench/todo/page'))
+    if (options.path === '/iam.workflow_workbench/todo/page')
       return {
         records: [
           {
@@ -264,7 +340,7 @@ it('resets tenant filters before requesting the new tenant and ignores delayed o
   let resolveOld!: (value: ReturnType<typeof page>) => void;
   let oldRequestPending = false;
   const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
-    if (!options.path.endsWith('/workbench/todo/page')) return {};
+    if (options.path !== '/iam.workflow_workbench/todo/page') return {};
     if (options.headers?.['X-MuYun-Tenant-Id'] === 'tenant-b') return page('tenant-b-current');
     if (oldRequestPending)
       return new Promise((resolve) => {
@@ -287,7 +363,7 @@ it('resets tenant filters before requesting the new tenant and ignores delayed o
   await flushPromises();
   const previousQuery = request.mock.calls
     .map(([options]) => options)
-    .filter((options) => options.path.endsWith('/workbench/todo/page'))
+    .filter((options) => options.path === '/iam.workflow_workbench/todo/page')
     .at(-1)!;
   expect(previousQuery.body).toMatchObject({ query: { moduleAlias: 'demo.old' }, keyword: '旧租户事项' });
   const tenantPicker = wrapper.findAllComponents({ name: 'RecordPicker' })[0]!;
@@ -295,7 +371,7 @@ it('resets tenant filters before requesting the new tenant and ignores delayed o
   await flushPromises();
   const tenantRequest = request.mock.calls
     .map(([options]) => options)
-    .filter((options) => options.path.endsWith('/workbench/todo/page'))
+    .filter((options) => options.path === '/iam.workflow_workbench/todo/page')
     .at(-1)!;
   expect(tenantRequest).toMatchObject({
     headers: { 'X-MuYun-Tenant-Id': 'tenant-b' },
@@ -316,8 +392,8 @@ it('binds delegation loading and saving to its tenant and discards a closed tena
   let resolveOld!: (value: unknown) => void;
   let resolveSave!: (value: unknown) => void;
   const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
-    if (options.path.endsWith('/workbench/todo/page')) return page('task');
-    if (options.path === '/workflow/runtime/workbench/modules') return {};
+    if (options.path === '/iam.workflow_workbench/todo/page') return page('task');
+    if (options.path === '/iam.workflow_workbench/modules') return {};
     if (options.path === '/workflow/delegation/query') {
       if (options.headers?.['X-MuYun-Tenant-Id'] === 'tenant-a')
         return new Promise((resolve) => {
@@ -426,7 +502,7 @@ it('switches and refreshes module labels without replacing workflow facts, selec
     modules: { 'education.exam': { moduleAlias: 'education.exam', title: '考试', titleText: text() } },
   });
   const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
-    if (options.path.endsWith('/workbench/modules')) return directory();
+    if (options.path === '/iam.workflow_workbench/modules') return directory();
     if (options.path.endsWith('/page'))
       return {
         records: [
