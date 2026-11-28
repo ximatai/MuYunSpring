@@ -12,13 +12,10 @@ import {
   type HttpRequestOptions,
 } from '@muyun/web-core';
 import type { CurrentUser } from '@muyun/web-contracts';
+import { providePageRoute } from '@/app/pageRouteContext';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
 import WorkflowWorkbenchView from '@/views/WorkflowWorkbenchView.vue';
 
-vi.mock('vue-router', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('vue-router')>()),
-  useRoute: () => ({ query: { tenantId: 'tenant-a' } }),
-}));
 const surface = defineComponent({
   name: 'RecordQueryListSurface',
   props: ['rows', 'quickSearchValue'],
@@ -51,6 +48,7 @@ function mountWorkbench(
   request: (options: HttpRequestOptions) => Promise<unknown>,
   language?: ReturnType<typeof createLanguageContext>,
   currentUser = { system: true } as CurrentUser,
+  query: Record<string, string> = { tenantId: 'tenant-a' },
 ) {
   const context = {
     moduleAlias: 'iam.workflow_workbench',
@@ -60,6 +58,7 @@ function mountWorkbench(
     setup() {
       if (language) provideLanguageContext(language);
       provideCurrentUserContext(ref(currentUser));
+      providePageRoute(() => ({ path: '/workflow/workbench', meta: {}, params: {}, matched: [], query }));
       return () => h(ModuleContextProvider, { context }, { default: () => h(WorkflowWorkbenchView) });
     },
   });
@@ -75,6 +74,22 @@ function mountWorkbench(
     },
   });
 }
+it('mounts for a system user in a router-less host without a tenant in the URL', async () => {
+  const request = vi.fn(async (options: HttpRequestOptions) =>
+    options.path === '/iam.workflow_workbench/todo/page' ? { records: [], total: 0, pages: 0 } : {},
+  );
+  const wrapper = mountWorkbench(request, undefined, { system: true } as CurrentUser, {});
+  try {
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/iam.workflow_workbench/todo/page' }),
+    );
+    expect(wrapper.findComponent({ name: 'RecordPicker' }).exists()).toBe(true);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('serves a role-free member without loading the IAM account or tenant directory', async () => {
   const request = vi.fn(async (options: HttpRequestOptions): Promise<unknown> => {
     if (options.path === '/iam.workflow_workbench/todo/page') {

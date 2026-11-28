@@ -12,7 +12,7 @@ import {
   type ModuleContext,
 } from '@muyun/web-core';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { usePageRoute } from '@/app/pageRouteContext';
 
 import type { ModuleTitleView, WorkflowWorkbenchCard, WorkflowWorkbenchFilters } from '@muyun/web-contracts';
 import { refreshModulePageList } from '@muyun/dynamic-page-runtime';
@@ -52,9 +52,11 @@ function workflowTitle(value?: string) {
 defineOptions({ name: 'WorkflowWorkbenchView' });
 const context = useModuleContext<Record<string, unknown>>(),
   currentUser = useCurrentUserContext(),
-  route = useRoute();
+  route = usePageRoute();
 const tenantId = ref<string | undefined>(
-  currentUser?.value?.system && typeof route.query.tenantId === 'string' ? route.query.tenantId : undefined,
+  currentUser?.value?.system && typeof route.value.query.tenantId === 'string'
+    ? route.value.query.tenantId
+    : undefined,
 );
 const scopedHttp = computed(() =>
   tenantId.value ? withHttpHeaders(context.http, { 'X-MuYun-Tenant-Id': tenantId.value }) : context.http,
