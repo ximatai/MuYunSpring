@@ -1,4 +1,4 @@
-import { assert, it } from 'vitest';
+import { assert, it, vi } from 'vitest';
 import {
   createOpenApiCatalogPageDescriptor,
   createOpenApiAuthenticatedFetch,
@@ -65,11 +65,12 @@ it('forwards the current session only to trusted OpenAPI request origins', async
   const previousFetch = globalThis.fetch;
   const previousWindow = globalThis.window;
   const requests: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+  let token: string | null = 'session-token';
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
       location: { origin: 'http://127.0.0.1:5173' },
-      localStorage: { getItem: () => 'session-token' },
+      localStorage: { getItem: () => token },
     },
   });
   globalThis.fetch = async (input, init) => {
@@ -80,17 +81,29 @@ it('forwards the current session only to trusted OpenAPI request origins', async
   try {
     const authenticatedFetch = createOpenApiAuthenticatedFetch();
     await authenticatedFetch('/education.teacher/query');
+    token = 'replacement-token';
+    await authenticatedFetch('/education.teacher/query');
     await authenticatedFetch('https://untrusted.example/records');
+    token = null;
+    await authenticatedFetch('/education.teacher/query');
 
     assert.equal(new Headers(requests[0]?.init?.headers).get('Authorization'), 'Bearer session-token');
-    assert.equal(new Headers(requests[1]?.init?.headers).get('Authorization'), null);
+    assert.equal(new Headers(requests[1]?.init?.headers).get('Authorization'), 'Bearer replacement-token');
+    assert.equal(new Headers(requests[2]?.init?.headers).get('Authorization'), null);
+    assert.equal(new Headers(requests[3]?.init?.headers).get('Authorization'), null);
   } finally {
     globalThis.fetch = previousFetch;
     Object.defineProperty(globalThis, 'window', { configurable: true, value: previousWindow });
   }
 });
 
-it('uses the configured backend origin for interactive OpenAPI calls', () => {
+it('resolves the configured proxy path once for interactive OpenAPI calls', () => {
+  vi.stubEnv('VITE_MUYUN_API_BASE_URL', '/api/');
+  try {
+    assert.equal(openApiBackendBaseUrl(), 'http://localhost/api');
+  } finally {
+    vi.unstubAllEnvs();
+  }
   assert.equal(openApiBackendBaseUrl(), undefined);
 });
 

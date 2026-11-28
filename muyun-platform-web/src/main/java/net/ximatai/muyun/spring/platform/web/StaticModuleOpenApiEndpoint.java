@@ -25,10 +25,11 @@ public class StaticModuleOpenApiEndpoint {
     @ModuleDiscoveryEndpoint
     @ResponseBody
     public Map<String, Object> openApi(HttpServletRequest request) {
-        String requestPath = request.getRequestURI().substring(request.getContextPath().length());
+        String contextPath = request.getContextPath();
+        String requestPath = request.getRequestURI().substring(contextPath.length());
         String moduleAlias = moduleAliasByPath.get(requestPath);
         if (moduleAlias == null) throw new IllegalStateException("unknown static module OpenAPI mapping: " + requestPath);
-        return OpenApi31Projector.project(generator.generate(moduleAlias));
+        return OpenApi31Projector.project(generator.generate(moduleAlias), contextPath);
     }
 
     public void register(String moduleAlias, String path) {

@@ -93,9 +93,9 @@ export function loadOpenApiCatalog(client: HttpClient) {
  */
 export function createOpenApiAuthenticatedFetch(): typeof fetch {
   const environment = import.meta.env ?? {};
-  const token = effectiveAuthToken(environment.VITE_MUYUN_AUTH_TOKEN);
   const trustedOrigins = openApiTrustedOrigins(environment.VITE_MUYUN_API_BASE_URL);
   return async (input, init) => {
+    const token = effectiveAuthToken(environment.VITE_MUYUN_AUTH_TOKEN);
     const url = requestUrl(input);
     if (!token || !url || !trustedOrigins.has(url.origin)) {
       return fetch(input, init);
@@ -110,11 +110,15 @@ export function createOpenApiAuthenticatedFetch(): typeof fetch {
 /** Resolves the backend server used by the workbench's interactive API client. */
 export function openApiBackendBaseUrl() {
   const value = (import.meta.env ?? {}).VITE_MUYUN_API_BASE_URL?.trim();
-  return value ? value.replace(/\/$/, '') : undefined;
+  return value ? new URL(value, browserOrigin()).href.replace(/\/$/, '') : undefined;
+}
+
+function browserOrigin() {
+  return typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
 }
 
 function openApiTrustedOrigins(apiBaseUrl?: string) {
-  const origin = typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
+  const origin = browserOrigin();
   const trusted = new Set([origin]);
   if (apiBaseUrl) {
     trusted.add(new URL(apiBaseUrl, origin).origin);
@@ -123,9 +127,8 @@ function openApiTrustedOrigins(apiBaseUrl?: string) {
 }
 
 function requestUrl(input: RequestInfo | URL) {
-  const origin = typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
   try {
-    return new URL(input instanceof Request ? input.url : input.toString(), origin);
+    return new URL(input instanceof Request ? input.url : input.toString(), browserOrigin());
   } catch {
     return undefined;
   }

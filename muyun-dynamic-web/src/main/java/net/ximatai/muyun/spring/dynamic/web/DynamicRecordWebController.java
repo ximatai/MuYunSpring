@@ -1321,12 +1321,13 @@ public class DynamicRecordWebController implements
 
     @GetMapping("/openapi")
     @ActionEndpoint(PlatformAction.VIEW)
-    public Map<String, Object> openApi(@PathVariable String moduleAlias) {
+    public Map<String, Object> openApi(@PathVariable String moduleAlias, HttpServletRequest request) {
         return tenantScope(moduleAlias, () -> OpenApi31Projector.project(openApiGenerator.generate(
                 permissionScopedDescriptor(moduleAlias),
                 action -> actionIsHttpOnly(action)
                         ? recordService.httpOnlyCapabilityAuthorizationAvailability(moduleAlias, action, Set.of()).available()
-                        : recordService.actionAuthorizationAvailability(moduleAlias, action.code(), Set.of()).available())));
+                        : recordService.actionAuthorizationAvailability(moduleAlias, action.code(), Set.of()).available()),
+                request.getContextPath()));
     }
 
     @GetMapping("/navigation/{sessionId}/{recordId}")

@@ -271,11 +271,13 @@ class StaticModuleOpenApiGeneratorTest {
                 new RegisteredWebEndpointCatalog());
         StaticModuleOpenApiEndpoint endpoint = new StaticModuleOpenApiEndpoint(generator);
         endpoint.register("education.teacher", "/education.teacher/openapi");
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/education.teacher/openapi");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/gateway/api/education.teacher/openapi");
+        request.setContextPath("/gateway/api");
 
         try (TenantContext.Scope ignored = TenantContext.use("tenant-a")) {
             var document = endpoint.openApi(request);
             assertThat(document).containsEntry("openapi", "3.1.1")
+                    .containsEntry("servers", List.of(Map.of("url", "/gateway/api")))
                     .containsEntry("x-muyun-module-alias", "education.teacher")
                     .containsEntry("x-muyun-module-base-path", "/education.teacher");
         }

@@ -3,7 +3,11 @@ import { createLanguageContext, provideLanguageContext, AppError } from '@muyun/
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { presentPlatformError } from '@muyun/platform-components';
-import { loadModuleOpenApi, type ModuleOpenApiDocument } from '@/platform-admin-runtime/moduleOpenApi';
+import {
+  loadModuleOpenApi,
+  openApiBackendBaseUrl,
+  type ModuleOpenApiDocument,
+} from '@/platform-admin-runtime/moduleOpenApi';
 import ModuleOpenApiView from '@/views/ModuleOpenApiView.vue';
 
 vi.mock('@scalar/api-reference', () => ({
@@ -35,6 +39,7 @@ vi.mock('@/platform-admin-runtime/moduleOpenApi', () => ({
 describe('ModuleOpenApiView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(openApiBackendBaseUrl).mockReturnValue('http://127.0.0.1:8080/api');
     vi.mocked(loadModuleOpenApi).mockResolvedValue({
       openapi: '3.1.1',
       info: { title: '平台应用', version: '1.0.0' },
@@ -53,6 +58,28 @@ describe('ModuleOpenApiView', () => {
     >;
     expect(configuration.showDeveloperTools).toBe('never');
     expect(configuration).not.toHaveProperty('showToolbar');
+    expect(configuration.servers).toEqual([{ url: 'http://127.0.0.1:8080/api' }]);
+    expect(configuration).not.toHaveProperty('baseServerURL');
+  });
+
+  it('uses the servers from the OpenAPI document when the host has no proxy configured', async () => {
+    vi.mocked(openApiBackendBaseUrl).mockReturnValue(undefined);
+    const document = {
+      openapi: '3.1.1',
+      info: { title: '平台应用', version: '1.0.0' },
+      paths: {},
+      servers: [{ url: '/api' }],
+    };
+    vi.mocked(loadModuleOpenApi).mockResolvedValueOnce(document);
+    const wrapper = mount(ModuleOpenApiView, { props: { moduleAlias: 'platform.application' } });
+    await flushPromises();
+    await vi.dynamicImportSettled();
+
+    expect(wrapper.findComponent({ name: 'ApiReference' }).props('configuration')).toMatchObject({
+      content: document,
+      servers: undefined,
+    });
+    wrapper.unmount();
   });
 
   it('ignores a stale document-load failure after the route changes to a valid module', async () => {

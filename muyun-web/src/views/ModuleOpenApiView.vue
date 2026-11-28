@@ -32,7 +32,6 @@ const scalarConfiguration = computed(() => {
   return {
     content: document.value,
     title: document.value?.info.title ?? props.moduleAlias,
-    baseServerURL: backendBaseUrl,
     servers: backendBaseUrl ? [{ url: backendBaseUrl }] : undefined,
     hideClientButton: false,
     customFetch: createOpenApiAuthenticatedFetch(),

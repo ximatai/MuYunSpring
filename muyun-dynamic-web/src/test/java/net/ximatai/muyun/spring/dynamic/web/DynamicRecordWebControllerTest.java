@@ -219,9 +219,10 @@ class DynamicRecordWebControllerTest {
     void shouldExposeDynamicOpenApiDocument() throws Exception {
         when(service.describe(MODULE)).thenReturn(DynamicModuleDescriptor.from(module()));
 
-        mvc().perform(get("/{moduleAlias}/openapi", MODULE))
+        mvc().perform(get("/api/{moduleAlias}/openapi", MODULE).contextPath("/api"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.openapi").value("3.1.1"))
+                .andExpect(jsonPath("$.servers[0].url").value("/api"))
                 .andExpect(jsonPath("$.x-muyun-module-alias").value(MODULE))
                 .andExpect(jsonPath("$.paths['/sales.contract/describe'].get.operationId").isNotEmpty())
                 .andExpect(jsonPath("$.paths['/sales.contract/openapi']").doesNotExist())
@@ -348,7 +349,7 @@ class DynamicRecordWebControllerTest {
     @Test
     void shouldDeclareViewPermissionForDynamicDescriptionAndOpenApi() throws Exception {
         Method describe = DynamicRecordWebController.class.getDeclaredMethod("describeModule", String.class);
-        Method openApi = DynamicRecordWebController.class.getDeclaredMethod("openApi", String.class);
+        Method openApi = DynamicRecordWebController.class.getDeclaredMethod("openApi", String.class, jakarta.servlet.http.HttpServletRequest.class);
 
         assertThat(describe.getAnnotation(ActionEndpoint.class).value()).isEqualTo(PlatformAction.VIEW);
         assertThat(openApi.getAnnotation(ActionEndpoint.class).value()).isEqualTo(PlatformAction.VIEW);

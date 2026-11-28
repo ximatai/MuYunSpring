@@ -15,14 +15,17 @@ public final class OpenApi31Projector {
     }
 
     public static Map<String, Object> project(PlatformApiDocument document) {
+        return project(document, "");
+    }
+
+    /** Projects application-relative paths under the supplied server base path. */
+    public static Map<String, Object> project(PlatformApiDocument document, String serverBasePath) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("openapi", VERSION);
         result.put("jsonSchemaDialect", "https://json-schema.org/draft/2020-12/schema");
         result.put("info", Map.of("title", document.title(), "version", "1.0.0"));
-        // Operation paths are the real Spring MVC paths and already include the module alias.
-        // OpenAPI resolves an operation URL by appending a path to the selected server, therefore
-        // using the module path here would duplicate it for generated clients and documentation UIs.
-        result.put("servers", List.of(Map.of("url", "")));
+        // Operation paths already include the module alias. Only the server carries the deployment prefix.
+        result.put("servers", List.of(Map.of("url", serverBasePath.isEmpty() ? "/" : serverBasePath)));
         result.put("tags", List.of(Map.of("name", document.moduleAlias(), "description", document.title())));
         result.put("paths", paths(document));
         result.put("components", components(document));

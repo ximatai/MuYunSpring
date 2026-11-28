@@ -56,7 +56,8 @@ class OpenApi31ProjectorTest {
                 .get("200").getContent())
                 .containsKey("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         assertThat(projected).containsEntry("x-muyun-module-alias", "crm.customer");
-        assertThat(projected).containsEntry("x-muyun-module-base-path", "/crm.customer");
+        assertThat(projected).containsEntry("servers", List.of(Map.of("url", "/")))
+                .containsEntry("x-muyun-module-base-path", "/crm.customer");
     }
 
     private static class TestDocument implements PlatformApiDocument {
