@@ -18,7 +18,7 @@ export type MetadataDragPayload =
 export type ModuleActionDragPayload = { kind: 'action'; actionCode: string };
 export type ComponentDragPayload = {
   kind: 'component';
-  component: 'text' | 'textarea' | 'number' | 'date' | 'switch';
+  component: 'text' | 'textarea' | 'rich_text' | 'number' | 'date' | 'switch';
 };
 export type PageCompositionDragPayload =
   | MetadataDragPayload
@@ -65,7 +65,7 @@ export function parsePageCompositionDragPayload(payload: unknown): PageCompositi
   if (candidate.kind === 'child') return { kind: 'child' };
   if (
     candidate.kind === 'component' &&
-    ['text', 'textarea', 'number', 'date', 'switch'].includes(String(candidate.component))
+    ['text', 'textarea', 'rich_text', 'number', 'date', 'switch'].includes(String(candidate.component))
   )
     return { kind: 'component', component: candidate.component as ComponentDragPayload['component'] };
   return candidate.kind === 'action' && nonEmptyString(candidate.actionCode)

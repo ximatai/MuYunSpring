@@ -1,3 +1,4 @@
+import { richTextPlainText } from './richTextDocument';
 import { selectionCodesOf } from './optionFieldOptions';
 import type {
   OptionItemDescriptor,
@@ -31,7 +32,15 @@ export interface RecordQueryListColumn {
   title: string;
   /** Declared CODE resource for a contributed column heading. */
   titleKey?: string;
-  type?: 'text' | 'enabledStatus' | 'booleanStatus' | 'tagList' | 'datetime' | 'fileSize' | 'colorPicker';
+  type?:
+    | 'text'
+    | 'richText'
+    | 'enabledStatus'
+    | 'booleanStatus'
+    | 'tagList'
+    | 'datetime'
+    | 'fileSize'
+    | 'colorPicker';
   booleanStatus?: ResolvedViewFieldDescriptor['booleanStatus'];
   width?: string;
   align?: 'left' | 'center' | 'right';
@@ -148,6 +157,11 @@ export function resolveRecordQueryListDisplayValue(
     return formatPlatformFileSize(presentationValue).text;
   }
   if (rendered !== undefined) return rendered;
+  if (column.type === 'richText') {
+    return typeof rawValue === 'string'
+      ? richTextPlainText(rawValue, language.t('platform.rich-text.image-placeholder', '[图片]'))
+      : '';
+  }
   if (column.reference) {
     const display = readonlyReferenceDisplay(
       column.reference,
@@ -197,6 +211,7 @@ function columnType(
   field: ResolvedViewFieldDescriptor,
   queryField: QuerySchemaField | undefined,
 ): RecordQueryListColumn['type'] {
+  if (field.valueType === 'RICH_TEXT' || field.fieldControl?.rendererType === 'RICH_TEXT') return 'richText';
   if (field.uiType === 'enabledStatus') return 'enabledStatus';
   if (field.uiType === 'booleanStatus' && field.booleanStatus) return 'booleanStatus';
   if (field.uiType === 'tagList') return 'tagList';

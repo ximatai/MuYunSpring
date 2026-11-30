@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.exchange.importer;
 
+import net.ximatai.muyun.spring.platform.exchange.ExcelRichText;
+
 import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
@@ -108,6 +110,7 @@ public class DynamicImportValueConverter {
         try {
             return switch (field.fieldType()) {
                 case STRING, TEXT, JSON -> raw;
+                case RICH_TEXT -> ExcelRichText.importValue(raw, field.title());
                 case INTEGER -> parseInteger(raw);
                 case LONG -> parseLong(raw);
                 case DECIMAL -> parseDecimal(raw);

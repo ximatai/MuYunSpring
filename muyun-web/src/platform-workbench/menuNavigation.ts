@@ -13,6 +13,14 @@ import type {
 } from '@muyun/web-contracts';
 import { resolveWorkspaceView } from './workspaceViews';
 
+export function hasEnabledModuleMenu(menus: MenuTreeNode[], moduleAlias: string): boolean {
+  return menus.some(
+    ({ record, children }) =>
+      record.enabled !== false &&
+      (record.moduleAlias === moduleAlias || hasEnabledModuleMenu(children, moduleAlias)),
+  );
+}
+
 /** Direct module actions resolve through the same route catalog without a persisted menu. */
 export type ModuleNavigationTarget = Omit<ModuleMenuTarget, 'menuId'> & { menuId?: string };
 

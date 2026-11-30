@@ -8,9 +8,17 @@ import net.ximatai.muyun.spring.ability.action.DataChange;
 import net.ximatai.muyun.spring.platform.web.PlatformRecordActionAvailability;
 import net.ximatai.muyun.spring.platform.web.PlatformRecordActionAvailabilityService;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
+import net.ximatai.muyun.spring.common.i18n.LanguageCatalog;
+import net.ximatai.muyun.spring.common.i18n.TextResolver;
+import net.ximatai.muyun.spring.common.i18n.TextResources;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.iam.user.UserSessionLifecycleEvent;
 import net.ximatai.muyun.spring.iam.user.UserSessionService;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotification;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotificationDelivery;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotificationRecipients;
+import net.ximatai.muyun.spring.platform.notification.DefaultBusinessNotificationRecipientResolver;
+import net.ximatai.muyun.spring.platform.notification.NotificationSectionChanged;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +49,7 @@ import java.lang.reflect.Type;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -70,6 +79,9 @@ class RealtimeWebSocketIT {
     private UserSessionService userSessionService;
 
     @Autowired
+    private BusinessNotificationDelivery businessNotificationDelivery;
+
+    @Autowired
     private PlatformRecordActionAvailabilityService actionAvailabilityService;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
@@ -91,7 +103,8 @@ class RealtimeWebSocketIT {
             "org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration",
             "net.ximatai.muyun.database.spring.boot.MuYunDatabaseAutoConfiguration"
     })
-@Import(net.ximatai.muyun.spring.iam.web.realtime.MuYunSpringRealtimeConfiguration.class)
+    @Import({DefaultBusinessNotificationRecipientResolver.class,
+            net.ximatai.muyun.spring.iam.web.realtime.MuYunSpringRealtimeConfiguration.class})
     static class TestApplication {
         @Bean
         UserSessionService userSessionService() {
@@ -99,9 +112,145 @@ class RealtimeWebSocketIT {
         }
 
         @Bean
+        LanguageCatalog languageCatalog() {
+            return LanguageCatalog.load(getClass().getClassLoader(), "zh-CN");
+        }
+
+        @Bean
+        TextResolver textResolver(LanguageCatalog catalog) {
+            return new TextResources(catalog, java.util.Map.of());
+        }
+
+        @Bean
         PlatformRecordActionAvailabilityService actionAvailabilityService() {
             return mock(PlatformRecordActionAvailabilityService.class);
         }
+    }
+
+    @Test
+    void shouldSendSectionHintsOnlyToSelectedActiveUsersInTheEventTenant() throws Exception {
+        var recipient = CurrentUser.tenantUser("section-user", "Recipient", "tenant-a");
+        var unselected = CurrentUser.tenantUser("section-other", "Unselected", "tenant-a");
+        var foreign = CurrentUser.tenantUser("section-foreign", "Foreign", "tenant-b");
+        var principals = java.util.Map.of("active-a", recipient, "active-b", recipient, "expired", recipient,
+                "unselected", unselected, "foreign", foreign);
+        principals.forEach((token, user) -> {
+            when(userSessionService.currentUser(token)).thenReturn(Optional.of(user));
+            when(userSessionService.currentSessionId(token)).thenReturn(Optional.of(token + "-session"));
+            when(userSessionService.currentUserSnapshot(token)).thenReturn(
+                    token.equals("expired") ? Optional.empty() : Optional.of(user));
+        });
+        var client = stompClient();
+        var connections = new java.util.ArrayList<StompSession>();
+        var queues = new java.util.LinkedHashMap<String, BlockingQueue<JsonNode>>();
+        String destination = "/user" + RealtimeDestinations.NOTIFICATION_SECTION_CHANGES.destination();
+        try {
+            for (String token : principals.keySet()) {
+                var session = connect(client, token);
+                connections.add(session);
+                var queue = new LinkedBlockingQueue<JsonNode>();
+                queues.put(token, queue);
+                session.subscribe(destination, frameHandler(queue));
+            }
+            awaitServerSubscriptions(destination, principals.size());
+
+            applicationEventPublisher.publishEvent(new NotificationSectionChanged("tenant-a", "sales.alerts",
+                    Set.of(recipient.userId(), foreign.userId(), "offline")));
+
+            var hint = queues.get("active-a").poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            assertThat(hint).isNotNull();
+            assertThat(queues.get("active-b").poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)).isEqualTo(hint);
+            assertThat(hint.path("type").asText()).isEqualTo("platform.notification-section-changed");
+            var payload = hint.path("payload");
+            assertThat(payload.size()).isEqualTo(2);
+            assertThat(payload.path("tenantId").asText()).isEqualTo("tenant-a");
+            assertThat(payload.path("sectionKey").asText()).isEqualTo("sales.alerts");
+            for (var queue : queues.values()) {
+                assertThat(queue.poll(150, TimeUnit.MILLISECONDS)).isNull();
+            }
+        } finally {
+            connections.forEach(session -> { if (session.isConnected()) session.disconnect(); });
+            client.stop();
+        }
+    }
+
+    @Test
+    void shouldDeliverTheBusinessCardToBothValidSessionsAndExcludeAStillSubscribedExpiredSession() throws Exception {
+        var recipient = CurrentUser.tenantUser("card-user", "Recipient", "tenant-a");
+        var other = CurrentUser.tenantUser("card-other", "Other", "tenant-a");
+        var foreign = CurrentUser.tenantUser(recipient.userId(), "Foreign", "tenant-b");
+        var principals = java.util.Map.of("card-active-a", recipient, "card-active-b", recipient,
+                "card-expired", recipient, "card-other", other, "card-foreign", foreign);
+        principals.forEach((token, user) -> {
+            when(userSessionService.currentUser(token)).thenReturn(Optional.of(user));
+            when(userSessionService.currentSessionId(token)).thenReturn(Optional.of(token + "-session"));
+            when(userSessionService.currentUserSnapshot(token)).thenReturn(
+                    token.equals("card-expired") ? Optional.empty() : Optional.of(user));
+        });
+        var client = stompClient();
+        var connections = new java.util.ArrayList<StompSession>();
+        var queues = new java.util.LinkedHashMap<String, BlockingQueue<JsonNode>>();
+        String destination = "/user" + RealtimeDestinations.USER_BUSINESS_NOTIFICATIONS.destination();
+        try {
+            for (String token : principals.keySet()) {
+                var session = connect(client, token);
+                connections.add(session);
+                var queue = new LinkedBlockingQueue<JsonNode>();
+                queues.put(token, queue);
+                session.subscribe(destination, frameHandler(queue));
+            }
+            awaitServerSubscriptions(destination, principals.size());
+            var selected = new BusinessNotificationRecipients(false, null, null, null, null, List.of(recipient.userId()));
+            businessNotificationDelivery.deliverBatchInTenant("tenant-a", List.of(new BusinessNotification(
+                    "card", "test.card", "Card", null, "Card body", true, selected, List.of(),
+                    null, null, null, null, java.util.Map.of(), java.util.Map.of(), "test.pending"),
+                    new BusinessNotification("card-two", "test.card", "Card two", null,
+                            "Second card body", true, selected, List.of())));
+
+            var firstClient = List.of(
+                    receive(queues.get("card-active-a")), receive(queues.get("card-active-a")));
+            var secondClient = List.of(
+                    receive(queues.get("card-active-b")), receive(queues.get("card-active-b")));
+            assertThat(secondClient).containsExactlyInAnyOrderElementsOf(firstClient);
+            assertThat(firstClient).extracting(card -> card.path("payload").path("id").asText())
+                    .containsExactlyInAnyOrder("card", "card-two");
+            var card = firstClient.stream()
+                    .filter(message -> message.path("payload").path("id").asText().equals("card"))
+                    .findFirst().orElseThrow();
+            assertThat(card.path("type").asText()).isEqualTo("platform.business-notification");
+            assertThat(card.path("payload").path("content").asText()).isEqualTo("Card body");
+            assertThat(card.path("payload").path("sectionKey").asText()).isEqualTo("test.pending");
+            assertThat(card.path("payload").has("recipients")).isFalse();
+            assertThat(queues.get("card-expired").poll(150, TimeUnit.MILLISECONDS)).isNull();
+            assertThat(queues.get("card-other").poll(150, TimeUnit.MILLISECONDS)).isNull();
+            assertThat(queues.get("card-foreign").poll(150, TimeUnit.MILLISECONDS)).isNull();
+
+            when(userSessionService.currentUser("card-reconnected")).thenReturn(Optional.of(recipient));
+            when(userSessionService.currentSessionId("card-reconnected")).thenReturn(Optional.of("card-resumed"));
+            when(userSessionService.currentUserSnapshot("card-reconnected")).thenReturn(Optional.of(recipient));
+            var reconnected = connect(client, "card-reconnected");
+            connections.add(reconnected);
+            var inbox = new LinkedBlockingQueue<JsonNode>();
+            reconnected.subscribe(destination, frameHandler(inbox));
+            awaitServerSubscriptions(destination, principals.size() + 1);
+            assertThat(inbox.poll(150, TimeUnit.MILLISECONDS)).isNull();
+            when(userSessionService.currentUserSnapshot("card-reconnected")).thenReturn(Optional.empty());
+
+            when(userSessionService.currentUserSnapshot("card-active-a")).thenReturn(Optional.empty());
+            when(userSessionService.currentUserSnapshot("card-active-b")).thenReturn(Optional.empty());
+            businessNotificationDelivery.deliverInTenant("tenant-a", new BusinessNotification("card-later", "test.card", "Card", null,
+                    "Should not arrive", true, selected, List.of()));
+            for (var queue : queues.values()) assertThat(queue.poll(100, TimeUnit.MILLISECONDS)).isNull();
+        } finally {
+            connections.forEach(session -> { if (session.isConnected()) session.disconnect(); });
+            client.stop();
+        }
+    }
+
+    private static JsonNode receive(BlockingQueue<JsonNode> queue) throws InterruptedException {
+        var message = queue.poll(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        assertThat(message).isNotNull();
+        return message;
     }
 
     @Test

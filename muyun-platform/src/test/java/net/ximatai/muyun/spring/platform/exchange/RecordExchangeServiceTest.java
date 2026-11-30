@@ -653,6 +653,83 @@ class RecordExchangeServiceTest {
                 .containsEntry("qty", 2);
     }
 
+    @Test
+    void richTextExportPreservesImageFreeDocumentsAndMarksUnexchangeableCells() {
+        String shortDocument = richText("Formattable");
+        String longDocument = richText("a".repeat(32768));
+        String withImage = """
+                {"type":"doc","content":[{"type":"paragraph","content":[{"type":"inlineImage","attrs":{"fileId":"internal-file-id"}}]}]}""";
+        var shortRow = access.put("main", null, Map.of("code", "SHORT", "body", shortDocument));
+        var longRow = access.put("main", null, Map.of("code", "LONG", "body", longDocument));
+        var mediaRow = access.put("main", null, Map.of("code", "MEDIA", "body", withImage));
+        var options = new RecordExchangeService.Export(DATA, "en", "UTC");
+
+        var exported = service.export(access, List.of(shortRow.id(), longRow.id(), mediaRow.id()), options);
+        var sheet = new ExcelWorkbookParser(true).parse(exported).sheets().getFirst();
+        var richColumn = sheet.columns().stream().filter(column -> "body".equals(column.fieldName())).findFirst().orElseThrow();
+        assertThat(richColumn.title()).contains("Image-free JSON");
+        assertThat(sheet.rows()).extracting(row -> row.get(richColumn.columnIndex())).containsExactly(
+                shortDocument, ExcelRichText.MANAGED_IN_RECORD, ExcelRichText.MANAGED_IN_RECORD);
+        var preview = service.preview(access, exported, command(null, null, ImportDuplicateStrategy.ERROR, List.of()));
+        assertThat(preview.rows()).allSatisfy(row -> {
+            assertThat(row.operation()).isEqualTo("SKIP");
+            assertThat(row.changes()).isEmpty();
+            assertThat(row.currentValues().get("body").toString()).doesNotContain("internal-file-id");
+        });
+
+        var edited = edit(exported, "main", "qty", "7");
+        assertThat(run(edited, ImportDuplicateStrategy.ERROR).updated()).isEqualTo(3);
+        assertThat(access.rows.get(mediaRow.id()).values()).containsEntry("body", withImage);
+        assertThat(access.rows.get(longRow.id()).values()).containsEntry("body", longDocument);
+
+        var mediaExport = service.export(access, List.of(mediaRow.id()), options);
+        var changed = service.preview(access, edit(mediaExport, "main", "body", shortDocument), null);
+        assertThat(changed.rows()).singleElement().satisfies(row -> {
+            assertThat(row.operation()).isEqualTo("ERROR");
+            assertThat(row.problem()).contains("in the record");
+        });
+        var cleared = edit(edit(mediaExport, "main", "body", null), "main", CLEAR, "body");
+        assertThat(service.preview(access, cleared, null).rows()).singleElement()
+                .satisfies(row -> assertThat(row.problem()).contains("in the record"));
+
+        var reading = service.export(access, List.of(mediaRow.id()),
+                new RecordExchangeService.Export(READING, "en", "UTC"));
+        assertThat(new ExcelWorkbookParser(true).parse(reading).sheets().getFirst().rows().getFirst())
+                .contains(ExcelRichText.MANAGED_IN_RECORD).noneMatch(cell -> cell != null && cell.contains("internal-file-id"));
+    }
+
+    @Test
+    void richTextImportRejectsImageReferencesAndCopiedMarkersButAcceptsTextFromOldTemplates() {
+        String image = """
+                {"type":"doc","content":[{"type":"paragraph","content":[{"type":"inlineImage","attrs":{"fileId":"forged-id"}}]}]}""";
+        var file = file(List.of("code", "body"), List.of(
+                List.of("new-ok", "OK", richText("new text")),
+                List.of("new-image", "IMAGE", image),
+                List.of("new-marker", "MARKER", ExcelRichText.MANAGED_IN_RECORD)), List.of());
+
+        var template = service.template(access, new RecordExchangeService.Export(DATA, "en", "UTC"));
+        assertThat(new ExcelWorkbookParser(true).parse(template).sheets().getFirst().columns())
+                .anySatisfy(column -> {
+                    assertThat(column.fieldName()).isEqualTo("body");
+                    assertThat(column.title()).contains("Image-free JSON");
+                });
+        var preview = service.preview(access, file, command(null, null, ImportDuplicateStrategy.ERROR, List.of()));
+        assertThat(preview.rows()).extracting(RecordExchangeService.PreviewRow::operation)
+                .containsExactly("CREATE", "ERROR", "ERROR");
+        assertThat(preview.rows().get(1).problem()).contains("without images").doesNotContain("forged-id");
+        assertThat(preview.rows().get(2).problem()).contains("in the record");
+        var result = run(file, ImportDuplicateStrategy.ERROR);
+        assertThat(result.created()).isEqualTo(1);
+        assertThat(result.errorCount()).isEqualTo(2);
+        assertThat(access.rows.values()).singleElement()
+                .satisfies(row -> assertThat(row.values()).containsEntry("body", richText("new text")));
+    }
+
+    private static String richText(String text) {
+        return """
+                {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"%s"}]}]}""".formatted(text);
+    }
+
     private RecordExchangeService.Result run(byte[] bytes, ImportDuplicateStrategy strategy) {
         var preview = service.preview(access, bytes, command(null, null, strategy, List.of()));
         return service.execute(
@@ -796,6 +873,7 @@ class RecordExchangeServiceTest {
                         field("code", FieldType.STRING),
                         field("status", FieldType.STRING),
                         field("description", FieldType.TEXT),
+                        field("body", FieldType.RICH_TEXT),
                         field("qty", FieldType.INTEGER),
                         field("enabled", FieldType.BOOLEAN),
                         field("remark", FieldType.TEXT),

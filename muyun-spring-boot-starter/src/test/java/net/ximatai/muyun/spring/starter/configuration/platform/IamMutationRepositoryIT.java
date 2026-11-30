@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.starter.configuration.platform;
 
+import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.spring.boot.sql.annotation.EnableMuYunRepositories;
@@ -12,10 +13,21 @@ import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.common.platform.*;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.department.DepartmentService;
+import net.ximatai.muyun.spring.iam.department.Department;
+import net.ximatai.muyun.spring.iam.department.DepartmentDao;
 import net.ximatai.muyun.spring.iam.employee.*;
+import net.ximatai.muyun.spring.iam.notification.IamNotificationAudienceMemberships;
+import net.ximatai.muyun.spring.iam.notification.IamNotificationAudienceResolver;
+import net.ximatai.muyun.spring.iam.organization.Organization;
+import net.ximatai.muyun.spring.iam.organization.OrganizationDao;
+import net.ximatai.muyun.spring.iam.position.Position;
+import net.ximatai.muyun.spring.iam.position.PositionDao;
 import net.ximatai.muyun.spring.iam.role.AccountRoleGrantDao;
 import net.ximatai.muyun.spring.iam.user.*;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotificationRecipients;
+import net.ximatai.muyun.spring.platform.notification.NotificationAudienceMemberships;
+import net.ximatai.muyun.spring.platform.notification.NotificationAudienceResolver;
 import net.ximatai.muyun.spring.starter.MuYunSpringAutoConfiguration;
 import net.ximatai.muyun.spring.starter.configuration.database.MuYunSpringDatabaseConfiguration;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,6 +80,11 @@ class IamMutationRepositoryIT {
     @Autowired Users users;
     @Autowired Access access;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired OrganizationDao organizations;
+    @Autowired DepartmentDao departments;
+    @Autowired PositionDao positionDefinitions;
+    @Autowired NotificationAudienceResolver audiences;
+    @Autowired NotificationAudienceMemberships memberships;
 
     @BeforeEach void resetHooks() {
         access.denied = false;
@@ -236,6 +253,132 @@ class IamMutationRepositoryIT {
         assertThat(bindingDao.findById(binding.getId())).isNull();
     }
 
+    @Test void notificationAudienceResolvesOfflineUsersInTheExactTenantWithoutDuplicateOrInactiveMembers() {
+        var organization = notificationOrganization();
+        var secondOrganization = notificationOrganization();
+        var department = notificationDepartment(organization);
+        var secondDepartment = notificationDepartment(secondOrganization);
+        var position = notificationPosition();
+        var secondPosition = notificationPosition();
+
+        var direct = user(TENANT);
+        var primaryOrgMember = user(TENANT);
+        var departmentMember = user(TENANT);
+        var positionMember = user(TENANT);
+        var secondOrgMember = user(TENANT);
+        var secondDepartmentMember = user(TENANT);
+        var secondPositionMember = user(TENANT);
+        var disabled = user(TENANT);
+        disabled.setEnabled(false);
+        userDao.updateById(disabled);
+        var foreign = user("other-tenant");
+        var deletedEmployment = user(TENANT);
+
+        bindingForOrganization(primaryOrgMember, organization);
+        bindingForOrganization(secondOrgMember, secondOrganization);
+        bindingForEmployment(secondDepartmentMember, secondDepartment.getId(), "another-position", false);
+        bindingForEmployment(secondPositionMember, "another-department", secondPosition.getId(), false);
+        bindingForEmployment(departmentMember, department.getId(), "another-position", false);
+        bindingForEmployment(positionMember, "another-department", position.getId(), false);
+        bindingForEmployment(deletedEmployment, department.getId(), position.getId(), true);
+        bindingForEmployment(disabled, department.getId(), position.getId(), false);
+        bindingForEmployment(foreign, department.getId(), position.getId(), false);
+
+        var selected = new BusinessNotificationRecipients(false, List.of(), List.of(organization.getId(), secondOrganization.getId(), "missing"),
+                List.of(department.getId(), secondDepartment.getId(), "missing"),
+                List.of(position.getId(), secondPosition.getId(), "missing"),
+                List.of(primaryOrgMember.getId(), direct.getId(), foreign.getId(), disabled.getId()));
+        asActor(() -> {
+            try (var bypass = TenantContext.bypassTenantFilter("exercise exact notification tenant")) {
+                assertThat(audiences.resolve(selected)).containsExactlyInAnyOrder(direct.getId(), primaryOrgMember.getId(),
+                        departmentMember.getId(), positionMember.getId(),
+                        secondOrgMember.getId(), secondDepartmentMember.getId(), secondPositionMember.getId());
+                assertThat(audiences.resolve(new BusinessNotificationRecipients(false, List.of(TENANT),
+                        null, null, null, null))).contains(direct.getId(), departmentMember.getId(), positionMember.getId())
+                        .doesNotContain(foreign.getId(), disabled.getId());
+                assertThat(audiences.resolve(BusinessNotificationRecipients.none())).isEmpty();
+                assertThat(memberships.forAccount(primaryOrgMember.getId())).get()
+                        .satisfies(scopes -> assertThat(scopes.organizationIds()).containsExactly(organization.getId()));
+                assertThat(memberships.forAccount(departmentMember.getId())).get().satisfies(scopes -> {
+                    assertThat(scopes.departmentIds()).containsExactly(department.getId());
+                    assertThat(scopes.positionIds()).isEmpty();
+                });
+                assertThat(memberships.forAccount(positionMember.getId())).get().satisfies(scopes -> {
+                    assertThat(scopes.departmentIds()).isEmpty();
+                    assertThat(scopes.positionIds()).containsExactly(position.getId());
+                });
+                assertThat(memberships.forAccount(deletedEmployment.getId())).get().satisfies(scopes -> {
+                    assertThat(scopes.departmentIds()).isEmpty();
+                    assertThat(scopes.positionIds()).isEmpty();
+                });
+                assertThat(memberships.forAccount(direct.getId())).get().satisfies(scopes -> {
+                    assertThat(scopes.organizationIds()).isEmpty();
+                    assertThat(scopes.departmentIds()).isEmpty();
+                    assertThat(scopes.positionIds()).isEmpty();
+                });
+                assertThat(memberships.forAccount(foreign.getId())).isEmpty();
+                assertThat(memberships.forAccount(disabled.getId())).isEmpty();
+                assertThatThrownBy(() -> audiences.resolve(new BusinessNotificationRecipients(false,
+                        List.of(TENANT, "other-tenant"), null, null, null, null)))
+                        .isInstanceOf(PlatformAccessDeniedException.class);
+                assertThatThrownBy(() -> audiences.resolve(new BusinessNotificationRecipients(true,
+                        null, null, null, null, null))).isInstanceOf(PlatformAccessDeniedException.class);
+            }
+            return null;
+        });
+        assertThatThrownBy(() -> audiences.resolve(selected)).isInstanceOf(PlatformAccessDeniedException.class);
+    }
+
+    private void bindingForOrganization(UserAccount user, Organization organization) {
+        var employee = employee();
+        employee.setOrganizationId(organization.getId());
+        employees.updateById(employee);
+        binding(employee, user);
+    }
+
+    private Organization notificationOrganization() {
+        var organization = prepare(new Organization(), TENANT);
+        organization.setCode(organization.getId());
+        organization.setTitle("Audience organization");
+        organization.setParentId(TreeAbility.ROOT_ID);
+        organization.setEnabled(true);
+        organizations.insert(organization);
+        return organization;
+    }
+
+    private Department notificationDepartment(Organization organization) {
+        var department = prepare(new Department(), TENANT);
+        department.setCode(department.getId());
+        department.setTitle("Audience department");
+        department.setParentId(TreeAbility.ROOT_ID);
+        department.setOrganizationId(organization.getId());
+        department.setEnabled(true);
+        departments.insert(department);
+        return department;
+    }
+
+    private Position notificationPosition() {
+        var position = prepare(new Position(), TENANT);
+        position.setCode(position.getId());
+        position.setTitle("Audience position");
+        position.setCategoryId("categories");
+        position.setEnabled(true);
+        positionDefinitions.insert(position);
+        return position;
+    }
+
+    private void bindingForEmployment(UserAccount user, String departmentId, String positionId, boolean deleted) {
+        var employee = employee();
+        binding(employee, user);
+        var employment = position(employee, false);
+        employment.setDepartmentId(departmentId);
+        employment.setPositionId(positionId);
+        prepare(employment, TENANT);
+        employment.setDeleted(deleted);
+        employment.setSortOrder(0);
+        positionDao.insert(employment);
+    }
+
     private void replace(Employee employee, List<EmployeePosition> incoming) {
         employee.setPositions(incoming);
         asActor(() -> new TransactionTemplate(transactions).execute(status -> {
@@ -360,7 +503,8 @@ class IamMutationRepositoryIT {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = {MuYunSpringAutoConfiguration.class, MuYunSpringBusinessLoggingConfiguration.class})
     @EnableTransactionManagement(proxyTargetClass = true)
-    @EnableMuYunRepositories(basePackageClasses = {EmployeeDao.class, UserAccountDao.class})
+    @EnableMuYunRepositories(basePackageClasses = {EmployeeDao.class, UserAccountDao.class,
+            OrganizationDao.class, DepartmentDao.class, PositionDao.class})
     @Import({MuYunSpringMutationConfiguration.class, MuYunSpringDatabaseConfiguration.class,
             net.ximatai.muyun.spring.platform.deletion.RelatedRecordDeletionService.class})
     static class Application {
@@ -378,6 +522,12 @@ class IamMutationRepositoryIT {
             return new EmployeePositionService(dao, tenant -> {}, employees);
         }
         @Bean Users users(UserAccountDao dao, Access access) { return new Users(dao, access); }
+        @Bean NotificationAudienceResolver audiences(IDatabaseOperations<?> database) {
+            return new IamNotificationAudienceResolver(database, tenant -> {});
+        }
+        @Bean NotificationAudienceMemberships memberships(IDatabaseOperations<?> database) {
+            return new IamNotificationAudienceMemberships(database, tenant -> {});
+        }
         @Bean EmployeeAccountService bindings(EmployeeAccountDao dao, EmployeeService employees, Users users) {
             return new EmployeeAccountService(dao, tenant -> {}, employees, users);
         }

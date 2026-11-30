@@ -19,6 +19,7 @@ public class WorkflowRuntimeSubmitService {
     private final WorkflowNodeInstanceDao nodeInstanceDao;
     private final WorkflowRouteInstanceDao routeInstanceDao;
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowEventWriter eventWriter;
     private final WorkflowRuntimePluginDispatcher pluginDispatcher;
     private final ObjectProvider<WorkflowArchiveService> archives;
@@ -31,6 +32,7 @@ public class WorkflowRuntimeSubmitService {
                                         WorkflowNodeInstanceDao nodeInstanceDao,
                                         WorkflowRouteInstanceDao routeInstanceDao,
                                         WorkflowTaskDao taskDao,
+                                        WorkflowTaskWriter taskWriter,
                                         WorkflowEventWriter eventWriter,
                                         WorkflowRuntimePluginDispatcher pluginDispatcher,
                                         ObjectProvider<WorkflowArchiveService> archives) {
@@ -41,6 +43,7 @@ public class WorkflowRuntimeSubmitService {
         this.nodeInstanceDao = nodeInstanceDao;
         this.routeInstanceDao = routeInstanceDao;
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.eventWriter = java.util.Objects.requireNonNull(eventWriter, "eventWriter");
         this.pluginDispatcher = java.util.Objects.requireNonNull(pluginDispatcher, "pluginDispatcher");
     }
@@ -200,7 +203,7 @@ public class WorkflowRuntimeSubmitService {
         });
         draft.tasks().forEach(task -> {
             prepareInsert(task, now);
-            taskDao.insert(task);
+            taskWriter.insert(task);
         });
         draft.events().forEach(event -> {
             prepareInsert(event, now);
@@ -235,7 +238,7 @@ public class WorkflowRuntimeSubmitService {
             task.setDecision("resubmit_restart"); task.setCompletedAt(now); task.setResultMessage("重新发起审批");
             var expected = task.getVersion();
             EntityLifecycle.prepareUpdate(task, now, EntityLifecycle.nextVersion(expected));
-            if (taskDao.updateByIdAndVersion(task, expected) == 0) throw new net.ximatai.muyun.spring.ability.OptimisticLockException("restart task version conflict");
+            if (taskWriter.updateByIdAndVersion(task, expected) == 0) throw new net.ximatai.muyun.spring.ability.OptimisticLockException("restart task version conflict");
             var event = eventFactory.taskResubmitted(instance, task, replacement.getStartedBy(), "重新发起审批", reason, now);
             prepareInsert(event, now); eventWriter.insert(event);
             replacement.setPreviousInstanceId(instance.getId());
@@ -246,7 +249,7 @@ public class WorkflowRuntimeSubmitService {
                 leftover.setActualProcessorId(replacement.getStartedBy()); leftover.setCompletedAt(now);
                 var leftoverVersion = leftover.getVersion();
                 EntityLifecycle.prepareUpdate(leftover, now, EntityLifecycle.nextVersion(leftoverVersion));
-                if (taskDao.updateByIdAndVersion(leftover, leftoverVersion) == 0)
+                if (taskWriter.updateByIdAndVersion(leftover, leftoverVersion) == 0)
                     throw new net.ximatai.muyun.spring.ability.OptimisticLockException("restart task version conflict");
             }
             archives.getObject().archiveCurrentInstance(instance, WorkflowArchiveReason.RESTARTED, now);

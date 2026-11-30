@@ -40,6 +40,7 @@ public enum DynamicQueryOperator implements CodeTitleEnum {
     public static Set<DynamicQueryOperator> defaultOperators(FieldType fieldType) {
         return switch (fieldType) {
             case STRING, TEXT -> EnumSet.of(EQ, NOT_EQUAL, LIKE, IN, NOT_IN, NULL, NOT_NULL);
+            case RICH_TEXT -> EnumSet.of(NULL, NOT_NULL);
             case BOOLEAN -> EnumSet.of(EQ, NOT_EQUAL, NULL, NOT_NULL);
             case INTEGER, LONG, DECIMAL, TIMESTAMP, ZONED_TIMESTAMP, DATE ->
                     EnumSet.of(EQ, NOT_EQUAL, IN, NOT_IN, BETWEEN, GT, GTE, LT, LTE, NULL, NOT_NULL);
@@ -51,6 +52,7 @@ public enum DynamicQueryOperator implements CodeTitleEnum {
     public static DynamicQueryOperator defaultOperator(FieldType fieldType) {
         return switch (fieldType) {
             case STRING, TEXT -> LIKE;
+            case RICH_TEXT -> NULL;
             default -> EQ;
         };
     }

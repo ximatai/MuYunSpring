@@ -16,8 +16,10 @@ import net.ximatai.muyun.spring.dynamic.descriptor.DynamicRelationDescriptor;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecord;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordActionGateway;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
+import net.ximatai.muyun.spring.platform.exchange.ExcelRichText;
 import net.ximatai.muyun.spring.platform.exchange.model.ExcelColumnPlan;
 import net.ximatai.muyun.spring.platform.exchange.model.ExcelSheetPlan;
+import net.ximatai.muyun.spring.platform.exchange.model.ExcelValueType;
 import net.ximatai.muyun.spring.platform.exchange.model.ExcelWorkbookPlan;
 import net.ximatai.muyun.spring.platform.exchange.protocol.ExcelExchangeProtocol;
 import net.ximatai.muyun.spring.platform.exchange.template.DynamicExchangeTemplatePlanBuilder;
@@ -204,7 +206,7 @@ public class DynamicExportExecutor {
         if (ExcelExchangeProtocol.RELATE_ID_FIELD.equals(column.fieldName())) {
             return relateId;
         }
-        return titles.render(column.fieldName(), values.get(column.fieldName()));
+        return exportValue(column, values.get(column.fieldName()), titles);
     }
 
     private List<Object> emptyChildRow(List<ExcelColumnPlan> columns, String relateId) {
@@ -220,7 +222,13 @@ public class DynamicExportExecutor {
         if (ExcelExchangeProtocol.RELATE_ID_FIELD.equals(column.fieldName())) {
             return record.getId();
         }
-        return titles.render(column.fieldName(), values.get(column.fieldName()));
+        return exportValue(column, values.get(column.fieldName()), titles);
+    }
+
+    private Object exportValue(ExcelColumnPlan column, Object raw, ReferenceTitleLookup titles) {
+        return column.valueType() == ExcelValueType.RICH_TEXT
+                ? ExcelRichText.exportValue(raw)
+                : titles.render(column.fieldName(), raw);
     }
 
     private ReferenceTitleLookup titleLookup(String entityAlias,

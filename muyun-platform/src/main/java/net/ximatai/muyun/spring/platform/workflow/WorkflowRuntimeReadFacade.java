@@ -474,8 +474,7 @@ public class WorkflowRuntimeReadFacade {
                         .andGroup(group -> group.eq("assigneeId", validAssigneeId)
                                 .orEq("delegatedFromUserId", validAssigneeId))
                         .eq("taskStatus", WorkflowTaskStatus.TODO)
-                        .in("taskKind", List.of(WorkflowTaskKind.APPROVAL, WorkflowTaskKind.BUSINESS,
-                                WorkflowTaskKind.RESUBMIT)),
+                        .in("taskKind", WorkflowTaskKind.WORKBENCH_TODO_KINDS),
                 ALL, sorts).stream()
                 .filter(task -> assignmentPolicyService.canSeeTodo(task, validAssigneeId))
                 .toList();

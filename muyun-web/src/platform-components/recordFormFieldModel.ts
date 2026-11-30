@@ -1,3 +1,4 @@
+import { isValidRichText } from './richTextDocument';
 import type {
   Option,
   OptionValueList,
@@ -115,6 +116,7 @@ export type RecordFormFieldControlType =
   | 'dateInput'
   | 'dateTimeInput'
   | 'textarea'
+  | 'richText'
   | 'colorPicker'
   | 'select'
   | 'enabledStatus'
@@ -144,6 +146,13 @@ export interface RecordFieldRenderer {
 export const recordFieldRendererRegistry: readonly RecordFieldRenderer[] = [
   { rendererType: 'TEXT', controlType: 'input', supports: () => true },
   { rendererType: 'TEXTAREA', controlType: 'textarea', supports: () => true },
+  {
+    rendererType: 'RICH_TEXT',
+    controlType: 'richText',
+    supports: (field) =>
+      (field.valueType === 'RICH_TEXT' || field.valueType === 'TEXT') &&
+      field.fieldControl?.valueShape === 'SCALAR',
+  },
   { rendererType: 'NUMBER', controlType: 'numberInput', supports: () => true },
   { rendererType: 'DECIMAL', controlType: 'numberInput', supports: () => true },
   { rendererType: 'DATE', controlType: 'dateInput', supports: () => true },
@@ -623,6 +632,7 @@ function controlTypeOf(
   if (field?.uiType === 'switch') {
     return 'switch';
   }
+  if (field?.uiType === 'rich_text' || field?.valueType === 'RICH_TEXT') return 'richText';
   if (field?.uiType === 'textarea') {
     return 'textarea';
   }
@@ -908,6 +918,9 @@ export function recordFormInputConstraintError(
 ): string | undefined {
   value = normalizedInputValue(field, value);
   if (recordFormRequiredError(field, value, language)) return undefined;
+  // TEXT-backed fields can still carry an untouched legacy plain-text value.
+  if (field.valueType === 'RICH_TEXT' && value != null && !isValidRichText(value))
+    return language.t('platform.rich-text.invalid', '富文本内容无效或超出支持范围');
   const maxLength = field.inputRequirements?.maxLength;
   if (maxLength != null && typeof value === 'string' && [...value].length > maxLength)
     return (

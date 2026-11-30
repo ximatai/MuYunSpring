@@ -97,6 +97,48 @@ class BusinessNotificationContractTest {
         }
     }
 
+    @Test
+    void doesNotPublishEarlyWhenAnActualTransactionHasNoSynchronization() {
+        var delivery = new RecordingDelivery();
+        var publisher = new TransactionalBusinessNotificationService(delivery);
+        var notification = new BusinessNotification("notice-1", "demo.notice", "Title", null, "Body", true,
+                BusinessNotificationRecipients.none(), List.of());
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> publisher.publish(notification))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("requires transaction synchronization");
+            assertThat(delivery.notifications).isEmpty();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void failingDeliveryIsInvokedOnceAndReportedFromTheCommitCallback() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var failure = new IllegalStateException("delivery failed");
+        var publisher = new TransactionalBusinessNotificationService(notification -> {
+            calls.incrementAndGet();
+            throw failure;
+        });
+        var notification = new BusinessNotification("notice-1", "demo.notice", "Title", null, "Body", true,
+                BusinessNotificationRecipients.none(), List.of());
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            publisher.publish(notification);
+            assertThat(calls.get()).isZero();
+            org.assertj.core.api.Assertions.assertThatThrownBy(TransactionSynchronizationUtils::triggerAfterCommit)
+                    .isInstanceOf(net.ximatai.muyun.spring.ability.TransactionScopeSupport.AfterCommitActionException.class)
+                    .hasCause(failure);
+            assertThat(calls.get()).isOne();
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
     private static final class RecordingDelivery implements BusinessNotificationDelivery {
         private final List<BusinessNotification> notifications = new java.util.ArrayList<>();
 

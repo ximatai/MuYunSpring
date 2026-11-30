@@ -280,7 +280,7 @@ simpMessagingTemplate.convertAndSendToUser(
 simpMessagingTemplate.convertAndSend("/user/queue/platform/notifications", payload);
 ```
 
-多端登录时，同一 `userId` 的多个 WebSocket session 都会收到 user queue 消息。这是用户级通知和多端同步的默认语义。只针对某个登录会话生效的通知必须在 payload 中携带稳定会话标识，由客户端按当前登录会话过滤；不得把 session 信息塞进 user queue 路径。
+多端登录时，按 `userId` 发送的消息会送到该用户订阅私有队列的多个 WebSocket 连接。在线业务提醒和通知板块失效在发送时逐连接复核登录状态，仍复用客户端的私有队列订阅地址。自定义 `BusinessNotificationNotifier` 可覆盖 `notifySessions` 接收合格连接；旧的仅用户级实现仅在本次观察到的连接全部合格时调用一次。定向传输由 `RealtimeSessionMessagePublisher` 提供。只针对某个登录会话生效的通知必须在 payload 中携带稳定会话标识，由客户端按当前登录会话过滤；不得把 session 信息塞进 user queue 路径。
 
 ### 5.2.3 典型业务场景
 

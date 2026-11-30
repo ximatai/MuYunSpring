@@ -15,7 +15,10 @@ import net.ximatai.muyun.spring.ability.reference.ReferencePlan;
 import net.ximatai.muyun.spring.ability.reference.ReferenceTarget;
 import net.ximatai.muyun.spring.ability.permission.RecordPermissionAccess;
 import net.ximatai.muyun.spring.ability.permission.RecordPermissionWrite;
+import net.ximatai.muyun.spring.common.exception.ErrorScope;
+import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
 import net.ximatai.muyun.spring.common.platform.AllowAllActionExecutionPolicyService;
@@ -46,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.Optional;
 
@@ -420,6 +424,21 @@ public class DynamicRecordService {
 
     DynamicRecord selectRawForView(String moduleAlias, String entityAlias, String id) {
         return queryRuntime.selectRawForView(moduleAlias, entityAlias, id);
+    }
+
+    /** Verifies an UPDATE target and lets the delivery layer enforce any page-specific scope. */
+    public void requireUpdateTarget(String moduleAlias, String entityAlias, String id, ActionExecutionPolicy policy,
+                                    Consumer<DynamicRecord> verifyPageScope) {
+        if (!PlatformAction.UPDATE.code().equals(policy.actionCode())) {
+            throw new IllegalArgumentException("update target requires the UPDATE policy");
+        }
+        var scope = requireRecordActionScope(moduleAlias, entityAlias, policy, List.of(id),
+                CurrentUserContext.currentUser());
+        var record = access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias).selectActiveRaw(id));
+        if (record == null) {
+            throw PlatformErrors.notFound("record not found: " + id, ErrorScope.module(moduleAlias).action(policy.actionCode()));
+        }
+        verifyPageScope.accept(record);
     }
 
     RecordPermissionAccess<DynamicRecord> readForPermissionAction(String moduleAlias, String entityAlias, String id) {

@@ -34,7 +34,7 @@ public class WorkflowRuntimePluginDispatcher {
         }
         matchedPlugins.stream()
                 .filter(plugin -> plugin.dispatchTiming() == WorkflowRuntimePluginDispatchTiming.AFTER_COMMIT)
-                .forEach(plugin -> TransactionScopeSupport.afterCommitOrNow(() -> plugin.handle(context)));
+                .forEach(plugin -> TransactionScopeSupport.afterSuccessfulCommitOrNow(() -> plugin.handle(context)));
     }
 
     private boolean isAfterEvent(WorkflowRuntimePluginEventType eventType) {

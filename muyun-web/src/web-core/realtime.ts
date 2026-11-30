@@ -3,6 +3,7 @@ import type {
   WebBusinessRealtimeEvent,
   WebBusinessNotification,
   WebCommittedChangeSet,
+  WebNotificationSectionChange,
   WebRealtimeEnvelope,
   WebUserNotification,
 } from '@muyun/web-contracts';
@@ -32,6 +33,8 @@ export type RealtimeHandler<TPayload> = (
   payload: TPayload,
   envelope: WebRealtimeEnvelope<TPayload> | undefined,
 ) => void | Promise<void>;
+
+export type NotificationSectionChangeHandler = (event: WebNotificationSectionChange) => void;
 
 export interface RealtimeSubscription {
   unsubscribe(): void;
@@ -105,6 +108,7 @@ export const realtimeMessageTypes = {
   securityNotification: 'platform.security-notification',
   businessNotification: 'platform.business-notification',
   businessEvent: 'platform.business-event',
+  notificationSectionChanged: 'platform.notification-section-changed',
 } as const;
 
 export const realtimeDestinations = {
@@ -112,6 +116,7 @@ export const realtimeDestinations = {
   userNotifications: '/user/queue/platform/notifications',
   userBusinessNotifications: '/user/queue/platform/business-notifications',
   userBusinessEvents: '/user/queue/platform/business-events',
+  userNotificationSectionChanges: '/user/queue/platform/notification-section-changes',
   userImMessages: '/user/queue/platform/im/messages',
   platformPing: '/app/platform/ping',
   sessionActivity: '/app/platform/session/activity',
@@ -136,6 +141,11 @@ export const userBusinessNotificationChannel: RealtimeChannel<WebBusinessNotific
 export const userBusinessEventChannel: RealtimeChannel<WebBusinessRealtimeEvent> = {
   destination: realtimeDestinations.userBusinessEvents,
   type: realtimeMessageTypes.businessEvent,
+};
+
+export const userNotificationSectionChangeChannel: RealtimeChannel<WebNotificationSectionChange> = {
+  destination: realtimeDestinations.userNotificationSectionChanges,
+  type: realtimeMessageTypes.notificationSectionChanged,
 };
 
 export const userImMessageChannel: RealtimeChannel<unknown> = {

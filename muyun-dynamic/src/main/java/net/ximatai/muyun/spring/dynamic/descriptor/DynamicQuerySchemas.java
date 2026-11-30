@@ -128,7 +128,7 @@ public final class DynamicQuerySchemas {
     private static QueryValueType valueType(FieldType type) {
         return switch (type) {
             case STRING -> QueryValueType.STRING;
-            case TEXT -> QueryValueType.TEXT;
+            case TEXT, RICH_TEXT -> QueryValueType.TEXT;
             case BOOLEAN -> QueryValueType.BOOLEAN;
             case INTEGER -> QueryValueType.INTEGER;
             case LONG -> QueryValueType.LONG;

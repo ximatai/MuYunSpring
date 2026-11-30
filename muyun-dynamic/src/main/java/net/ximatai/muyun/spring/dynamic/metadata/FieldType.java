@@ -6,6 +6,7 @@ import net.ximatai.muyun.spring.common.model.contract.CodeTitleEnum;
 public enum FieldType implements CodeTitleEnum {
     STRING(ColumnType.VARCHAR),
     TEXT(ColumnType.TEXT),
+    RICH_TEXT(ColumnType.TEXT),
     INTEGER(ColumnType.INT),
     LONG(ColumnType.BIGINT),
     BOOLEAN(ColumnType.BOOLEAN),
@@ -37,7 +38,7 @@ public enum FieldType implements CodeTitleEnum {
 
     public FieldTemporalSemantics temporalSemantics() {
         return switch (this) {
-            case STRING, TEXT, INTEGER, LONG, BOOLEAN, DECIMAL, JSON -> FieldTemporalSemantics.NONE;
+            case STRING, TEXT, RICH_TEXT, INTEGER, LONG, BOOLEAN, DECIMAL, JSON -> FieldTemporalSemantics.NONE;
             case DATE -> FieldTemporalSemantics.BUSINESS_DATE;
             case TIMESTAMP -> FieldTemporalSemantics.UTC_INSTANT;
             case ZONED_TIMESTAMP -> FieldTemporalSemantics.ZONED_INSTANT;

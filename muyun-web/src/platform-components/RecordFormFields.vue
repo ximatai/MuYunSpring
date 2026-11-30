@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { useBusinessCodeForm } from './useBusinessCodeForm';
 import RecordFieldLabel from './RecordFieldLabel.vue';
+import RecordRichTextEditor from './RecordRichTextEditor.vue';
+import RichTextContent from './RichTextContent.vue';
+import { isValidRichText, richTextDocumentFormat } from './richTextDocument';
+import { recordRichTextReader } from './recordRichTextImages';
 import DurationSecondsInput from './DurationSecondsInput.vue';
 import CronExpressionInput from './CronExpressionInput.vue';
 import { validateCronExpression, type CronInputValidity } from './cronExpression';
@@ -235,6 +239,8 @@ const requiredFieldErrors = computed<Record<string, string>>(() => {
   }
   return errors;
 });
+const unsettledRichText = ref<Record<string, boolean>>({});
+
 const formValidity = computed<RecordFormValidity>(() => {
   const errors = {
     ...requiredFieldErrors.value,
@@ -249,6 +255,7 @@ const formValidity = computed<RecordFormValidity>(() => {
   const pending =
     codeForms.loading.value ||
     loadingOptionFields.value.size > 0 ||
+    fieldStates.value.some((field) => field.visible && unsettledRichText.value[field.fieldName]) ||
     fieldStates.value.some(
       (field) =>
         field.fieldControl?.alias === 'cron' &&
@@ -591,6 +598,11 @@ function fieldDisabled(field: RecordFormFieldState) {
   return props.disabled || field.readOnly || props.disabledOf?.(field.fieldName, field) === true;
 }
 
+function richTextImageContext(field: RecordFormFieldState) {
+  if (field.valueType !== 'RICH_TEXT' || props.contentRelation || props.optionEntityAlias) return;
+  return resolvedFileTransferContext();
+}
+
 function resolvedFileTransferContext() {
   return props.fileTransferContext ?? props.optionContext;
 }
@@ -702,6 +714,10 @@ function updateEditorField(field: RecordFormFieldState, value: string) {
 }
 
 function decodeEditorValue(field: RecordFormFieldState, value: string): RecordFormFieldValue {
+  if (field.controlType === 'richText') {
+    if (value && !isValidRichText(value)) throw new Error('platform.rich-text.invalid');
+    return value || null;
+  }
   if (field.controlType === 'numberInput') {
     const decoded = decodeNumberEditorValue(value, field.valueType);
     if (decoded === undefined && value.trim()) throw new Error('platform.form.number');
@@ -1260,6 +1276,34 @@ function groupEndsAt(field: RecordFormFieldState, index: number) {
             @update:value="updateField(field.fieldName, $event)"
             @validity-change="cronFieldValidity[field.fieldName] = $event"
           />
+          <template v-else-if="field.controlType === 'richText'">
+            <template v-if="mode === 'view' || field.readOnly">
+              <RichTextContent
+                v-if="editorFieldValue(field)"
+                :body="editorFieldValue(field) ?? ''"
+                :body-format="richTextDocumentFormat(editorFieldValue(field) ?? '')"
+                :read-image="recordRichTextReader(richTextImageContext(field), record.id, field.fieldName)"
+              />
+              <span v-else>-</span>
+            </template>
+            <RecordRichTextEditor
+              v-else
+              :value="editorFieldValue(field) ?? ''"
+              :label="field.label"
+              :required="field.required"
+              :invalid="fieldShowsError(field)"
+              :disabled="fieldDisabled(field)"
+              :placeholder="field.placeholder"
+              :record="record"
+              :field-name="field.fieldName"
+              :context="richTextImageContext(field)"
+              :session-key="formSessionKey"
+              :creating="mode === 'create'"
+              @update:value="updateEditorField(field, $event)"
+              @update:record-id="updateField('id', $event)"
+              @images-unsettled="unsettledRichText[field.fieldName] = $event"
+            />
+          </template>
           <UiTextArea
             v-else-if="field.controlType === 'textarea'"
             :invalid="fieldShowsError(field)"

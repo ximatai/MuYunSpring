@@ -17,6 +17,10 @@ import type { BusinessRoutePageDescriptor } from '@/web-contracts/index.ts';
 it('registers every static administration route and keeps role authorization internal', () => {
   assert.deepEqual(platformAdminRoutePrefixes, [
     '/_platform/workspace',
+    '/platform/internal-mail',
+    '/platform/notification-sources',
+    '/platform/announcements',
+    '/platform/announcements/manage',
     '/platform/code-rule',
     '/platform/translations',
     '/workflow/admin',
@@ -28,6 +32,10 @@ it('registers every static administration route and keeps role authorization int
     '/iam/role/authorization',
   ]);
   assert.deepEqual(platformAdminModuleRoutes, {
+    'platform.internal_mail': '/platform/internal-mail',
+    'platform.notification_source_configuration': '/platform/notification-sources',
+    'platform.announcement_board': '/platform/announcements',
+    'platform.announcement': '/platform/announcements/manage',
     'platform.code_rule': '/platform/code-rule',
     'platform.localization': '/platform/translations',
     'platform.workflow_admin': '/workflow/admin',

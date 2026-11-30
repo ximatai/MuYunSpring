@@ -57,7 +57,7 @@ class WorkflowTaskActionServiceTest {
     private final WorkflowActionPolicyService actionPolicyService = new WorkflowActionPolicyService();
     private final WorkflowRuntimeProgressionService progressionService = mock(WorkflowRuntimeProgressionService.class);
     private final WorkflowAutomaticApprovalService automaticApprovals = mock(WorkflowAutomaticApprovalService.class);
-    private final WorkflowTaskActionService service = new WorkflowTaskActionService(taskDao,
+    private final WorkflowTaskActionService service = new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,
@@ -76,13 +76,13 @@ class WorkflowTaskActionServiceTest {
 
     @Test
     void constructionRequiresTheLazyAutomaticApprovalProvider() {
-        assertThatThrownBy(() -> new WorkflowTaskActionService(taskDao, instanceDao, nodeDao, routeDao, new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)),
+        assertThatThrownBy(() -> new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao), instanceDao, nodeDao, routeDao, new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)),
                 eventFactory, approvalTaskPolicyService, actionPolicyService, progressionService, Optional.empty(),
                 mock(WorkflowDelegationService.class), null, null, taskEvaluator, taskSpecifications, checkResultDao, null))
                 .isInstanceOf(NullPointerException.class).hasMessage("automaticApprovals");
         @SuppressWarnings("unchecked") var provider = (org.springframework.beans.factory.ObjectProvider<WorkflowAutomaticApprovalService>)
                 mock(org.springframework.beans.factory.ObjectProvider.class);
-        new WorkflowTaskActionService(taskDao, instanceDao, nodeDao, routeDao, new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)), eventFactory,
+        new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao), instanceDao, nodeDao, routeDao, new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)), eventFactory,
                 approvalTaskPolicyService, actionPolicyService, progressionService, Optional.empty(),
                 mock(WorkflowDelegationService.class), null, null, taskEvaluator, taskSpecifications, checkResultDao, provider);
         verifyNoInteractions(provider);
@@ -147,7 +147,7 @@ class WorkflowTaskActionServiceTest {
         WorkflowInstance instance = instance();
         WorkflowNodeInstance node = node(WorkflowApprovalMode.ANY, null);
         WorkflowActionPolicyService policyService = mock(WorkflowActionPolicyService.class);
-        WorkflowTaskActionService authorizedService = new WorkflowTaskActionService(taskDao,
+        WorkflowTaskActionService authorizedService = new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,
@@ -240,7 +240,7 @@ class WorkflowTaskActionServiceTest {
         WorkflowTask task = task("task-1", WorkflowTaskKind.APPROVAL, WorkflowTaskStatus.TODO);
         WorkflowNodeInstance node = node(WorkflowApprovalMode.ANY, null);
         WorkflowActionPolicyService policyService = mock(WorkflowActionPolicyService.class);
-        WorkflowTaskActionService adminService = new WorkflowTaskActionService(taskDao,
+        WorkflowTaskActionService adminService = new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,
@@ -1362,7 +1362,7 @@ class WorkflowTaskActionServiceTest {
         WorkflowNodeInstance node = node(WorkflowApprovalMode.ALL, null);
         node.setAllowAddSign(true);
         WorkflowActionPolicyService policyService = mock(WorkflowActionPolicyService.class);
-        WorkflowTaskActionService authorizedService = new WorkflowTaskActionService(taskDao,
+        WorkflowTaskActionService authorizedService = new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,
@@ -1777,7 +1777,7 @@ class WorkflowTaskActionServiceTest {
     }
 
     private WorkflowTaskActionService serviceWithPlugin(WorkflowRuntimePlugin plugin) {
-        return new WorkflowTaskActionService(taskDao,
+        return new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,
@@ -1797,8 +1797,8 @@ class WorkflowTaskActionServiceTest {
 
     private WorkflowTaskActionService serviceWithDelegationCompletionNotice() {
         WorkflowDelegationCompletionNoticeService completionNoticeService =
-                new WorkflowDelegationCompletionNoticeService(taskDao, new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)), eventFactory);
-        return new WorkflowTaskActionService(taskDao,
+                new WorkflowDelegationCompletionNoticeService(taskDao, WorkflowTestSupport.taskWriter(taskDao), new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)), eventFactory);
+        return new WorkflowTaskActionService(taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 instanceDao,
                 nodeDao,
                 routeDao,

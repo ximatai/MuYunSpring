@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { useLanguageContext } from '@muyun/web-core';
+import {
+  providePlatformTimeZoneContext,
+  usePlatformTimeZoneContext,
+  useLanguageContext,
+} from '@muyun/web-core';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type {
   MenuNavigationTarget,
@@ -30,8 +34,13 @@ import {
   withPageInstanceKey,
   type PageDescriptorResolveOptions,
 } from '../platform-workbench/menuNavigation';
+import { subscribeAppNotificationSectionChanges } from '../platform-admin-runtime/realtime';
+import type { NotificationSection } from '../platform-workbench/notificationSections';
+import type { WorkbenchBusinessNotifications } from '../platform-workbench/workbenchBusinessNotifications';
+import type { HttpClient } from '@muyun/web-core';
 import type { WorkbenchRealtimeStatus } from '../platform-workbench/realtimeStatus';
 import {
+  activeTabUrlOf,
   arrangeLockedMenuTabs,
   closeMenuTab,
   closeMenuTabs,
@@ -46,7 +55,7 @@ import {
   withWorkbenchTabTitle,
 } from '../app/workbenchStartup';
 import { restoreLockedTabPreference, saveLockedTabPreference } from '../app/lockedTabPreference';
-import { workbenchRouteWriteFor } from '../app/workbenchRouteSync';
+import { sameWorkbenchRoute, workbenchRouteWriteFor } from '../app/workbenchRouteSync';
 import { syncModulePageWorkspaceViewContributions } from '../platform-workbench/modulePageWorkspaceViews';
 import { clearWorkspaceViewUnsavedState } from '../platform-workbench/workspaceViewUnsavedState';
 import {
@@ -77,6 +86,13 @@ const props = withDefaults(
     loading?: boolean;
     error?: string;
     realtimeStatus?: WorkbenchRealtimeStatus;
+    /** Enabled sections in display order for this host. */
+    notificationSections?: readonly NotificationSection[];
+    businessNotifications?: WorkbenchBusinessNotifications;
+    /** Authenticated client for the current host and tenant, when server settings are enabled. */
+    notificationConfigurationHttp?: HttpClient;
+    /** Host-owned epoch when the authentication changes without replacing startup.session. */
+    notificationScopeKey?: string | number | symbol;
     themeAppearance?: 'light' | 'dark';
   }>(),
   {
@@ -90,6 +106,9 @@ const props = withDefaults(
     loading: false,
     error: undefined,
     realtimeStatus: 'unavailable',
+    notificationSections: () => [],
+    notificationConfigurationHttp: undefined,
+    notificationScopeKey: undefined,
     themeAppearance: 'light',
   },
 );
@@ -104,6 +123,16 @@ const emit = defineEmits<{
   'update:skinId': [skinId: UiThemeSkinId];
 }>();
 
+const hostTimeZone = usePlatformTimeZoneContext();
+providePlatformTimeZoneContext(
+  computed(() => props.startup.session.currentUser?.timeZone ?? hostTimeZone?.value),
+);
+
+const notificationScope = computed(() => {
+  void props.accountContext?.token;
+  void props.notificationScopeKey;
+  return Symbol();
+});
 const resolvedAccountContext = computed(() =>
   props.accountContext
     ? { ...props.accountContext, currentUser: props.startup.session.currentUser }
@@ -172,7 +201,10 @@ onBeforeUnmount(() => {
 
 watch(
   () => props.location,
-  (location) => restoreFromLocation(location),
+  (location) => {
+    // The host reflects our own navigation in location. Keep the active tab's instance and identity.
+    if (!sameWorkbenchRoute(activeTabUrlOf(props.startup), location)) restoreFromLocation(location);
+  },
 );
 
 function update(startup: WorkbenchStartupState, mode: 'push' | 'replace' | undefined = undefined) {
@@ -289,7 +321,7 @@ async function persistLockedTabPreference(
 }
 
 function openPage(descriptor: PageDescriptor) {
-  const result = openDirectTab(props.startup.tabs ?? [], descriptor);
+  const result = openDirectTab(props.startup.tabs ?? [], descriptor, props.resolveOptions);
   update({ ...props.startup, tabs: result.tabs, activeTabKey: result.activeTabKey }, 'push');
   return { created: result.created };
 }
@@ -501,6 +533,11 @@ async function restoreLockedTabs() {
       :active-tab-key="activeTabKey"
       :locked-tab-keys="lockedTabs.map((tab) => tab.key)"
       :realtime-status="realtimeStatus"
+      :notification-sections="notificationSections"
+      :business-notifications="businessNotifications"
+      :notification-configuration-http="notificationConfigurationHttp"
+      :notification-scope-key="notificationScope"
+      :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
       :theme-appearance="themeAppearance"
       @select-menu="selectMenu"
       @change-tab="changeTab"

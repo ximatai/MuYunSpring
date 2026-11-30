@@ -36,6 +36,8 @@ class PageCompositionSaveWebControllerTest {
         var controller = new PageCompositionSaveWebController(service, new ActionEndpointContextResolver(), policy);
         var catalog = controller.catalog("revision");
         assertThat(catalog.canCreateChild()).isEqualTo(allowed);
-        assertThat(catalog.components()).hasSize(5);
+        assertThat(catalog.components())
+                .extracting(PageCompositionDraftCompiler.ComponentDefinition::component)
+                .containsExactly("text", "textarea", "rich_text", "number", "date", "switch");
     }
 }

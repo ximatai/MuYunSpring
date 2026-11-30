@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -76,6 +77,16 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
         return upload.getId();
     }
 
+    /** Records a completed server-side transfer independently of the provider credential lifetime. */
+    @Transactional
+    public void recordCompletedExternal(String tenantId, FileReferenceUploadRequest request, String fileId, Duration bindingWindow) {
+        var upload = admission(tenantId, request);
+        upload.setFileId(fileId);
+        upload.setExpiresAt(clock.instant().plus(bindingWindow));
+        insert(upload);
+        claim(upload, fileId);
+    }
+
     /** The browser supplies only an opaque registration id and file id, never an uploader identity. */
     @Transactional
     public void bindUploadedFile(String moduleAlias, String ticketId, String fileId) {
@@ -89,6 +100,16 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
                 || upload.getFileId() != null && !fileId.equals(upload.getFileId())) throw denied();
         requireTemporary(fileId, upload.getUploaderUserId(), upload.getTenantId());
         if (fileId.equals(upload.getFileId())) return; // retry of the same completed registration
+        claim(upload, fileId);
+        upload.setFileId(fileId);
+        Integer version = upload.getVersion();
+        EntityLifecycle.prepareUpdate(upload, clock.instant());
+        // The durable claim arbitrates files across tickets even after admission cleanup;
+        // the version predicate arbitrates different files racing for the same ticket.
+        if (getDao().updateByIdAndVersion(upload, version) != 1) throw new OptimisticLockException("upload registration changed");
+    }
+
+    private void claim(FileReferenceUpload upload, String fileId) {
         var claim = new FileReferenceUploadClaim();
         claim.setId(fileId);
         claim.setTenantId(upload.getTenantId());
@@ -102,12 +123,6 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
             }
             throw failure;
         }
-        upload.setFileId(fileId);
-        Integer version = upload.getVersion();
-        EntityLifecycle.prepareUpdate(upload, clock.instant());
-        // The durable claim arbitrates files across tickets even after admission cleanup;
-        // the version predicate arbitrates different files racing for the same ticket.
-        if (getDao().updateByIdAndVersion(upload, version) != 1) throw new OptimisticLockException("upload registration changed");
     }
 
     public boolean ownsPending(String tenantId, FileReferenceReadRequest request) {
@@ -118,6 +133,26 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
         if (uploads.isEmpty()) return false;
         if (uploads.getFirst().getTicketIdentifier() != null) requireTemporary(request.fileId(), userId, tenantId);
         return true;
+    }
+
+    void requirePendingExternal(String tenantId, FileReferenceReadRequest request) {
+        requireTemporary(request.fileId(), requirePendingUploader(tenantId, request), tenantId);
+    }
+
+    String requirePendingUploader(String tenantId, FileReferenceReadRequest request) {
+        var entries = pending(tenantId, currentUserId(), request.moduleAlias(), request.relationCode(),
+                request.fieldName(), recordId(request.draft()), request.fileId());
+        if (entries.isEmpty()) throw denied();
+        return entries.getFirst().getUploaderUserId();
+    }
+
+    void consume(String fileId) {
+        for (var upload : getDao().query(Criteria.of().eq("fileId", fileId).isNull("usedAt"), PageRequest.of(1, 1))) {
+            upload.setUsedAt(clock.instant());
+            Integer version = upload.getVersion();
+            EntityLifecycle.prepareUpdate(upload, clock.instant());
+            if (getDao().updateByIdAndVersion(upload, version) != 1) throw new OptimisticLockException("upload registration changed");
+        }
     }
 
     @Override
@@ -149,12 +184,7 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
     public <T extends EntityContract> void persisted(CrudAbility<T> ability, T entity) {
         FileReferenceSaveLifecycleListener.definitions(entity).forEach((field, definition) -> {
             for (String fileId : FileReferenceSaveLifecycleListener.values(entity, field, definition)) {
-                for (var upload : getDao().query(Criteria.of().eq("fileId", fileId).isNull("usedAt"), PageRequest.of(1, 1))) {
-                    upload.setUsedAt(clock.instant());
-                    Integer version = upload.getVersion();
-                    EntityLifecycle.prepareUpdate(upload, clock.instant());
-                    if (getDao().updateByIdAndVersion(upload, version) != 1) throw new OptimisticLockException("upload registration changed");
-                }
+                consume(fileId);
             }
         });
     }

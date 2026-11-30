@@ -6,6 +6,8 @@ import {
   connectRealtimeDataChanges,
   connectRealtimeUserNotifications,
   sessionActivityCommand,
+  userNotificationSectionChangeChannel,
+  type NotificationSectionChangeHandler,
   type BusinessNotificationSession,
   type RealtimeClient,
   type RealtimeConnectionState,
@@ -19,6 +21,9 @@ import type {
 import { effectiveAuthToken } from './authSession';
 
 export const appDataChangeDispatcher = createDataChangeDispatcher();
+type ReconnectHandler = () => void | Promise<void>;
+const reconnectHandlers = new Set<ReconnectHandler>();
+const notificationSectionChangeHandlers = new Set<NotificationSectionChangeHandler>();
 const businessEventHandlers = new Set<(event: WebBusinessRealtimeEvent) => void | Promise<void>>();
 let activeAppRealtimeConnection: AppRealtimeConnection | undefined;
 const ACTIVITY_REPORT_INTERVAL_MS = 30_000;
@@ -63,7 +68,28 @@ export function connectAppRealtime(options: AppRealtimeOptions = {}) {
       'App realtime is already connected. Disconnect the active connection before reconnecting.',
     );
   }
-  const realtime = createAppRealtimeClient(options);
+  let disconnected = false;
+  let wasConnected = false;
+  let previousState: RealtimeConnectionState | undefined;
+  const realtime = createAppRealtimeClient({
+    ...options,
+    onStateChange(state) {
+      if (disconnected) return;
+      const recovered = state === 'connected' && wasConnected && previousState !== 'connected';
+      if (state === 'connected') wasConnected = true;
+      previousState = state;
+      options.onStateChange?.(state);
+      if (recovered) {
+        void Promise.allSettled(
+          [...reconnectHandlers].map((handler) =>
+            Promise.resolve().then(() => {
+              if (!disconnected && reconnectHandlers.has(handler)) return handler();
+            }),
+          ),
+        );
+      }
+    },
+  });
   const dataChangeSubscription = connectRealtimeDataChanges(realtime, appDataChangeDispatcher);
   const userNotificationSubscription = connectRealtimeUserNotifications(realtime, (notification) => {
     options.onUserNotification?.(notification);
@@ -77,10 +103,22 @@ export function connectAppRealtime(options: AppRealtimeOptions = {}) {
       void handler(event);
     }
   });
+  const notificationSectionSubscription = realtime.subscribe(
+    userNotificationSectionChangeChannel,
+    (event) => {
+      if (
+        disconnected ||
+        realtime.state() !== 'connected' ||
+        typeof event?.sectionKey !== 'string' ||
+        (event.tenantId !== null && typeof event.tenantId !== 'string')
+      )
+        return;
+      for (const handler of notificationSectionChangeHandlers) handler(event);
+    },
+  );
   const activityReporter = createSessionActivityReporter(realtime);
   activityReporter.start();
   void realtime.connect();
-  let disconnected = false;
   const connection: AppRealtimeConnection = {
     async disconnect() {
       if (disconnected) {
@@ -92,6 +130,7 @@ export function connectAppRealtime(options: AppRealtimeOptions = {}) {
       userNotificationSubscription.unsubscribe();
       businessNotificationSubscription.unsubscribe();
       businessEventSubscription.unsubscribe();
+      notificationSectionSubscription.unsubscribe();
       activityReporter.stop();
       if (activeAppRealtimeConnection === connection) {
         activeAppRealtimeConnection = undefined;
@@ -165,6 +204,24 @@ export function subscribeAppBusinessEvents(
   return {
     unsubscribe() {
       businessEventHandlers.delete(handler);
+    },
+  };
+}
+
+export function subscribeAppNotificationSectionChanges(handler: NotificationSectionChangeHandler) {
+  notificationSectionChangeHandlers.add(handler);
+  return {
+    unsubscribe() {
+      notificationSectionChangeHandlers.delete(handler);
+    },
+  };
+}
+
+export function subscribeAppRealtimeReconnect(handler: ReconnectHandler) {
+  reconnectHandlers.add(handler);
+  return {
+    unsubscribe() {
+      reconnectHandlers.delete(handler);
     },
   };
 }

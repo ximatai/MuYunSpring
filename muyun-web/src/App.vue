@@ -28,6 +28,9 @@ import {
 import { type RouteLocationNormalizedLoaded } from 'vue-router';
 import {
   Workbench,
+  createAnnouncementNotificationSection,
+  createRetainedReminderSection,
+  createWorkflowTodoNotificationSection,
   canResolveMenuNavigationTarget,
   pageDescriptorToUrl,
   type WorkbenchRealtimeStatus,
@@ -44,7 +47,6 @@ import {
   presentPlatformError,
   presentPlatformSuccess,
   providePlatformTimeZoneContext,
-  BusinessNotificationPanel,
 } from '@muyun/platform-components';
 import {
   configureModuleContext,
@@ -104,7 +106,12 @@ import {
   platformAdminRouteLayouts,
   platformAdminRoutePrefixes,
 } from './platform-admin-runtime/platformAdminRoutes';
-import { connectAppRealtime, disconnectAppRealtime } from './platform-admin-runtime/realtime';
+import {
+  connectAppRealtime,
+  disconnectAppRealtime,
+  subscribeAppNotificationSectionChanges,
+} from './platform-admin-runtime/realtime';
+import { createInternalMailNotificationSection } from './platform-admin-runtime/internal-mail/internalMailNotificationSection';
 import './platform-admin-runtime/workspaceViews';
 import { useAssistantAvailability } from './app/useAssistantAvailability';
 import LoginView from './app/LoginView.vue';
@@ -414,6 +421,10 @@ const loginLoading = ref(false);
 const logoutLoading = ref(false);
 const accountCenter = ref<InstanceType<typeof WorkbenchAccountCenter>>();
 const accountSessionToken = useEffectiveAuthToken(import.meta.env.VITE_MUYUN_AUTH_TOKEN);
+const notificationScope = computed(() => {
+  void accountSessionToken.value;
+  return Symbol();
+});
 const themeSkinId = ref<UiThemeSkinId>(
   uiThemeSkinById(userPreferences.get(themeSkinPreferenceKey, defaultUiThemeSkinId)).id,
 );
@@ -421,6 +432,13 @@ const activeThemeSkin = computed(() => uiThemeSkinById(themeSkinId.value));
 const lockedTabs = ref<MenuTab[]>([]);
 const securityNotification = ref<WebUserNotification>();
 const businessNotifications = ref<WebBusinessNotification[]>([]);
+const liveBusinessNotifications = ref<WebBusinessNotification[]>([]);
+const workbenchBusinessNotifications = computed(() => ({
+  notifications: businessNotifications.value,
+  liveNotifications: liveBusinessNotifications.value,
+  executeAction: executeBusinessNotificationAction,
+  dismiss: removeBusinessNotification,
+}));
 let businessNotificationSession: BusinessNotificationSession | undefined;
 const securityLogoutCountdown = ref(0);
 const realtimeStatus = ref<WorkbenchRealtimeStatus>('unavailable');
@@ -429,6 +447,15 @@ const platformAdminRouteResolveOptions = {
   businessModuleRoutes: platformAdminModuleRoutes,
   businessRouteLayouts: platformAdminRouteLayouts,
 };
+const notificationConfigurationHttp = usesMockStartup() ? undefined : createBackendHttpClient();
+const notificationSections = usesMockStartup()
+  ? []
+  : [
+      createInternalMailNotificationSection(createBackendHttpClient()),
+      createAnnouncementNotificationSection(createBackendHttpClient()),
+      createWorkflowTodoNotificationSection(createBackendHttpClient()),
+      createRetainedReminderSection(createBackendHttpClient(), platformAdminRouteResolveOptions),
+    ];
 let realtimeConnection: ReturnType<typeof connectAppRealtime> | undefined;
 let securityLogoutTimer: number | undefined;
 let workbenchNavigationRevision = 0;
@@ -725,8 +752,9 @@ function reconnectRealtime() {
     const token = effectiveAuthToken(import.meta.env.VITE_MUYUN_AUTH_TOKEN);
     const notificationSession = createBusinessNotificationSession({
       isCurrent: () => businessNotificationSession === notificationSession && isCurrentAuthToken(token),
-      onChange: (notifications) => {
+      onChange: (notifications, liveNotifications) => {
         businessNotifications.value = notifications;
+        liveBusinessNotifications.value = liveNotifications;
       },
     });
     businessNotificationSession = notificationSession;
@@ -737,7 +765,9 @@ function reconnectRealtime() {
       onUserNotification: handleSecurityNotification,
       notificationSession,
       onStateChange: (state) => {
-        realtimeStatus.value = workbenchRealtimeStatusOf(state);
+        if (businessNotificationSession === notificationSession && isCurrentAuthToken(token)) {
+          realtimeStatus.value = workbenchRealtimeStatusOf(state);
+        }
       },
     });
   }
@@ -746,6 +776,8 @@ function reconnectRealtime() {
 function disconnectRealtime() {
   businessNotificationSession?.dispose();
   businessNotificationSession = undefined;
+  businessNotifications.value = [];
+  liveBusinessNotifications.value = [];
   const current = realtimeConnection;
   realtimeConnection = undefined;
   realtimeStatus.value = 'unavailable';
@@ -1412,6 +1444,11 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
           :loading="loading"
           :error="error"
           :realtime-status="realtimeStatus"
+          :notification-sections="notificationSections"
+          :business-notifications="workbenchBusinessNotifications"
+          :notification-configuration-http="notificationConfigurationHttp"
+          :notification-scope-key="notificationScope"
+          :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
           :theme-appearance="activeThemeSkin.theme.appearance"
           :locked-tab-keys="lockedTabKeys()"
           :assistant-available="assistantAvailability.available.value"
@@ -1466,12 +1503,6 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
             />
           </template>
         </Workbench>
-        <BusinessNotificationPanel
-          :key="configurationIdentity()"
-          :notifications="businessNotifications"
-          :execute-action="executeBusinessNotificationAction"
-          @dismiss="removeBusinessNotification"
-        />
         <div v-if="securityNotification" class="security-notification-mask" role="presentation">
           <section class="security-notification-dialog" role="alertdialog" aria-modal="true">
             <h2>{{ platformLanguageContext.t('platform.screen.App.sign-in-required', '需要重新登录') }}</h2>

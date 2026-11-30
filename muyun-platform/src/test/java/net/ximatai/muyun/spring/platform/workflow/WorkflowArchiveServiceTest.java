@@ -20,7 +20,7 @@ class WorkflowArchiveServiceTest {
     private final MemoryWorkflowEventDao eventDao = new MemoryWorkflowEventDao();
     private final MemoryWorkflowHistoryInstanceDao historyDao = new MemoryWorkflowHistoryInstanceDao();
     private final WorkflowArchiveService service = new WorkflowArchiveService(
-            instanceDao, nodeDao, routeDao, taskDao, eventDao, historyDao);
+            instanceDao, nodeDao, routeDao, taskDao, WorkflowTestSupport.taskWriter(taskDao), eventDao, historyDao);
 
     @Test
     void shouldMoveCurrentRuntimeObjectsToHistorySnapshotAndDeleteRuntimeRows() {

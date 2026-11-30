@@ -31,6 +31,34 @@ UiForm
 
 `UiDatePicker` 是日期与日期时间的公共入口，`mode` 为 `date` 或 `datetime`，日期时间支持 `minute`、`second` 精度。受控 `value` 和 `update:value` 只传字符串：日期为 `YYYY-MM-DD`，日期时间为本地日历时间 `YYYY-MM-DDTHH:mm:ss`（可接收分钟值），清空输出空字符串。组件不推断时区、不输出第三方日期对象；记录字段与查询条件沿用各自的 UTC 转换边界。无效值显示错误状态，禁用时不可修改；日历内的 Enter 用于确认选择，不触发外层查询提交。现有 `UiInput` 的 `date`、`datetime-local` 分支统一委派给该组件，静态与动态表单、查询和业务配置复用同一面板。
 
+静态宿主可从 `@ximatai/muyun-web-app` 根入口引入 `RichTextEditor`、`RichTextContent`、
+`richTextFormat`、`richTextExtendedFormat` 和 `richTextDocumentFormat`。编辑器用 `v-model:value` 读写文档
+JSON 字符串，空稿为空字符串。阅读组件接收 `body` 与 `bodyFormat`，省略格式时按纯文本显示。正文实际编辑后才转换
+已有纯文本。编辑引擎由编辑器挂载时加载。
+
+`rich-text-v1` 保留段落、换行、加粗、斜体和列表。使用二三级标题、引用、下划线、删除线、超链接或图片时使用
+`rich-text-v2`，可用 `richTextDocumentFormat(value)` 计算格式。写入时按声明格式调用 Java 的
+`RichTextDocument.normalize` 或 `normalizeExtended`。链接存储绝对 HTTP(S) 地址，并在只读视图以独立页面打开。
+编辑器支持办公内容中的这些格式、列表嵌套、清除文字格式和撤销重做。常用快捷键包括加粗、斜体、下划线、链接以及列表中的
+Tab 和 Shift+Tab。富文本正文不支持自由段落缩进、对齐、表格和嵌入式媒体。
+
+启用正文图片的宿主为编辑器传入 `images: RichTextImageTransfer`，提供稳定草稿标识 `key`、上传回调
+`upload(file, signal)` 和可选的已授权图片读取回调 `read(fileId, signal)`。宿主切换记录或草稿时更新 `key`，
+并在 `images-unsettled` 为 true 时禁止提交，直到上传成功或用户移除失败图片。阅读组件通过
+`read-image: RichTextImageReader` 按需取得 Blob。平台根入口的 `uploadRichTextImage(http, path, file, signal, query?)`
+将单张图片作为二进制请求提交到宿主的业务授权入口，取得平台登记的文件 ID。宿主的业务服务负责保存绑定和授权读取。
+正文持久化图片节点
+`{"type":"inlineImage","attrs":{"fileId":"..."}}`，单篇最多 20 张，每张 PNG、JPEG、GIF 或 WebP 最大 5 MiB。
+
+元数据管理选择「富文本」字段规格，或从页面编排的组件库拖入「富文本」并保存生效。规格和控件别名均为
+`rich_text`。动态 CRUD 通过普通字段传输文档字符串，清空提交 `null`。动态主记录表单和详情可使用随业务记录授权
+的图片上传与读取，依赖部署启用 MuYunFileServer。已有纯文本字段保留原存储规格。列表使用纯文本摘要，图片显示为
+`[图片]`。动态字段协议没有版本协商，原始 API 客户端需要在处理扩展节点前升级。静态页面可对存储为 `TEXT` 的字段
+声明 `.uiType("rich_text")` 复用文本编辑和详情渲染。
+
+站内信及回复使用 `body` 和 `bodyFormat`。阅读请求带 `richTextVersion=2` 可返回 v2。旧客户端收到 v2 正文的
+纯文本投影，图片投影为 `[图片]`。旧请求的 v1 和纯文本语义继续有效。站内信摘要只显示主题等摘要数据。
+
 `UiHelp` 统一承载字段或配置的补充说明，以 `label` 命名帮助入口，内容通过默认插槽提供。帮助按钮放在输入框的 `<label>` 之外，保持字段标签关联；点击或键盘展开，Escape 收起并回到入口。阻断操作的错误、冲突、未保存状态及已启用的特殊策略应在主界面或折叠摘要中保留，不用帮助层替代。
 
 ### 平台语义组件

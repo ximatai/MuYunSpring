@@ -15,13 +15,16 @@ public class WorkflowDelegationCompletionNoticeService {
     private static final PageRequest ALL = new PageRequest(0, Integer.MAX_VALUE);
 
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowEventWriter eventWriter;
     private final WorkflowRuntimeEventFactory eventFactory;
 
     public WorkflowDelegationCompletionNoticeService(WorkflowTaskDao taskDao,
+                                                     WorkflowTaskWriter taskWriter,
                                                      WorkflowEventWriter eventWriter,
                                                      WorkflowRuntimeEventFactory eventFactory) {
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.eventWriter = java.util.Objects.requireNonNull(eventWriter, "eventWriter");
         this.eventFactory = eventFactory;
     }
@@ -42,7 +45,7 @@ public class WorkflowDelegationCompletionNoticeService {
         Instant now = completedAt == null ? Instant.now() : completedAt;
         WorkflowTask notice = noticeTask(instance, completedTask, principalId, actualProcessorId, now);
         EntityLifecycle.prepareInsert(notice, now);
-        taskDao.insert(notice);
+        taskWriter.insert(notice);
         eventWriter.insert(eventFactory.delegationCompleted(instance, completedTask, actualProcessorId,
                 eventPayload(completedTask, notice, actualProcessorId), now));
         return notice;

@@ -1194,6 +1194,11 @@ public final class ModuleUiDescriptorCompiler {
                 || !"TEXT".equals(descriptor.rendererType()) || !"SCALAR".equals(descriptor.valueShape()))) {
             throw new IllegalArgumentException("cron requires scalar text storage: " + fieldRef.fieldName());
         }
+        if ("RICH_TEXT".equals(descriptor.rendererType())
+                && ((valueType != FieldValueType.RICH_TEXT && valueType != FieldValueType.TEXT)
+                || !"SCALAR".equals(descriptor.valueShape()))) {
+            throw new IllegalArgumentException("rich_text requires scalar TEXT or RICH_TEXT storage: " + fieldRef.fieldName());
+        }
         validateReferencePickerControl(fieldRef, descriptor, reference);
         validateDictionaryControl(fieldRef, descriptor, option);
         return descriptor;
@@ -1297,6 +1302,7 @@ public final class ModuleUiDescriptorCompiler {
         return switch (valueType) {
             case BOOLEAN -> "switch";
             case TEXT -> "textarea";
+            case RICH_TEXT -> "rich_text";
             case INTEGER -> "integer";
             case LONG, DECIMAL -> "number";
             case DATE -> "date";

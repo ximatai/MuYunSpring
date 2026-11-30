@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.exchange.writer;
 
+import net.ximatai.muyun.spring.platform.exchange.ExcelRichText;
+
 import java.util.Map;
 import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
@@ -104,7 +106,8 @@ public class ExcelWorkbookPlanWriter {
     }
 
     private String displayTitle(ExcelColumnPlan column) {
-        return column.required() ? "*" + column.title() : column.title();
+        String title = column.required() ? "*" + column.title() : column.title();
+        return column.valueType() == ExcelValueType.RICH_TEXT ? title + ExcelRichText.COLUMN_HINT : title;
     }
 
     private DataStyles createDataStyles(XSSFWorkbook workbook) {
@@ -138,7 +141,8 @@ public class ExcelWorkbookPlanWriter {
             case BOOLEAN -> writeBooleanCell(cell, value);
             case DATE -> writeDateCell(cell, value, dataStyles);
             case DATE_TIME -> writeDateTimeCell(cell, value, dataStyles);
-            case DATE_TIME_WITH_TIME_ZONE, DATE_TIME_WITH_TIME_ZONE_RANGE, TEXT -> cell.setCellValue(String.valueOf(value));
+            case DATE_TIME_WITH_TIME_ZONE, DATE_TIME_WITH_TIME_ZONE_RANGE, RICH_TEXT, TEXT ->
+                    cell.setCellValue(String.valueOf(value));
         }
     }
 

@@ -93,7 +93,7 @@ Node 测试、Vue effect scope 释放与身份隔离的接法见[前端消费者
 
 ## 通知恢复
 
-`createBusinessNotificationSession` 管理当前身份会话的通知集合，输出给 `BusinessNotificationPanel`。
+`createBusinessNotificationSession` 管理当前身份会话的通知集合。`onChange` 同时提供完整的有效会话集合和实时到达子集，可交给 `AppWorkbenchShell` 的 `businessNotifications`。
 每个恢复源声明稳定 `id`、`owns(notification)` 和 `load(signal)`，返回该来源完整、已授权的待处理快照；
 分页结果不能当作完整快照。来源应在连接前注册；连接后新注册的来源需显式调用 `recover(id)`。业务负责状态、权限、到期及动作有效性，不因通知仍显示就获得执行权限。
 
@@ -105,7 +105,10 @@ Node 测试、Vue effect scope 释放与身份隔离的接法见[前端消费者
 ```ts
 const notices = createBusinessNotificationSession({
   isCurrent: () => sessionEpoch === capturedEpoch,
-  onChange: items => { notifications.value = items; },
+  onChange: (items, liveItems) => {
+    notifications.value = items;
+    liveNotifications.value = liveItems;
+  },
 });
 const unregister = notices.register({
   id: 'orders.pending',

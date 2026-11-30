@@ -10,6 +10,7 @@ import net.ximatai.muyun.spring.ability.OptimisticLockException;
 import net.ximatai.muyun.spring.common.content.ContentWriteContext.SourceInput;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.i18n.LanguageCatalog;
+import net.ximatai.muyun.spring.dynamic.metadata.FieldType;
 import net.ximatai.muyun.spring.platform.content.BusinessContentTranslationService;
 import net.ximatai.muyun.spring.platform.exchange.importer.*;
 import net.ximatai.muyun.spring.platform.exchange.model.*;
@@ -946,6 +947,13 @@ public final class RecordExchangeService {
             throw new IllegalArgumentException("业务已被修改，请重新导出并复核 / Record version changed");
         if (existing != null)
             for (var field : entity.fields())
+                if (field.type() == FieldType.RICH_TEXT
+                        && changes.containsKey(field.name())
+                        && ExcelRichText.MANAGED_IN_RECORD.equals(
+                                ExcelRichText.exportValue(existing.values().get(field.name()))))
+                    throw ExcelRichText.editInRecord(field.title());
+        if (existing != null)
+            for (var field : entity.fields())
                 if (field.reference()
                         && !changes.containsKey(field.name())
                         && baseline.references().containsKey(field.name()))
@@ -1225,7 +1233,9 @@ public final class RecordExchangeService {
             if (!field.writable() && !field.companion() && reading == null) continue;
             Object raw = row.values().get(field.name());
             Object value =
-                    field.reference()
+                    field.type() == FieldType.RICH_TEXT
+                            ? ExcelRichText.exportValue(raw)
+                            : field.reference()
                             ? access.referenceLabel(
                                     entity.alias(),
                                     parent,
@@ -1344,7 +1354,9 @@ public final class RecordExchangeService {
                                                                                 column.fieldName(),
                                                                                 column.title(),
                                                                                 column.required(),
-                                                                                ExcelValueType.TEXT,
+                                                                                column.valueType() == ExcelValueType.RICH_TEXT
+                                                                                        ? ExcelValueType.RICH_TEXT
+                                                                                        : ExcelValueType.TEXT,
                                                                                 column
                                                                                         .dropdownOptions(),
                                                                                 column
@@ -1716,7 +1728,10 @@ public final class RecordExchangeService {
         Map<String, Object> after = new LinkedHashMap<>(before);
         after.putAll(plan.changes());
         Map<String, ReferenceDisplay> references = new LinkedHashMap<>();
+        Map<String, Object> visibleBefore = new LinkedHashMap<>(before);
         for (var field : plan.input().entity().fields()) {
+            if (field.type() == FieldType.RICH_TEXT)
+                visibleBefore.computeIfPresent(field.name(), (name, value) -> ExcelRichText.exportValue(value));
             if (!field.reference() || !plan.changes().containsKey(field.name())) continue;
             references.put(field.name(), new ReferenceDisplay(
                     previewReferenceLabel(access, plan, parent, field.name(), before.get(field.name()), language, before),
@@ -1728,7 +1743,7 @@ public final class RecordExchangeService {
                 plan.input().raw().get(RELATE),
                 plan.operation(),
                 plan.existing() == null ? null : plan.existing().id(),
-                plan.existing() == null ? Map.of() : plan.existing().values(),
+                Collections.unmodifiableMap(visibleBefore),
                 plan.changes(),
                 plan.languages(),
                 plan.choices(),

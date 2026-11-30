@@ -57,6 +57,7 @@
 | [后台作业与定时调度设计](BACKGROUND_JOB_SCHEDULING.md)                      | 说明计划、运行、集群执行、执行身份、提醒和留存；核心、交换文件清理、日志留存、工作流超期扫描、翻译生成及通讯录同步已实现，动态配置待建设。   |
 | [动作结果与数据变更契约](ACTION_RESULT_AND_DATA_CHANGE.md)                  | 说明业务动作成功回执、可读消息、数据变化事实、HTTP 包装和异步广播之间的统一契约。                                    |
 | [平台实时通信设计](REALTIME_COMMUNICATION.md)                               | 说明 WebSocket/STOMP 实时通信底座、前后端封装边界、数据变化广播、双向通信预留和后续可靠性演进。                      |
+| [消息通知体系设计](MESSAGE_NOTIFICATION_SYSTEM.md)                         | 说明工作台铃铛与板块注册、站内信与公告的业务规则，以及在线提醒、留存提醒和监测告警的职责边界。 |
 | [实时业务提醒后端接入](BUSINESS_NOTIFICATION_BACKEND_INTEGRATION.md)        | 说明业务服务发布在线提醒、按 IAM 范围接收、导航/命令动作和可靠性边界。                                               |
 | [MuYunFileServer 与文件引用生命周期](FILE_REFERENCE_LIFECYCLE.md)           | 说明关联文件服务、记录附件、字段文件引用、临时上传、转正和显式物理删除的职责边界。                                   |
 | [国际化专项治理](INTERNATIONALIZATION_GOVERNANCE.md)                       | 规定平台与业务填报界面的多语言目标、统一译法、译文独立发布、语言资源交付及业务内容多语言的来源分工。                 |

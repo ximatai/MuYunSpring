@@ -1,4 +1,9 @@
-export {};
+export { default as RichTextEditor } from './asyncRichTextEditor';
+export { default as RichTextContent } from './RichTextContent.vue';
+export { richTextDocumentFormat } from './richTextDocument';
+export { uploadRichTextImage } from './richTextImageTransfer';
+export type { RichTextImageTransfer, RichTextImageReader } from './richTextImageTransfer';
+export { richTextFormat, richTextExtendedFormat } from '@muyun/web-contracts';
 export type { FormulaExpressionTools } from './formulaExpressionTools';
 export type { QuerySettlementController } from './querySettlementController';
 export { default as FormulaExpressionEditor } from './FormulaExpressionEditor.vue';

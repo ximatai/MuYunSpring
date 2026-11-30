@@ -3,13 +3,25 @@
   "defaultTag": "zh-CN",
   "messages": {
     "zh-CN": {
-      "business.example.title": "业务项目消费 MuYun 平台包"
+      "business.example.title": "业务项目消费 MuYun 平台包",
+      "business.example.safety-alerts": "安全帽告警",
+      "business.example.safety-alerts-count": "待关注告警",
+      "business.example.safety-alerts-empty": "暂无待关注告警",
+      "business.example.safety-alert-helmet": "东门设备检测到安全帽离线"
     },
     "en": {
-      "business.example.title": "Business application using MuYun"
+      "business.example.title": "Business application using MuYun",
+      "business.example.safety-alerts": "Helmet alerts",
+      "business.example.safety-alerts-count": "Alerts needing attention",
+      "business.example.safety-alerts-empty": "No alerts need attention",
+      "business.example.safety-alert-helmet": "East gate device detected an offline helmet"
     },
     "fr": {
-      "business.example.title": "Application métier utilisant la plateforme MuYun"
+      "business.example.title": "Application métier utilisant la plateforme MuYun",
+      "business.example.safety-alerts": "Alertes casque",
+      "business.example.safety-alerts-count": "Alertes à surveiller",
+      "business.example.safety-alerts-empty": "Aucune alerte à surveiller",
+      "business.example.safety-alert-helmet": "Un casque hors ligne a été détecté à l’entrée est"
     }
   }
 }

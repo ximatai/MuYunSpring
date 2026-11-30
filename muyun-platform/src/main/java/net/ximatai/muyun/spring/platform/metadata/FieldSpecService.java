@@ -65,6 +65,18 @@ public class FieldSpecService extends AbstractAbilityService<FieldSpec> implemen
         rejectChangedText(existing, fieldType, TextReference.code(
                 "platform.rejection.field-spec.field-spec-alias-cannot-be-changed",
                 "Field spec alias cannot be changed"), FieldSpec::getAlias);
+        if (existing != null && existing.getFieldType() != FieldType.RICH_TEXT
+                && fieldType.getFieldType() == FieldType.RICH_TEXT) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.rejection.field-spec.rich-text-requires-new-spec",
+                    "A rich text field type requires a new field specification"));
+        }
+        if (existing != null && existing.getFieldType() == FieldType.RICH_TEXT
+                && fieldType.getFieldType() != FieldType.RICH_TEXT) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.rejection.field-spec.rich-text-type-cannot-be-changed",
+                    "The runtime type of a rich text field specification cannot be changed"));
+        }
     }
 
     public FieldSpec requireFieldType(String alias) {
@@ -141,8 +153,12 @@ public class FieldSpecService extends AbstractAbilityService<FieldSpec> implemen
         String source = PlatformNameRules.requireIdentifier(sourceAlias, "sourceFieldSpecAlias");
         String target = PlatformNameRules.requireIdentifier(targetAlias, "targetFieldSpecAlias");
         if (source.equals(target)) return true;
-        Set<String> targets = requireFieldType(source).getSafeTargetFieldSpecAliases();
-        return targets != null && targets.contains(target);
+        var sourceSpec = requireFieldType(source);
+        Set<String> targets = sourceSpec.getSafeTargetFieldSpecAliases();
+        if (targets == null || !targets.contains(target)) return false;
+        boolean sourceRichText = sourceSpec.getFieldType() == FieldType.RICH_TEXT;
+        boolean targetRichText = requireFieldType(target).getFieldType() == FieldType.RICH_TEXT;
+        return sourceRichText == targetRichText;
     }
 
     private void normalizeSafeTargetFieldSpecAliases(FieldSpec fieldType) {

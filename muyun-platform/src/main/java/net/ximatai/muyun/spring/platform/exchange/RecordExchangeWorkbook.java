@@ -88,6 +88,7 @@ public final class RecordExchangeWorkbook {
     private static ExcelValueType type(RecordExchangeDefinition.Field field) {
         if (field.reference()) return ExcelValueType.TEXT;
         return switch (field.type()) {
+            case RICH_TEXT -> ExcelValueType.RICH_TEXT;
             case INTEGER, LONG, DECIMAL -> ExcelValueType.NUMBER;
             case BOOLEAN -> ExcelValueType.BOOLEAN;
             case DATE -> ExcelValueType.DATE;

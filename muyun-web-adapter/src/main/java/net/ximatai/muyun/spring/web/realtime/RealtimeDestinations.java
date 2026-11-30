@@ -8,6 +8,8 @@ public final class RealtimeDestinations {
     public static final RealtimeQueue USER_NOTIFICATIONS = RealtimeQueue.of("/queue/platform/notifications");
     public static final RealtimeQueue USER_BUSINESS_NOTIFICATIONS = RealtimeQueue.of("/queue/platform/business-notifications");
     public static final RealtimeQueue USER_BUSINESS_EVENTS = RealtimeQueue.of("/queue/platform/business-events");
+    public static final RealtimeQueue NOTIFICATION_SECTION_CHANGES =
+            RealtimeQueue.of("/queue/platform/notification-section-changes");
     public static final RealtimeQueue USER_IM_MESSAGES = RealtimeQueue.of("/queue/platform/im/messages");
     public static final RealtimeCommand PLATFORM_PING = RealtimeCommand.of("/app/platform/ping");
     public static final RealtimeCommand SESSION_ACTIVITY = RealtimeCommand.of("/app/platform/session/activity");
