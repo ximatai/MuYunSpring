@@ -29,7 +29,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.InputStream;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -53,11 +55,13 @@ public class InternalMailService {
     private final TransactionTemplate imageAuthorization;
     private final TextResolver texts;
     private final ObjectProvider<LanguageCatalog> languages;
+    private final Clock clock;
 
     InternalMailService(InternalMailStore store, InternalMailAccounts accounts, ActiveTenantVerifier tenants,
                         NotificationAudienceResolver audiences, NotificationSectionChanges changes,
                         InternalMailDeliveryReceipts deliveries, RichTextImageService images, TextResolver texts,
-                        ObjectProvider<LanguageCatalog> languages, PlatformTransactionManager transactions) {
+                        ObjectProvider<LanguageCatalog> languages, PlatformTransactionManager transactions,
+                        Clock clock) {
         this.store = store;
         this.accounts = accounts;
         this.tenants = tenants;
@@ -67,6 +71,7 @@ public class InternalMailService {
         this.images = images;
         this.texts = texts;
         this.languages = languages;
+        this.clock = Objects.requireNonNull(clock);
         this.imageAuthorization = new TransactionTemplate(transactions);
     }
 
@@ -164,7 +169,7 @@ public class InternalMailService {
             return new Detail(mail.getId(), mail.getRecalledAt(), null);
         }
         var member = thread.member();
-        var now = Instant.now();
+        var now = receiptTime();
         boolean firstRead = box == Box.INBOX && member.getReadAt() == null;
         if (firstRead) {
             member.setReadAt(now);
@@ -189,10 +194,15 @@ public class InternalMailService {
             throw warning("acknowledgment-unavailable", "请先阅读需要签收的站内信");
         }
         if (member.getAcknowledgedAt() != null) return;
-        var now = Instant.now();
+        var now = receiptTime();
         member.setAcknowledgedAt(now);
         store.update(member, now);
         thread.changed(changes);
+    }
+
+    private Instant receiptTime() {
+        // The first open returns the receipt before its timestamp is read back from PostgreSQL.
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
     @Transactional

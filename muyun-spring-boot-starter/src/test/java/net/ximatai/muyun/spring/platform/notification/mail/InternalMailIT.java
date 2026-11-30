@@ -63,6 +63,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.ArrayList;
 import java.util.List;
@@ -242,11 +243,13 @@ class InternalMailIT {
         assertThat(before.path("acknowledgedAt").isNull()).isTrue();
         assertThat(receiptFor(httpMessage(senderToken, "sent", id), other.userId()).path("readAt").isNull()).isTrue();
 
+        Instant acknowledgmentTime = readAt.plusSeconds(1).plusNanos(789);
+        clock.now.set(acknowledgmentTime);
         mvc.perform(post(PATH + "/inbox/{id}/acknowledge", id).header("Authorization", readerToken))
                 .andExpect(status().isNoContent());
         var after = receiptFor(httpMessage(senderToken, "sent", id), reader.userId());
         assertThat(Instant.parse(after.path("readAt").asText())).isEqualTo(readAt);
-        assertThat(Instant.parse(after.path("acknowledgedAt").asText())).isAfterOrEqualTo(readAt);
+        assertThat(Instant.parse(after.path("acknowledgedAt").asText())).isEqualTo(readAt.plusSeconds(1));
 
         String replyKey = UUID.randomUUID().toString();
         var reply = Map.of("body", "已处理", "requestId", replyKey);
@@ -692,6 +695,8 @@ class InternalMailIT {
                                 "bodyFormat", "rich-text-v1"))))
                 .andExpect(status().isNoContent());
 
+        Instant expectedReadAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        clock.now.set(expectedReadAt.plusNanos(201));
         var oldReader = httpMessage(readerToken, "inbox", id);
         assertThat(oldReader.path("body").asText()).isEqualTo("检查设备");
         assertThat(oldReader.path("bodyFormat").isMissingNode()).isTrue();
@@ -699,6 +704,8 @@ class InternalMailIT {
         assertThat(richReader.path("body").asText()).isEqualTo(canonical);
         assertThat(receiptFor(richReader, reader.userId()).path("readAt"))
                 .isEqualTo(receiptFor(oldReader, reader.userId()).path("readAt"));
+        assertThat(receiptFor(richReader, reader.userId()).path("readAt").asText())
+                .isEqualTo(expectedReadAt.toString());
         mvc.perform(patch(revision).header("Authorization", senderToken).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("subject", "更新", "body", "修订"))))
                 .andExpect(status().isUnprocessableContent());
