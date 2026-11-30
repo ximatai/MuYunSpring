@@ -22,6 +22,9 @@ import net.ximatai.muyun.spring.iam.web.PositionWebController;
 import net.ximatai.muyun.spring.iam.web.TenantWebController;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.ActionAccessMode;
+import net.ximatai.muyun.spring.common.platform.CustomActionEndpoint;
+import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.common.schema.PlatformAbilityFields;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.platform.initialdata.InitialDataConflictException;
@@ -68,6 +71,61 @@ class PlatformMenuInitialDataDeclarationProviderTest {
     void tearDown() {
         CurrentUserContext.clear();
         TenantContext.clear();
+    }
+
+    @Test
+    void actionDeclarationContributesMenuAndActionsToTheDomainModule() {
+        try (var context = context(StandaloneRouteModule.class, StandaloneRouteActions.class, SecondStandaloneEntry.class)) {
+            var definition = new StaticModuleDefinitionScanner(context).scan().getFirst();
+            assertThat(definition.moduleAlias()).isEqualTo("platform.standalone_route");
+            assertThat(definition.actions()).extracting(action -> action.actionCode())
+                    .containsExactlyInAnyOrder("menu", "personalPage");
+            var menuAction = definition.actions().stream().filter(action -> action.actionCode().equals("menu"))
+                    .findFirst().orElseThrow();
+            assertThat(menuAction.executionPolicy().accessMode()).isEqualTo(ActionAccessMode.LOGIN_REQUIRED);
+            assertThat(menuAction.actionAuth()).isFalse();
+            registerStaticModules(context);
+            initializePlatformMenus(context);
+            var provider = new PlatformMenuInitialDataDeclarationProvider(menuService, context);
+            assertThat(provider.declaredMenuIds()).containsExactlyInAnyOrder(
+                    "platform.menu.module.platform.standalone_route", "standalone.secondary");
+            for (String menuId : provider.declaredMenuIds()) {
+                assertThat(menuService.select(menuId)).satisfies(menu -> {
+                    assertThat(menu.getModuleAlias()).isEqualTo("platform.standalone_route");
+                    assertThat(menu.getRoute()).isEqualTo("/platform/standalone-route");
+                    assertThat(menu.getPageMode()).isNull();
+                });
+            }
+        }
+    }
+
+    @Test
+    void actionDeclarationRejectsUnknownAndAmbiguousMenuOwners() {
+        try (var context = context(StandaloneRouteActions.class)) {
+            var menus = new PlatformMenuInitialDataDeclarationProvider(menuService, context);
+            assertThatThrownBy(menus::declaredMenuIds)
+                    .hasMessageContaining("@PlatformStaticActionDeclaration target module is not scanned: platform.standalone_route");
+            assertThatThrownBy(() -> new StaticModuleDefinitionScanner(context).scan())
+                    .hasMessageContaining("@PlatformStaticActionDeclaration target module is not scanned");
+        }
+        try (var context = context(StandaloneRouteActions.class, StandaloneRouteModule.class, AmbiguousRouteModule.class)) {
+            var menus = new PlatformMenuInitialDataDeclarationProvider(menuService, context);
+            assertThatThrownBy(menus::declaredMenuIds)
+                    .hasMessageContaining("Ambiguous @PlatformMenu target module: platform.standalone_route");
+        }
+    }
+
+    @Test
+    void actionDeclarationPreservesDuplicateMenuAndPolicyConflicts() {
+        try (var context = context(StandaloneRouteModule.class, StandaloneRouteActions.class, DuplicateStandaloneEntry.class)) {
+            var menus = new PlatformMenuInitialDataDeclarationProvider(menuService, context);
+            assertThatThrownBy(menus::declaredMenuIds)
+                    .hasMessageContaining("Duplicate contributed menu id: platform.menu.module.platform.standalone_route");
+        }
+        try (var context = context(StandaloneRouteModule.class, StandaloneRouteActions.class, ConflictingStandaloneEntry.class)) {
+            assertThatThrownBy(() -> new StaticModuleDefinitionScanner(context).scan())
+                    .hasMessageContaining("action conflicts with target module: platform.standalone_route.menu");
+        }
     }
 
     @Test
@@ -131,6 +189,35 @@ class PlatformMenuInitialDataDeclarationProviderTest {
             }
         }
     }
+
+    @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
+            alias = "platform.standalone_route", title = "Standalone route", route = "/platform/standalone-route")
+    static class StandaloneRouteModule {}
+
+    @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
+            alias = "platform.standalone_route", title = "Ambiguous route")
+    static class AmbiguousRouteModule {}
+
+    @PlatformStaticActionDeclaration(module = "platform.standalone_route")
+    @PlatformMenu(parent = PlatformMenuGroups.BUSINESS_SUPPORT, accessMode = ActionAccessMode.LOGIN_REQUIRED)
+    static class StandaloneRouteActions {
+        @CustomActionEndpoint(value = "personalPage", title = "Personal page", level = PlatformActionLevel.LIST,
+                accessMode = ActionAccessMode.LOGIN_REQUIRED, actionAuth = false)
+        public void page() {}
+    }
+
+    @PlatformStaticActionDeclaration(module = "platform.standalone_route")
+    @PlatformMenu(id = "standalone.secondary", parent = PlatformMenuGroups.BUSINESS_SUPPORT,
+            accessMode = ActionAccessMode.LOGIN_REQUIRED)
+    static class SecondStandaloneEntry {}
+
+    @PlatformStaticActionDeclaration(module = "platform.standalone_route")
+    @PlatformMenu(parent = PlatformMenuGroups.BUSINESS_SUPPORT, accessMode = ActionAccessMode.LOGIN_REQUIRED)
+    static class DuplicateStandaloneEntry {}
+
+    @PlatformStaticActionDeclaration(module = "platform.standalone_route")
+    @PlatformMenu(id = "standalone.restricted", parent = PlatformMenuGroups.BUSINESS_SUPPORT)
+    static class ConflictingStandaloneEntry {}
 
     @PlatformStaticModule(application = net.ximatai.muyun.spring.platform.application.PlatformApplication.class,
             alias = "platform.route_ui", title = "Invalid route", route = "/platform/read")

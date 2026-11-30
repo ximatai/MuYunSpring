@@ -1,0 +1,122 @@
+[
+  {
+    "name": "paragraphs with optional content and marks",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"},{\"type\":\"paragraph\",\"content\":[]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":[]},{\"type\":\"text\",\"text\":\"正文\",\"marks\":[{\"type\":\"italic\"},{\"type\":\"bold\"}]},{\"type\":\"hardBreak\"}]}]}"
+  },
+  {
+    "name": "numbered list starting at three",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "mark with attributes",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":[{\"type\":\"bold\",\"attrs\":{\"color\":\"red\"}}]}]}]}"
+  },
+  {
+    "name": "mark with explicit null attributes",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":[{\"type\":\"bold\",\"attrs\":null}]}]}]}"
+  },
+  {
+    "name": "marks explicitly null",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":null}]}]}"
+  },
+  {
+    "name": "mark item explicitly null",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":[null]}]}]}"
+  },
+  {
+    "name": "duplicate mark",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"marks\":[{\"type\":\"italic\"},{\"type\":\"italic\"}]}]}]}"
+  },
+  {
+    "name": "paragraph content explicitly null",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":null},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}"
+  },
+  {
+    "name": "extra paragraph field",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}],\"extra\":null}]}"
+  },
+  {
+    "name": "extra text field",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\",\"content\":[]}]}]}"
+  },
+  {
+    "name": "hard break with text",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"},{\"type\":\"hardBreak\",\"text\":\"extra\"}]}]}"
+  },
+  {
+    "name": "root attributes",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}],\"attrs\":{}}"
+  },
+  {
+    "name": "ordered list attributes explicitly null",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":null,\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "ordered list attributes with extra field",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3,\"extra\":null},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "ordered list start explicitly null",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":null},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "ordered list attributes missing start",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "decimal spelling of an integer start",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3.0},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "exponent spelling of an integer start",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3e0},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "fraction rounded to an integer",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3.0000000000000001},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "explicit maximum integer start",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":2147483647},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "start outside the integer range",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":2147483648},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "duplicate start key",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":2,\"start\":3},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "escaped duplicate root key",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"\\u0074ype\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"正文\"}]}]}]}]}"
+  },
+  {
+    "name": "number and key-like spellings inside text are literal",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":3},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"3e0 {\\\"type\\\":\\\"text\\\",\\\"type\\\":\\\"doc\\\"}\"}]}]}]}]}"
+  }
+]

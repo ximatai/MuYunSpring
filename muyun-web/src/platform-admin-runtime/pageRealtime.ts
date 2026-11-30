@@ -1,11 +1,17 @@
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue';
 import {
   webDataChangeTypes,
   type WebBusinessRealtimeEvent,
   type WebCommittedChangeSet,
   type WebDataChange,
+  type WebNotificationSectionChange,
 } from '@muyun/web-contracts';
-import { subscribeAppBusinessEvents, subscribeAppDataChanges } from './realtime';
+import {
+  subscribeAppBusinessEvents,
+  subscribeAppDataChanges,
+  subscribeAppNotificationSectionChanges,
+  subscribeAppRealtimeReconnect,
+} from './realtime';
 
 export interface PageRealtimeSubscription {
   unsubscribe(): void;
@@ -94,6 +100,37 @@ export function usePageBusinessEvent(options: PageBusinessEventOptions) {
 
 export function usePageDataChange(options: PageDataChangeOptions) {
   usePageRealtimeSubscription(() => subscribeAppDataChanges(createPageDataChangeHandler(options)));
+}
+
+export function usePageNotificationSectionChange(options: {
+  sectionKey: string;
+  tenantId: () => string | undefined;
+  handler: (event: WebNotificationSectionChange) => void;
+  onReconnect?: () => void | Promise<void>;
+}) {
+  usePageRealtimeSubscription(
+    () => {
+      const sections = subscribeAppNotificationSectionChanges((event) => {
+        const tenantId = options.tenantId();
+        if (tenantId && event.tenantId === tenantId && event.sectionKey === options.sectionKey) {
+          options.handler(event);
+        }
+      });
+      const onReconnect = options.onReconnect;
+      const reconnect =
+        onReconnect &&
+        subscribeAppRealtimeReconnect(() => {
+          if (options.tenantId()) return onReconnect();
+        });
+      return {
+        unsubscribe() {
+          sections.unsubscribe();
+          reconnect?.unsubscribe();
+        },
+      };
+    },
+    { whileActive: true },
+  );
 }
 
 export function usePageRecordExternalChange(
@@ -220,15 +257,28 @@ export function createRealtimeRefreshQueue<TKey extends string>(
   return { enqueue, reset, dispose };
 }
 
-export function usePageRealtimeSubscription(factory: () => PageRealtimeSubscription) {
+export function usePageRealtimeSubscription(
+  factory: () => PageRealtimeSubscription,
+  options: { whileActive?: boolean } = {},
+) {
   let subscription: PageRealtimeSubscription | undefined;
-  onMounted(() => {
-    subscription = factory();
-  });
-  onUnmounted(() => {
+  function start() {
+    subscription ??= factory();
+  }
+  function stop() {
     subscription?.unsubscribe();
     subscription = undefined;
+  }
+  onMounted(() => {
+    start();
   });
+  onUnmounted(() => {
+    stop();
+  });
+  if (options.whileActive) {
+    onActivated(start);
+    onDeactivated(stop);
+  }
 }
 
 function matchesBusinessEvent(event: WebBusinessRealtimeEvent, options: PageBusinessEventOptions) {

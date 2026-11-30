@@ -197,6 +197,7 @@ public class DynamicExchangeTemplatePlanBuilder {
         }
         return switch (type) {
             case STRING, TEXT, JSON -> ExcelValueType.TEXT;
+            case RICH_TEXT -> ExcelValueType.RICH_TEXT;
             case INTEGER, LONG, DECIMAL -> ExcelValueType.NUMBER;
             case BOOLEAN -> ExcelValueType.BOOLEAN;
             case DATE -> ExcelValueType.DATE;

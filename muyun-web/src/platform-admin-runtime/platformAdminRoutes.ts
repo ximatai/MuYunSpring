@@ -5,6 +5,8 @@ import type {
   PageLayoutMode,
   RoutePageTarget,
 } from '@muyun/web-contracts';
+import { internalMailRoute } from './internal-mail/internalMailRoute';
+
 const RoleAuthorizationView = defineAsyncComponent(() => import('../views/RoleAuthorizationView.vue'));
 const BusinessActivityLogView = defineAsyncComponent(() => import('../views/BusinessActivityLogView.vue'));
 const RequestErrorLogView = defineAsyncComponent(() => import('../views/RequestErrorLogView.vue'));
@@ -22,6 +24,25 @@ export interface PlatformAdminRoute {
 }
 
 export const platformAdminRoutes: PlatformAdminRoute[] = [
+  internalMailRoute,
+  {
+    route: '/platform/notification-sources',
+    moduleAlias: 'platform.notification_source_configuration',
+    component: defineAsyncComponent(() => import('../views/NotificationSourceConfigurationView.vue')),
+    layout: 'workspace',
+  },
+  {
+    route: '/platform/announcements',
+    moduleAlias: 'platform.announcement_board',
+    component: defineAsyncComponent(() => import('../views/AnnouncementBoardView.vue')),
+    layout: 'workspace',
+  },
+  {
+    route: '/platform/announcements/manage',
+    moduleAlias: 'platform.announcement',
+    component: defineAsyncComponent(() => import('../views/AnnouncementManagementView.vue')),
+    layout: 'workspace',
+  },
   {
     route: '/platform/code-rule',
     moduleAlias: 'platform.code_rule',

@@ -1,5 +1,5 @@
 import type { WebBusinessNotification } from '@muyun/web-contracts';
-import { businessNotificationExpired } from './businessNotifications';
+import { businessNotificationExpired, createBusinessNotificationTimes } from './businessNotifications';
 
 /** A complete authorized snapshot for one business-owned subset, not a page of results. */
 export interface BusinessNotificationRecoverySource {
@@ -25,7 +25,7 @@ export interface BusinessNotificationSession {
  */
 export function createBusinessNotificationSession(options: {
   isCurrent(): boolean;
-  onChange(notifications: WebBusinessNotification[]): void;
+  onChange(notifications: WebBusinessNotification[], liveNotifications: WebBusinessNotification[]): void;
   onRecoveryError?(sourceId: string, error: unknown): void;
   now?: () => number;
 }): BusinessNotificationSession {
@@ -38,6 +38,9 @@ export function createBusinessNotificationSession(options: {
   const sources = new Map<string, Source>();
   let records = new Map<string, { sourceId?: string; notification: WebBusinessNotification }>();
   const dismissed = new Set<string>();
+  const live = new Set<string>();
+  const seen = new Set<string>();
+  const times = createBusinessNotificationTimes();
   const now = options.now ?? Date.now;
   let disposed = false;
   const current = () => !disposed && options.isCurrent();
@@ -56,7 +59,13 @@ export function createBusinessNotificationSession(options: {
       .map((item) => structuredClone(item));
   }
   function emit() {
-    if (current()) options.onChange(snapshot());
+    if (current()) {
+      const notifications = snapshot();
+      options.onChange(
+        notifications,
+        notifications.filter((item) => live.has(item.id)),
+      );
+    }
   }
   function sourceRecovery(entry: Source): Promise<void> {
     if (!current()) return Promise.resolve();
@@ -92,8 +101,13 @@ export function createBusinessNotificationSession(options: {
         }
         const merged = new Map([...records].filter(([, item]) => item.sourceId !== sourceId));
         for (const [id, notification] of incoming) {
-          if (!dismissed.has(id) && !businessNotificationExpired(notification, now()))
-            merged.set(id, { sourceId, notification });
+          if (!dismissed.has(id) && !businessNotificationExpired(notification, now())) {
+            seen.add(id);
+            merged.set(id, { sourceId, notification: times.record(notification) });
+          }
+        }
+        for (const id of live) {
+          if (!merged.has(id)) live.delete(id);
         }
         records = merged;
         emit();
@@ -126,23 +140,37 @@ export function createBusinessNotificationSession(options: {
         if (sources.get(sourceId) !== entry) return;
         sources.delete(sourceId);
         entry.flight?.controller.abort();
-        records = new Map([...records].filter(([, item]) => item.sourceId !== sourceId));
+        for (const [id, item] of records) {
+          if (item.sourceId !== sourceId) continue;
+          records.delete(id);
+          live.delete(id);
+        }
         emit();
       };
     },
     receive(value) {
       if (!current()) return;
-      const notification = structuredClone(value);
+      let notification = structuredClone(value);
       const sourceId = owner(notification);
       const existing = records.get(notification.id);
       if (existing && existing.sourceId !== sourceId)
         throw new Error('Notification identity collides with another source');
-      if (sourceId) sources.get(sourceId)?.flight?.updates.set(notification.id, notification);
-      records.delete(notification.id);
-      if (!dismissed.has(notification.id) && !businessNotificationExpired(notification, now()))
-        records.set(notification.id, { sourceId, notification });
-      for (const [id, item] of records) {
-        if (businessNotificationExpired(item.notification, now())) records.delete(id);
+      const id = notification.id;
+      const receivedAt = now();
+      records.delete(id);
+      if (!dismissed.has(id) && !businessNotificationExpired(notification, receivedAt)) {
+        notification = times.record(notification, new Date(receivedAt).toISOString());
+        if (!seen.has(id)) live.add(id);
+        records.set(id, { sourceId, notification });
+      } else {
+        live.delete(id);
+      }
+      if (sourceId) sources.get(sourceId)?.flight?.updates.set(id, notification);
+      seen.add(id);
+      for (const [expiredId, item] of records) {
+        if (!businessNotificationExpired(item.notification, now())) continue;
+        records.delete(expiredId);
+        live.delete(expiredId);
       }
       emit();
     },
@@ -150,6 +178,7 @@ export function createBusinessNotificationSession(options: {
       if (!current()) return;
       dismissed.add(id);
       records.delete(id);
+      live.delete(id);
       emit();
     },
     async recover(sourceId) {
@@ -175,7 +204,10 @@ export function createBusinessNotificationSession(options: {
       sources.clear();
       records.clear();
       dismissed.clear();
-      if (notify) options.onChange([]);
+      live.clear();
+      seen.clear();
+      times.clear();
+      if (notify) options.onChange([], []);
     },
   };
 }

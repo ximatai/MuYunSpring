@@ -1,3 +1,4 @@
+import { richTextPlainText } from './richTextDocument';
 import { durationSecondsParts, durationSecondsUnits } from './durationSeconds';
 import { selectionCodesOf } from './optionFieldOptions';
 import { formatPlatformDateTime } from './platformDateTime';
@@ -67,6 +68,11 @@ export function resolveRecordDetailDisplayValue(
       minimumFractionDigits: scale,
       maximumFractionDigits: scale,
     }).format(value);
+  }
+  if (field.controlType === 'richText' && typeof value === 'string') {
+    return (
+      richTextPlainText(value, language.t('platform.rich-text.image-placeholder', '[图片]')) || emptyText
+    );
   }
   if (options.draft && field.controlType === 'enabledStatus') {
     return resolveRecordEnabledStatusValue(value)

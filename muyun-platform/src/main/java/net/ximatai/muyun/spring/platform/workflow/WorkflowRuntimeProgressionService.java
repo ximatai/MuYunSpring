@@ -29,6 +29,7 @@ public class WorkflowRuntimeProgressionService {
     private final WorkflowNodeInstanceDao nodeDao;
     private final WorkflowRouteInstanceDao routeDao;
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowEventWriter eventWriter;
     private final WorkflowRuntimeActivationService activationService;
     private final WorkflowInstanceStateService instanceStateService;
@@ -45,6 +46,7 @@ public class WorkflowRuntimeProgressionService {
                                              WorkflowNodeInstanceDao nodeDao,
                                              WorkflowRouteInstanceDao routeDao,
                                              WorkflowTaskDao taskDao,
+                                             WorkflowTaskWriter taskWriter,
                                              WorkflowEventWriter eventWriter,
                                              WorkflowRuntimeActivationService activationService,
                                              WorkflowInstanceStateService instanceStateService,
@@ -58,6 +60,7 @@ public class WorkflowRuntimeProgressionService {
         this.nodeDao = nodeDao;
         this.routeDao = routeDao;
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.eventWriter = java.util.Objects.requireNonNull(eventWriter, "eventWriter");
         this.activationService = activationService;
         this.instanceStateService = instanceStateService;
@@ -208,7 +211,7 @@ public class WorkflowRuntimeProgressionService {
                         task.setTaskStatus(WorkflowTaskStatus.CANCELED); task.setCompletedAt(now);
                         task.setDecision("route_dropped"); task.setResultMessage("汇聚已通过，当前分支停止办理");
                         Integer version = task.getVersion(); EntityLifecycle.prepareUpdate(task, now);
-                        if (taskDao.updateByIdAndVersion(task, version) == 0) throw new OptimisticLockException("workflow task version conflict");
+                        if (taskWriter.updateByIdAndVersion(task, version) == 0) throw new OptimisticLockException("workflow task version conflict");
                         events.add(eventFactory.taskCompleted(instance, task, "route_dropped", operator, null, now));
                     }
                 }
@@ -226,7 +229,7 @@ public class WorkflowRuntimeProgressionService {
         routes.forEach(route -> updateRoute(route, now));
         tasks.forEach(task -> {
             EntityLifecycle.prepareInsert(task, now);
-            taskDao.insert(task);
+            taskWriter.insert(task);
         });
         events.forEach(event -> {
             EntityLifecycle.prepareInsert(event, now);

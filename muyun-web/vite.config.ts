@@ -18,6 +18,9 @@ export function createViteConfig(mode = 'development') {
         'ant-design-vue/es/vc-picker/generate/dayjs',
         // Discovered lazily during browser tests otherwise; the resulting reload stalls Vitest.
         'pinia',
+        '@tiptap/vue-3',
+        '@tiptap/starter-kit',
+        '@tiptap/pm/history',
       ],
     },
     resolve: {

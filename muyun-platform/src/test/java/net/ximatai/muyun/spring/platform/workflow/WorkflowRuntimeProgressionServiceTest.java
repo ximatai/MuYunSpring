@@ -455,7 +455,7 @@ class WorkflowRuntimeProgressionServiceTest {
         return new WorkflowRuntimeProgressionService(instanceDao,
                 nodeDao,
                 routeDao,
-                taskDao,
+                taskDao, WorkflowTestSupport.taskWriter(taskDao),
                 new WorkflowEventWriter(eventDao, mock(org.springframework.context.ApplicationEventPublisher.class)),
                 new WorkflowRuntimeActivationService(),
                 new WorkflowInstanceStateService(),

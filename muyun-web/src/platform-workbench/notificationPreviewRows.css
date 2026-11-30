@@ -1,0 +1,65 @@
+.notification-preview-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notification-preview-list > li + li {
+  border-block-start: 1px solid var(--muyun-border-subtle);
+}
+
+.notification-preview-row {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 6px;
+  color: var(--muyun-text);
+  overflow-wrap: anywhere;
+}
+
+.notification-preview-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--muyun-radius-control, 4px);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.notification-preview-action:hover {
+  background: var(--muyun-hover);
+}
+
+.notification-preview-action:focus-visible {
+  outline: 2px solid var(--muyun-primary);
+  outline-offset: -2px;
+  background: var(--muyun-hover);
+}
+
+.notification-preview-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notification-preview-title {
+  font-size: var(--muyun-font-size-body, 13px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.notification-preview-meta {
+  color: var(--muyun-text-secondary);
+  font-size: var(--muyun-font-size-helper, 12px);
+  line-height: 1.5;
+}
+
+.notification-preview-chevron {
+  flex: none;
+  color: var(--muyun-text-muted);
+  font-size: 11px;
+}

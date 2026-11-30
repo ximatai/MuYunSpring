@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ArrowDownToLine, ArrowUpToLine, ExternalLink, Pin, PinOff, Shrink, Sparkles } from 'lucide-vue-next';
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  ExternalLink,
+  GripVertical,
+  HardHat,
+  Pin,
+  PinOff,
+  Shrink,
+  Sparkles,
+} from 'lucide-vue-next';
 import {
   AppstoreOutlined,
   ZoomInOutlined,
@@ -11,6 +21,8 @@ import {
   FullscreenExitOutlined,
   GlobalOutlined,
   BellOutlined,
+  MailOutlined,
+  NotificationOutlined,
   CheckOutlined,
   CloseOutlined,
   DeleteOutlined,
@@ -69,9 +81,13 @@ export type UiIconName =
   | 'help'
   | 'left'
   | 'lock'
+  | 'grip-vertical'
+  | 'safety'
   | 'menu-collapse'
   | 'menu-expand'
   | 'minus'
+  | 'mail'
+  | 'announcement'
   | 'notification'
   | 'open-in-new'
   | 'plus'
@@ -120,9 +136,13 @@ const icons = {
   help: QuestionCircleOutlined,
   left: LeftOutlined,
   lock: LockOutlined,
+  'grip-vertical': GripVertical,
+  safety: HardHat,
   'menu-collapse': MenuFoldOutlined,
   'menu-expand': MenuUnfoldOutlined,
   minus: MinusOutlined,
+  mail: MailOutlined,
+  announcement: NotificationOutlined,
   notification: BellOutlined,
   'open-in-new': ExternalLink,
   plus: PlusOutlined,

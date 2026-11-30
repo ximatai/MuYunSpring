@@ -23,6 +23,7 @@ public class WorkflowArchiveService {
     private final WorkflowNodeInstanceDao nodeDao;
     private final WorkflowRouteInstanceDao routeDao;
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowEventDao eventDao;
     private final WorkflowHistoryInstanceDao historyDao;
     private final ObjectMapper objectMapper;
@@ -32,15 +33,17 @@ public class WorkflowArchiveService {
                                   WorkflowNodeInstanceDao nodeDao,
                                   WorkflowRouteInstanceDao routeDao,
                                   WorkflowTaskDao taskDao,
+                                  WorkflowTaskWriter taskWriter,
                                   WorkflowEventDao eventDao,
                                   WorkflowHistoryInstanceDao historyDao) {
-        this(instanceDao, nodeDao, routeDao, taskDao, eventDao, historyDao, defaultObjectMapper());
+        this(instanceDao, nodeDao, routeDao, taskDao, taskWriter, eventDao, historyDao, defaultObjectMapper());
     }
 
     WorkflowArchiveService(WorkflowInstanceDao instanceDao,
                            WorkflowNodeInstanceDao nodeDao,
                            WorkflowRouteInstanceDao routeDao,
                            WorkflowTaskDao taskDao,
+                           WorkflowTaskWriter taskWriter,
                            WorkflowEventDao eventDao,
                            WorkflowHistoryInstanceDao historyDao,
                            ObjectMapper objectMapper) {
@@ -48,6 +51,7 @@ public class WorkflowArchiveService {
         this.nodeDao = nodeDao;
         this.routeDao = routeDao;
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.eventDao = eventDao;
         this.historyDao = historyDao;
         this.objectMapper = objectMapper == null ? defaultObjectMapper() : objectMapper;
@@ -78,7 +82,7 @@ public class WorkflowArchiveService {
             eventDao.deleteById(event.getId());
         }
         for (WorkflowTask task : tasks) {
-            taskDao.deleteById(task.getId());
+            taskWriter.delete(task);
         }
         for (WorkflowRouteInstance route : routes) {
             routeDao.deleteById(route.getId());

@@ -1,0 +1,81 @@
+[
+  {
+    "name": "text, heading, quotation, link and images",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"交接\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"前\",\"marks\":[{\"type\":\"underline\"}]},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x-1\"}},{\"type\":\"text\",\"text\":\"后\",\"marks\":[{\"type\":\"strike\"},{\"type\":\"link\",\"attrs\":{\"href\":\"https://example.org/docs?a=2#top\"}}]}]},{\"type\":\"blockquote\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"说明\"}]}]}]}"
+  },
+  {
+    "name": "image-only document",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}}]}]}"
+  },
+  {
+    "name": "external image URL attribute",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x\",\"src\":\"https://example.org/p.png\"}}]}]}"
+  },
+  {
+    "name": "data URL in file identifier",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"data:image/png;base64,AAAA\"}}]}]}"
+  },
+  {
+    "name": "unknown heading level",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"标题\"}]}]}"
+  },
+  {
+    "name": "javascript link",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"点击\",\"marks\":[{\"type\":\"link\",\"attrs\":{\"href\":\"javascript:alert(1)\"}}]}]}]}"
+  },
+  {
+    "name": "protocol-relative link",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"点击\",\"marks\":[{\"type\":\"link\",\"attrs\":{\"href\":\"//example.org\"}}]}]}]}"
+  },
+  {
+    "name": "link with client target attribute",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"点击\",\"marks\":[{\"type\":\"link\",\"attrs\":{\"href\":\"https://example.org\",\"target\":\"frame\"}}]}]}]}"
+  },
+  {
+    "name": "images cannot be blocks",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}}]}"
+  },
+  {
+    "name": "invalid draft placeholder",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"uploadId\":\"draft\"}}]}]}"
+  },
+  {
+    "name": "ordered limit counts duplicate placements",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"File_A\"}}]}]}"
+  },
+  {
+    "name": "decimal spelling of an integer heading level",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":2.0},\"content\":[{\"type\":\"text\",\"text\":\"交接\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"前\",\"marks\":[{\"type\":\"underline\"}]},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x-1\"}},{\"type\":\"text\",\"text\":\"后\",\"marks\":[{\"type\":\"strike\"},{\"type\":\"link\",\"attrs\":{\"href\":\"https://example.org/docs?a=2#top\"}}]}]},{\"type\":\"blockquote\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"说明\"}]}]}]}"
+  },
+  {
+    "name": "exponent spelling of an integer heading level",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":2E+0},\"content\":[{\"type\":\"text\",\"text\":\"交接\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"前\",\"marks\":[{\"type\":\"underline\"}]},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x-1\"}},{\"type\":\"text\",\"text\":\"后\",\"marks\":[{\"type\":\"strike\"},{\"type\":\"link\",\"attrs\":{\"href\":\"https://example.org/docs?a=2#top\"}}]}]},{\"type\":\"blockquote\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"说明\"}]}]}]}"
+  },
+  {
+    "name": "duplicate escaped file id key",
+    "valid": false,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"交接\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"前\",\"marks\":[{\"type\":\"underline\"}]},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x\",\"file\\u0049d\":\"Image_x-1\"}},{\"type\":\"text\",\"text\":\"后\",\"marks\":[{\"type\":\"strike\"},{\"type\":\"link\",\"attrs\":{\"href\":\"https://example.org/docs?a=2#top\"}}]}]},{\"type\":\"blockquote\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"说明\"}]}]}]}"
+  },
+  {
+    "name": "localized inline image marker and nested lists",
+    "valid": true,
+    "document": "{\"type\":\"doc\",\"content\":[{\"type\":\"orderedList\",\"attrs\":{\"start\":9},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"交接\"},{\"type\":\"inlineImage\",\"attrs\":{\"fileId\":\"Image_x\"}}]},{\"type\":\"bulletList\",\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"核对\"}]},{\"type\":\"orderedList\",\"attrs\":{\"start\":2},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"数据\"}]}]}]}]}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"完成\"}]}]}]}]}",
+    "projections": {
+      "[图片]": "9. 交接[图片]\n  • 核对\n    2. 数据\n10. 完成",
+      "[Image]": "9. 交接[Image]\n  • 核对\n    2. 数据\n10. 完成"
+    }
+  }
+]

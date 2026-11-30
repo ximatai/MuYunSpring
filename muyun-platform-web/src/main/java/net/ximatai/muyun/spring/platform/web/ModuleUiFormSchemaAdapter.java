@@ -113,7 +113,7 @@ public final class ModuleUiFormSchemaAdapter {
                 field.fieldRef().fieldName(),
                 field.label() == null ? field.fieldRef().fieldName() : field.label(),
                 valueType,
-                controlType(valueType),
+                "rich_text".equals(field.uiType()) ? FormControlType.RICH_TEXT : controlType(valueType),
                 Boolean.TRUE.equals(field.required().constant()),
                 Boolean.TRUE.equals(field.readOnly().constant()),
                 null,
@@ -126,6 +126,7 @@ public final class ModuleUiFormSchemaAdapter {
     private static FormField field(ResolvedViewFieldDescriptor field) {
         FormValueType valueType = field.valueType() == null ? FormValueType.STRING
                 : switch (field.valueType()) {
+                    case RICH_TEXT -> FormValueType.TEXT;
                     case TIMESTAMP, ZONED_TIMESTAMP -> FormValueType.INSTANT;
                     default -> FormValueType.valueOf(field.valueType().name());
                 };
@@ -143,6 +144,7 @@ public final class ModuleUiFormSchemaAdapter {
         return switch (field.fieldControl().rendererType()) {
             case "TEXT" -> FormControlType.TEXT;
             case "TEXTAREA" -> FormControlType.TEXTAREA;
+            case "RICH_TEXT" -> FormControlType.RICH_TEXT;
             case "NUMBER" -> FormControlType.NUMBER;
             case "DECIMAL" -> FormControlType.DECIMAL;
             case "SWITCH", "ENABLED_STATUS" -> FormControlType.SWITCH;

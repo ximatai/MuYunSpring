@@ -2,6 +2,8 @@ package net.ximatai.muyun.spring.ability;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.HashSet;
+import java.util.Set;
 
 public final class TransactionScopeSupport {
     private static final String SPRING_TRANSACTION_SYNCHRONIZATION_MANAGER =
@@ -42,6 +44,54 @@ public final class TransactionScopeSupport {
             register.invoke(null, callback);
         } catch (ReflectiveOperationException | LinkageError | SecurityException ignored) {
             action.run();
+        }
+    }
+
+    /**
+     * Runs immediately without an actual transaction. Within a transaction, runs only if the work
+     * survives all enclosing savepoint rollbacks and the transaction commits.
+     */
+    public static void afterSuccessfulCommitOrNow(Runnable action) {
+        if (!registerSuccessfulCommit(action)) action.run();
+    }
+
+    private static boolean registerSuccessfulCommit(Runnable action) {
+        Class<?> manager;
+        try {
+            manager = Class.forName(SPRING_TRANSACTION_SYNCHRONIZATION_MANAGER);
+        } catch (ClassNotFoundException absentSpring) {
+            return false;
+        }
+        try {
+            if (!Boolean.TRUE.equals(manager.getMethod("isActualTransactionActive").invoke(null))) return false;
+            if (!Boolean.TRUE.equals(manager.getMethod("isSynchronizationActive").invoke(null))) {
+                throw new IllegalStateException("after-commit action requires transaction synchronization");
+            }
+            Class<?> synchronization = Class.forName(SPRING_TRANSACTION_SYNCHRONIZATION);
+            Set<Object> laterSavepoints = new HashSet<>();
+            boolean[] rolledBack = {false};
+            Object callback = Proxy.newProxyInstance(synchronization.getClassLoader(),
+                    new Class<?>[]{synchronization}, (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "savepoint" -> laterSavepoints.add(args[0]);
+                            // A savepoint absent from this set was opened before registration.
+                            case "savepointRollback" -> rolledBack[0] |= !laterSavepoints.contains(args[0]);
+                            case "afterCommit" -> {
+                                if (!rolledBack[0]) {
+                                    try {
+                                        action.run();
+                                    } catch (RuntimeException failure) {
+                                        throw new AfterCommitActionException(failure);
+                                    }
+                                }
+                            }
+                        }
+                        return defaultValue(method.getReturnType());
+                    });
+            manager.getMethod("registerSynchronization", synchronization).invoke(null, callback);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException failure) {
+            throw new IllegalStateException("cannot register after-commit action", failure);
         }
     }
 

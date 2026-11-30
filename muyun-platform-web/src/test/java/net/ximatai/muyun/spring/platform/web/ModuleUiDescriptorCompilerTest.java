@@ -1520,6 +1520,20 @@ class ModuleUiDescriptorCompilerTest {
     }
 
     @Test
+    void shouldResolveRichTextControlsFromDynamicStorageAndStaticDeclaration() {
+        var dynamic = ModuleUiDescriptorCompiler.compile(editorPage("demo.notes", form -> form.field("body")),
+                ModuleKind.DYNAMIC, "记录", Map.of(), Map.of(), null,
+                Map.of(ViewFieldRef.main("body"), FieldValueType.RICH_TEXT));
+        var staticallyDeclared = ModuleUiDescriptorCompiler.compile(
+                editorPage("demo.notes", form -> form.field("body", field -> field.uiType("rich_text"))),
+                ModuleKind.STATIC, "记录", Map.of(), Map.of(), null,
+                Map.of(ViewFieldRef.main("body"), FieldValueType.TEXT));
+        assertThat(dynamic.page().detail().editor().fields().getFirst().fieldControl())
+                .isEqualTo(new ResolvedFieldControlDescriptor("rich_text", "RICH_TEXT", "SCALAR", Map.of(), List.of()))
+                .isEqualTo(staticallyDeclared.page().detail().editor().fields().getFirst().fieldControl());
+    }
+
+    @Test
     void shouldCompileDictionaryControlAliasesForStaticAndDynamicModules() {
         ModuleUiDefinition ui = editorPage("iam.dictionary_demo", form -> form
                 .field("dropdown", field -> field.uiType("dictionary_dropdown"))

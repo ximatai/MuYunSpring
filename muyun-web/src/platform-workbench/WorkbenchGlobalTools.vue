@@ -15,6 +15,7 @@ const props = defineProps<{
   assistantOpen: boolean;
 }>();
 defineSlots<{
+  notifications(props: { focusAccountMenu(): void }): unknown;
   /** Host-owned global actions, rendered immediately before the account menu. */
   'topbar-actions'(props: { currentUser?: CurrentUser }): unknown;
 }>();
@@ -25,6 +26,10 @@ const emit = defineEmits<{
   accountMenuOpen: [];
 }>();
 const language = useLanguageContext();
+const accountMenuButton = ref<HTMLButtonElement>();
+function focusAccountMenu() {
+  accountMenuButton.value?.focus({ preventScroll: true });
+}
 const languageSettingsOpen = ref(false);
 const displayName = computed(
   () =>
@@ -89,11 +94,13 @@ function handleMenuSelect(key: string) {
         language.t('platform.screen.Workbench.ai-assistant', 'AI 助手')
       }}</span></UiButton
     >
+    <slot name="notifications" :focus-account-menu="focusAccountMenu" />
     <div v-if="$slots['topbar-actions']" class="topbar-business-actions">
       <slot name="topbar-actions" :current-user="currentUser" />
     </div>
     <UiDropdown v-slot="{ toggle, open }" :items="userMenuItems" @select="handleMenuSelect">
       <button
+        ref="accountMenuButton"
         class="user-button"
         type="button"
         :aria-label="userMenuLabel"

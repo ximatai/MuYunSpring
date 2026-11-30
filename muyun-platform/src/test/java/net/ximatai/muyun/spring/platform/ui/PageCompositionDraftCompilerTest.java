@@ -16,7 +16,7 @@ class PageCompositionDraftCompilerTest {
 
     @Test
     void shouldCreateOnlySupportedNullableFieldsWithStableNames() {
-        Map.of("text", "string", "textarea", "text", "number", "decimal", "date", "date", "switch", "boolean")
+        Map.of("text", "string", "textarea", "text", "rich_text", "rich_text", "number", "decimal", "date", "date", "switch", "boolean")
                 .forEach((component, spec) -> {
                     var field = PageCompositionDraftCompiler.fieldDrafts(TREE,
                             List.of(new PageCompositionSaveCommand.NewField(KEY, " 名称 ", component))).getFirst().field();

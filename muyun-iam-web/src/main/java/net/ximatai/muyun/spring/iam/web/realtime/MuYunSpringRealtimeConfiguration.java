@@ -95,6 +95,18 @@ public class MuYunSpringRealtimeConfiguration implements WebSocketMessageBrokerC
     }
 
     @Bean
+    @ConditionalOnMissingBean(RealtimeSessionMessagePublisher.class)
+    public RealtimeSessionMessagePublisher realtimeSessionMessagePublisher(SimpMessagingTemplate messagingTemplate) {
+        return new StompRealtimeSessionMessagePublisher(messagingTemplate);
+    }
+
+    @Bean
+    public NotificationSectionRealtimeBridge notificationSectionRealtimeBridge(
+            RealtimeSessionMessagePublisher sessionPublisher) {
+        return new NotificationSectionRealtimeBridge(connectionRegistry, userSessionService, sessionPublisher);
+    }
+
+    @Bean
     @ConditionalOnMissingBean(DataChangeRealtimePublisher.class)
     public DataChangeRealtimePublisher dataChangeRealtimePublisher(RealtimeMessagePublisher messagePublisher,
             ObjectProvider<net.ximatai.muyun.spring.platform.web.PlatformModuleRuntimeContextService> runtimeContexts) {
@@ -122,9 +134,10 @@ public class MuYunSpringRealtimeConfiguration implements WebSocketMessageBrokerC
     @Bean
     @ConditionalOnMissingBean(BusinessNotificationNotifier.class)
     public BusinessNotificationNotifier businessNotificationNotifier(RealtimeMessagePublisher messagePublisher,
+            RealtimeSessionMessagePublisher sessionPublisher,
             org.springframework.beans.factory.ObjectProvider<TextResolver> texts,
             org.springframework.beans.factory.ObjectProvider<LanguageCatalog> languages) {
-        return new StompBusinessNotificationNotifier(messagePublisher, texts::getObject, languages::getObject);
+        return new StompBusinessNotificationNotifier(messagePublisher, sessionPublisher, texts::getObject, languages::getObject);
     }
 
     @Bean

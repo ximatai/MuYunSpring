@@ -31,11 +31,17 @@ import type { ModuleContext } from './module/moduleContext';
 
 function workflowRequests(http: HttpClient) {
   return {
-    post: async <T>(path: string, body: unknown = {}) =>
-      actionResultData<T>(await http.request<T>({ method: 'POST', path, body })),
-    readPost: async <T>(path: string, body: unknown = {}) =>
+    post: async <T>(path: string, body: unknown = {}, signal?: AbortSignal) =>
+      actionResultData<T>(await http.request<T>({ method: 'POST', path, body, ...(signal && { signal }) })),
+    readPost: async <T>(path: string, body: unknown = {}, signal?: AbortSignal) =>
       actionResultData<T>(
-        await http.request<T>({ method: 'POST', path, body, headers: businessContentReadHeaders() }),
+        await http.request<T>({
+          method: 'POST',
+          path,
+          body,
+          headers: businessContentReadHeaders(),
+          ...(signal && { signal }),
+        }),
       ),
     get: <T>(path: string) => http.request<T>({ path }),
   };
@@ -125,12 +131,15 @@ export function createWorkflowClient(http: HttpClient) {
         })
       ).records,
     workbenchModules: () => get<import('@muyun/web-contracts').ModuleTitleCatalog>(`${workbench}/modules`),
+    workbenchStats: (board: string, signal?: AbortSignal) =>
+      post<{ items: { code: string; count: number }[] }>(`${workbench}/${board}/stats`, {}, signal),
     workbenchPage: (
       board: string,
       pageNum = 1,
       filters: WorkflowWorkbenchFilters = {},
       keyword = '',
       pageSize = 30,
+      signal?: AbortSignal,
     ) =>
       readPost<
         WebPageResponse<WorkflowWorkbenchCard> & {
@@ -139,10 +148,11 @@ export function createWorkflowClient(http: HttpClient) {
             moduleTitles?: import('@muyun/web-contracts').ModuleTitleCatalog;
           };
         }
-      >(`${workbench}/${board}/page`, {
-        query: { ...filters, page: { pageNum, pageSize } },
-        keyword,
-      }),
+      >(
+        `${workbench}/${board}/page`,
+        { query: { ...filters, page: { pageNum, pageSize } }, keyword },
+        signal,
+      ),
     workbenchSubmitters: (
       board: string,
       pageNum: number,

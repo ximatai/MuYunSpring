@@ -1,21 +1,23 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { UiActionButton, UiIcon } from '@muyun/vue-ui-antdv';
 import type { WebBusinessNotification, WebBusinessNotificationAction } from '@muyun/web-contracts';
-import DateTimeText from './DateTimeText.vue';
+import BusinessNotificationTime from './BusinessNotificationTime.vue';
 
 const props = withDefaults(
   defineProps<{
     notification: WebBusinessNotification;
     hasAccessory: boolean;
     busyAction?: string;
+    closeLabel?: string;
     recordHandled: boolean;
   }>(),
-  { busyAction: undefined },
+  { busyAction: undefined, closeLabel: undefined },
 );
-const emit = defineEmits<{ close: []; action: [action: WebBusinessNotificationAction] }>();
+const emit = defineEmits<{ close: [event: MouseEvent]; action: [action: WebBusinessNotificationAction] }>();
 const language = useLanguageContext();
+const titleId = useId();
 const tone = computed(() => (props.notification.tone === 'danger' ? 'danger' : 'default'));
 function actionsFor(placement: 'leading' | 'trailing') {
   return props.notification.actions.filter((action) => (action.placement ?? 'leading') === placement);
@@ -28,6 +30,8 @@ function unavailable(action: WebBusinessNotificationAction) {
 <template>
   <article
     class="business-notification-card"
+    tabindex="-1"
+    :aria-labelledby="titleId"
     :class="[
       `business-notification-card--${tone}`,
       { 'business-notification-card--with-accessory': hasAccessory },
@@ -37,8 +41,10 @@ function unavailable(action: WebBusinessNotificationAction) {
       v-if="notification.dismissible"
       class="business-notification-close"
       type="button"
-      :aria-label="language.t('platform.screen.BusinessNotificationPanel.dismiss-reminder', '关闭提醒')"
-      @click="emit('close')"
+      :aria-label="
+        closeLabel ?? language.t('platform.screen.BusinessNotificationPanel.dismiss-reminder', '关闭提醒')
+      "
+      @click="emit('close', $event)"
     >
       <UiIcon name="close" />
     </button>
@@ -46,12 +52,8 @@ function unavailable(action: WebBusinessNotificationAction) {
       <div class="business-notification-copy">
         <header class="business-notification-header">
           <span class="business-notification-status-dot" aria-hidden="true" />
-          <h2>{{ notification.title }}</h2>
-          <DateTimeText
-            v-if="notification.occurredAt"
-            class="business-notification-time"
-            :value="notification.occurredAt"
-          />
+          <h2 :id="titleId">{{ notification.title }}</h2>
+          <BusinessNotificationTime class="business-notification-time" :notification="notification" />
         </header>
         <p v-if="notification.subtitle" class="business-notification-subtitle">
           {{ notification.subtitle }}
@@ -171,9 +173,11 @@ p {
   margin: 0;
 }
 h2 {
+  min-width: 0;
   color: var(--muyun-text);
   font-size: 16px;
   line-height: 22px;
+  overflow-wrap: anywhere;
 }
 .business-notification-status-dot {
   width: 9px;
@@ -190,6 +194,17 @@ h2 {
   font-variant-numeric: tabular-nums;
   line-height: 20px;
   white-space: nowrap;
+}
+@media (max-width: 380px) {
+  .business-notification-header {
+    display: grid;
+    grid-template-columns: 9px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .business-notification-time {
+    grid-column: 2;
+    margin-left: 0;
+  }
 }
 .business-notification-subtitle {
   margin-left: var(--business-notification-header-indent);

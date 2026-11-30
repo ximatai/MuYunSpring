@@ -56,3 +56,31 @@
 组件由业务宿主接入，不在默认的本地 fixture 演示页自动访问真实后端。
 完整用法和服务端边界见[消费者接入文档](../../../docs/frontend/LOCAL_CONSUMER.md#自定义业务页的执行租户选择)。
 安装包消费者测试会实际构建并挂载本组件，确保业务无需使用内部路径或源码 alias。
+
+## 工作台消息板块
+
+宿主按显示顺序传入 `notificationSections`。平台的流程待办板块和本例的安全帽告警共用同一注册接口。
+
+```vue
+<script setup lang="ts">
+import { AppWorkbenchShell, createWorkflowTodoNotificationSection } from '@ximatai/muyun-web-app';
+import { safetyAlertNotificationSection } from './safetyAlertNotificationSection';
+
+const notificationSections = [createWorkflowTodoNotificationSection(http), safetyAlertNotificationSection];
+</script>
+
+<template>
+  <AppWorkbenchShell
+    v-model:startup="startup"
+    :location="location"
+    :notification-sections="notificationSections"
+    :realtime-status="realtimeStatus"
+  />
+</template>
+```
+
+告警样板只读取本地 fixture。在工作台中使用时注册本例的语言资源，并给 `example-tenant` 的用户提供可见的 `business.safety_alert` 菜单。正式项目使用宿主自己的服务端授权接口查询数量与内容。自定义面板在选中后挂载，可监听 `refreshRevision` 重新查询，并在办理成功后调用 `invalidate()`。通常由宿主传入其已有的 `connectAppRealtime` 状态，工作台复用其私有订阅并在重连时校准。标准列表板块可用 `loadItems` 交付，并提供可选的条目和板块路由。
+
+工作台按 `startup.session` 区分会话。宿主若原地切换认证而保留同一个会话对象，应在切换时更新 `notificationScopeKey`，并随认证会话更换实时连接。
+
+有业务截止时间的板块可让 `loadCount` 返回 `{ count, refreshAfterMs }`。`refreshAfterMs` 是来源端评估数量时距下一次自然变化的剩余毫秒数。工作台收到结果后才开始计时，避免响应有延迟时提前重查。计时结束后，工作台重新查询该板块，并刷新当前打开的对应面板。无下一截止时可省略该字段，或只返回数字。

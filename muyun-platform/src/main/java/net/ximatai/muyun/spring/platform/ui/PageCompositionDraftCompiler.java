@@ -18,6 +18,7 @@ public final class PageCompositionDraftCompiler {
     private static final List<ComponentDefinition> COMPONENTS = List.of(
             new ComponentDefinition("text", "单行文本", "string"),
             new ComponentDefinition("textarea", "多行文本", "text"),
+            new ComponentDefinition("rich_text", "富文本", "rich_text"),
             new ComponentDefinition("number", "数字", "decimal"),
             new ComponentDefinition("date", "日期", "date"),
             new ComponentDefinition("switch", "开关", "boolean"));

@@ -1,9 +1,45 @@
 import { expect, it } from 'vitest';
+import { createLanguageContext } from '@muyun/web-core';
 import {
   resolveRecordQueryListColumns,
   resolveRecordQueryListDisplayValue,
 } from '@/platform-components/recordQueryListColumnModel.ts';
 import type { QuerySchemaField, ResolvedViewDescriptor } from '@/web-contracts/index.ts';
+
+it('projects formatted documents to plain text in standard list cells', () => {
+  const [column] = resolveRecordQueryListColumns(
+    listView([{ fieldRef: { fieldName: 'body' }, valueType: 'RICH_TEXT' }]),
+  );
+  const body = JSON.stringify({
+    type: 'doc',
+    content: [
+      { type: 'paragraph', content: [{ type: 'text', text: '交接', marks: [{ type: 'bold' }] }] },
+      { type: 'paragraph', content: [{ type: 'text', text: '明日检查' }] },
+    ],
+  });
+  expect(resolveRecordQueryListDisplayValue({ body }, column!)).toBe('交接\n明日检查');
+});
+
+it.each([
+  ['zh-CN', '[图片]'],
+  ['en', '[Image]'],
+  ['fr', '[Image]'],
+] as const)('projects lists and image placeholders in standard list cells (%s)', (languageTag, marker) => {
+  const [column] = resolveRecordQueryListColumns(
+    listView([{ fieldRef: { fieldName: 'body' }, valueType: 'RICH_TEXT' }]),
+  );
+  const body =
+    '{"type":"doc","content":[{"type":"orderedList","attrs":{"start":3},"content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"交接"},{"type":"inlineImage","attrs":{"fileId":"chart"}}]},{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"核对"}]}]}]}]}]}]}';
+  const language = createLanguageContext();
+  language.setCatalog({
+    ...language.catalog.value,
+    languages: language.catalog.value.languages.map((entry) => ({ ...entry, enabled: true })),
+  });
+  language.setLanguage(languageTag);
+  expect(resolveRecordQueryListDisplayValue({ body }, column!, {}, { language })).toBe(
+    `3. 交接${marker}\n  • 核对`,
+  );
+});
 
 it('maps visible resolved list fields into the standard list presentation contract', () => {
   const columns = resolveRecordQueryListColumns(

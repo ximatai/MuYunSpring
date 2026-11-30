@@ -6,6 +6,11 @@ import java.util.Map;
 
 /** Default business facts for workflow unit fixtures that only exercise routing. */
 public final class WorkflowTestSupport {
+    public static WorkflowTaskWriter taskWriter(WorkflowTaskDao tasks) {
+        return new WorkflowTaskWriter(tasks, new WorkflowTaskAssignmentPolicyService(),
+                org.mockito.Mockito.mock(net.ximatai.muyun.spring.platform.notification.NotificationSectionChanges.class));
+    }
+
     private WorkflowTestSupport() {}
     public static <T> org.springframework.beans.factory.ObjectProvider<T> provider(T value) {
         var factory = new org.springframework.beans.factory.support.DefaultListableBeanFactory();

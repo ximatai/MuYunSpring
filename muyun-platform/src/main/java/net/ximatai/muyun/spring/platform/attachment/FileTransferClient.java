@@ -20,6 +20,18 @@ public interface FileTransferClient {
 
     FileTransferFileMetadata promote(String fileId);
 
+    /** Stores one file already validated by the platform, without exposing a provider credential. */
+    default String uploadTemporary(String filename, String mimeType, byte[] bytes) {
+        throw new UnsupportedOperationException("server-side file upload is not configured");
+    }
+
+    /** Reads authoritative metadata and bounded content within one total remote deadline. */
+    default Content readContent(String fileId, int maxBytes) {
+        throw new UnsupportedOperationException("bounded file transfer content access is not configured");
+    }
+
+    record Content(FileTransferFileMetadata metadata, String uploaderUserId, String tenantId, byte[] bytes) {}
+
     /**
      * Opens a trusted, short-lived backend download stream for an already
      * governed file. Callers must close the returned stream.

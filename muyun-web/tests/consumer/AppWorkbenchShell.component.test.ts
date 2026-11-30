@@ -1,4 +1,12 @@
-import { platformLanguageContext, createCodeTextPresentation } from '@muyun/web-core';
+import {
+  providePlatformTimeZoneContext,
+  usePlatformTimeZoneContext,
+  platformLanguageContext,
+  createCodeTextPresentation,
+  AppError,
+  type HttpClient,
+  type HttpRequestOptions,
+} from '@muyun/web-core';
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -6,6 +14,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AppWorkbenchShell from '@/consumer/AppWorkbenchShell.vue';
 import type { AppWorkbenchNavigation } from '@/consumer/workbenchNavigation';
 import Workbench from '@/platform-workbench/Workbench.vue';
+import WorkbenchNotifications from '@/platform-workbench/WorkbenchNotifications.vue';
+import type { NotificationSection } from '@/platform-workbench/notificationSections';
+import NotificationSourceConfigurationView from '@/views/NotificationSourceConfigurationView.vue';
 import RecordDetailDrawer from '@/platform-components/RecordDetailDrawer.vue';
 import { useWorkbenchNavigation, type WorkbenchNavigation } from '@/platform-workbench/workbenchNavigation';
 import type { MenuTreeNode, WorkbenchStartupState } from '@/web-contracts';
@@ -758,3 +769,411 @@ it('protects account logout with sign-out wording before consulting the business
     wrapper.unmount();
   }
 });
+
+it('provides the account time zone to hosted pages and falls back to the host on account change', async () => {
+  const state = ref(startup());
+  const Probe = defineComponent({
+    setup() {
+      const zone = usePlatformTimeZoneContext();
+      return () => h('output', zone?.value);
+    },
+  });
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        providePlatformTimeZoneContext(ref('Europe/Paris'));
+        return () =>
+          h(
+            AppWorkbenchShell,
+            { startup: state.value, location: tabs[0]!.fullPath },
+            { default: () => h(Probe) },
+          );
+      },
+    }),
+  );
+  await flushPromises();
+  expect(wrapper.get('output').text()).toBe('Europe/Paris');
+  state.value.session = { currentUser: { userId: 'reader', system: false, timeZone: 'Asia/Shanghai' } };
+  await flushPromises();
+  expect(wrapper.get('output').text()).toBe('Asia/Shanghai');
+  wrapper.unmount();
+});
+
+function businessNotificationFixture() {
+  const loadCount = vi.fn(async () => 7);
+  const loadItems = vi.fn(async () => [{ key: 'urgent', title: 'Registered list item' }]);
+  const countFromConfiguration = vi.fn(async () => 3);
+  const section: NotificationSection = {
+    key: 'business.safety',
+    title: 'Business default',
+    iconName: 'safety',
+    countLabel: () => 'Pending',
+    loadCount,
+    loadItems,
+    configuration: {
+      counts: { pending: { loadCount: countFromConfiguration } },
+      displays: { standard: { loadItems } },
+    },
+  };
+  const snapshot = (title: string) => ({
+    version: 1,
+    order: [section.key],
+    business: {
+      [section.key]: { title, enabled: true, countTarget: 'pending', displayTarget: 'standard' },
+    },
+    choices: [
+      {
+        key: section.key,
+        counts: [{ id: 'pending', label: 'Pending' }],
+        displays: [{ id: 'standard', label: 'Standard', mode: 'LIST' }],
+      },
+    ],
+  });
+  return { section, snapshot, loadCount, loadItems, countFromConfiguration };
+}
+
+it('discards notification settings, drafts and late replies when the host replaces a same-user session', async () => {
+  const { section, snapshot, loadCount } = businessNotificationFixture();
+  const builtIn: NotificationSection = {
+    ...section,
+    key: 'platform.internal_mail',
+    title: 'Internal mail',
+    configuration: undefined,
+    loadCount: async () => 1,
+  };
+  const requests: {
+    type: string;
+    signal: AbortSignal;
+    resolve(response: unknown): void;
+  }[] = [];
+  const http: HttpClient = {
+    request<T>({ path, method, signal }: HttpRequestOptions): Promise<T> {
+      const type = method === 'PUT' ? 'save' : path.endsWith('/effective') ? 'effective' : 'management';
+      return new Promise((resolve) =>
+        requests.push({
+          type,
+          signal: signal!,
+          resolve: (response) => resolve(response as T),
+        }),
+      );
+    },
+  };
+  const wrapper = mount(AppWorkbenchShell, {
+    props: {
+      startup: startup(),
+      location: tabs[0]!.fullPath,
+      notificationConfigurationHttp: http,
+      notificationSections: [builtIn, section],
+    },
+    slots: { default: () => h(NotificationSourceConfigurationView) },
+  });
+  const request = (type: string, index: number) =>
+    requests.filter((request) => request.type === type)[index]!;
+  const titles = () =>
+    wrapper
+      .findComponent(WorkbenchNotifications)
+      .props('sections')
+      .map(({ title }) => title);
+  const button = (name: string) => wrapper.findAll('button').find((element) => element.text() === name)!;
+  const firstRow = () => wrapper.findAll('[role="row"]')[1]!.text();
+  try {
+    await flushPromises();
+    request('management', 0).resolve(snapshot('Session one'));
+    request('effective', 0).resolve(snapshot('Session one'));
+    await flushPromises();
+    expect(titles()).toEqual(['Session one', 'Internal mail']);
+    expect(firstRow()).toContain('Session one');
+
+    await wrapper.get('button[aria-label="上移 Internal mail"]').trigger('click');
+    expect(firstRow()).toContain('Internal mail');
+    await button('保存配置').trigger('click');
+    expect(request('save', 0).signal.aborted).toBe(false);
+
+    await wrapper.setProps({ startup: { ...wrapper.props('startup'), session: startup().session } });
+    await flushPromises();
+    expect(request('save', 0).signal.aborted).toBe(true);
+    expect(titles()).toEqual(['Internal mail']);
+    expect(wrapper.findAll('[role="row"]')).toHaveLength(0);
+    expect(request('management', 1).signal.aborted).toBe(false);
+    expect(request('effective', 1).signal.aborted).toBe(false);
+
+    await wrapper.setProps({ startup: { ...wrapper.props('startup'), session: startup().session } });
+    await flushPromises();
+    expect(request('management', 1).signal.aborted).toBe(true);
+    expect(request('effective', 1).signal.aborted).toBe(true);
+    request('management', 2).resolve(snapshot('Session three'));
+    request('effective', 2).resolve(snapshot('Session three'));
+    await flushPromises();
+
+    request('save', 0).resolve(snapshot('Stale save'));
+    request('management', 1).resolve(snapshot('Stale editor'));
+    request('effective', 1).resolve(snapshot('Stale runtime'));
+    await flushPromises();
+
+    expect(titles()).toEqual(['Session three', 'Internal mail']);
+    expect(firstRow()).toContain('Session three');
+    expect(button('保存配置').attributes('disabled')).toBeDefined();
+    expect(wrapper.text()).not.toContain('配置已保存');
+    expect(requests.filter(({ type }) => type === 'effective')).toHaveLength(3);
+    expect(loadCount).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each(['missing endpoint', 'no configuration client'] as const)(
+  'shows built-in and legacy notification sections without mounting managed handlers when there is %s',
+  async (scenario) => {
+    const managed = businessNotificationFixture();
+    const loadLegacyCount = vi.fn(async () => 2);
+    const loadLegacyItems = vi.fn(async () => [{ key: 'report', title: 'Legacy report' }]);
+    const legacy: NotificationSection = {
+      key: 'business.legacy',
+      title: 'Legacy',
+      iconName: 'notification',
+      countLabel: () => 'Pending',
+      loadCount: loadLegacyCount,
+      loadItems: loadLegacyItems,
+    };
+    const loadPlatformCount = vi.fn(async () => 1);
+    const platform: NotificationSection = {
+      ...legacy,
+      key: 'platform.internal_mail',
+      title: 'Internal mail',
+      loadCount: loadPlatformCount,
+    };
+    const request = vi.fn(async () => {
+      throw new AppError('Endpoint not found', { status: 404 });
+    });
+    const wrapper = mount(AppWorkbenchShell, {
+      attachTo: document.body,
+      props: {
+        startup: startup(),
+        location: tabs[0]!.fullPath,
+        notificationConfigurationHttp: scenario === 'missing endpoint' ? { request } : undefined,
+        notificationSections: [managed.section, legacy, platform],
+      },
+      global: {
+        stubs: {
+          UiPopover: {
+            name: 'UiPopover',
+            props: ['open'],
+            emits: ['update:open'],
+            template: '<div><slot /><slot v-if="open" name="content" /></div>',
+          },
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      const bell = wrapper.findComponent(WorkbenchNotifications);
+      expect(bell.props('sections').map(({ key }) => key)).toEqual([legacy.key, platform.key]);
+      bell.findComponent({ name: 'UiPopover' }).vm.$emit('update:open', true);
+      await flushPromises();
+      expect(document.body.textContent).toContain('Legacy report');
+      expect(loadLegacyCount).toHaveBeenCalled();
+      expect(loadLegacyItems).toHaveBeenCalled();
+      expect(loadPlatformCount).toHaveBeenCalled();
+      expect(request).toHaveBeenCalledTimes(scenario === 'missing endpoint' ? 1 : 0);
+      expect(managed.loadCount).not.toHaveBeenCalled();
+      expect(managed.countFromConfiguration).not.toHaveBeenCalled();
+      expect(managed.loadItems).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  },
+);
+
+it('reconciles effective notification sources on same-session reconnect', async () => {
+  const { section, snapshot, countFromConfiguration } = businessNotificationFixture();
+  const hiddenCount = vi.fn(async () => 1);
+  const hidden = { ...section, key: 'business.hidden', isVisible: () => false };
+  const unauthorized = { ...section, key: 'business.unauthorized' };
+  const request = vi.fn<HttpClient['request']>();
+  const settings = (title: string) => {
+    const effective = snapshot(title);
+    const setting = effective.business[section.key]!;
+    return {
+      ...effective,
+      business: {
+        ...effective.business,
+        [hidden.key]: setting,
+        [unauthorized.key]: { ...setting, countTarget: 'not-installed' },
+      },
+    };
+  };
+  hidden.configuration = {
+    counts: { pending: { loadCount: hiddenCount } },
+    displays: section.configuration!.displays,
+  };
+  request
+    .mockRejectedValueOnce(new AppError('Unavailable', { status: 503 }))
+    .mockResolvedValueOnce(settings('Recovered configuration'))
+    .mockResolvedValueOnce(settings('Updated elsewhere'));
+  const unmatchedArrivals = [hidden, unauthorized].map(({ key }) => ({
+    id: key,
+    code: 'arrived',
+    title: key,
+    content: 'This source is unavailable',
+    sectionKey: key,
+    dismissible: true,
+    actions: [],
+  }));
+  const wrapper = mount(AppWorkbenchShell, {
+    props: {
+      startup: startup(),
+      location: tabs[0]!.fullPath,
+      realtimeStatus: 'connected',
+      notificationConfigurationHttp: {
+        request: <T>(options: HttpRequestOptions) => request(options) as Promise<T>,
+      },
+      notificationSections: [section, hidden, unauthorized],
+      businessNotifications: {
+        notifications: unmatchedArrivals,
+        liveNotifications: unmatchedArrivals,
+        executeAction: vi.fn(),
+        dismiss: vi.fn(),
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('.notification-trigger-button').exists()).toBe(false);
+    await wrapper.setProps({ realtimeStatus: 'disconnected' });
+    await wrapper.setProps({ realtimeStatus: 'connected' });
+    await flushPromises();
+    expect(countFromConfiguration).toHaveBeenCalled();
+    const bell = wrapper.getComponent(WorkbenchNotifications);
+    expect(bell.props('sections').map(({ title }) => title)).toContain('Recovered configuration');
+    expect(bell.props('sections').map(({ key }) => key)).not.toContain(unauthorized.key);
+    expect(hiddenCount).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ realtimeStatus: 'disconnected' });
+    await wrapper.setProps({ realtimeStatus: 'connected' });
+    await flushPromises();
+    expect(bell.props('sections').map(({ title }) => title)).toContain('Updated elsewhere');
+    expect(wrapper.findAll('.notification-trigger-button')).toHaveLength(1);
+    expect(wrapper.find('.business-notification-panel').exists()).toBe(false);
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each(['replace', 'remove and restore', 'change session scope', 'expire'] as const)(
+  'keeps the current instant reminder actionable after an older request completes (%s)',
+  async (scenario) => {
+    const action = {
+      key: 'process',
+      kind: 'record' as const,
+      label: 'Process',
+      moduleAlias: 'business.device',
+      recordId: 'device',
+      actionCode: 'process',
+      arguments: { operation: 'first' },
+      dismissOnSuccess: true,
+    };
+    const original = {
+      id: 'reused',
+      code: 'process',
+      title: '原始提醒',
+      content: '原始内容',
+      dismissible: true,
+      actions: [action],
+      expiresAt: scenario === 'expire' ? new Date(Date.now() + 60_000).toISOString() : undefined,
+    };
+    const replacement = {
+      ...original,
+      title: '当前提醒',
+      actions:
+        scenario === 'replace'
+          ? [{ ...action, arguments: { operation: 'second' }, dismissOnSuccess: false }]
+          : [action],
+    };
+    let finishOld: (result: boolean) => void = () => {};
+    let finishNew: (result: boolean) => void = () => {};
+    const executeAction = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishOld = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishNew = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(true);
+    const dismiss = vi.fn();
+    const hostNotices = (notifications: (typeof original)[]) => ({
+      notifications,
+      liveNotifications: [],
+      executeAction,
+      dismiss,
+    });
+    const wrapper = mount(AppWorkbenchShell, {
+      attachTo: document.body,
+      props: {
+        startup: startup(),
+        location: tabs[0]!.fullPath,
+        businessNotifications: hostNotices([original]),
+      },
+      global: {
+        stubs: {
+          UiPopover: {
+            name: 'UiPopover',
+            props: ['open'],
+            emits: ['update:open'],
+            template: '<div><slot /><slot v-if="open" name="content" /></div>',
+          },
+        },
+      },
+    });
+    const open = async () => {
+      wrapper
+        .getComponent(WorkbenchNotifications)
+        .findComponent({ name: 'UiPopover' })
+        .vm.$emit('update:open', true);
+      await flushPromises();
+    };
+    const process = () => wrapper.findAll('button').find((button) => button.text() === 'Process')!;
+    try {
+      await open();
+      await process().trigger('click');
+      expect(process().attributes('disabled')).toBeDefined();
+      if (scenario === 'expire') {
+        vi.setSystemTime(Date.now() + 60_000);
+        finishOld(true);
+        await flushPromises();
+        expect(dismiss).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === 'remove and restore')
+        await wrapper.setProps({ businessNotifications: hostNotices([]) });
+      if (scenario === 'change session scope') await wrapper.setProps({ notificationScopeKey: 'other' });
+      await wrapper.setProps({ businessNotifications: hostNotices([replacement]) });
+      await open();
+      expect(wrapper.text()).toContain('当前提醒');
+      expect(process().attributes('disabled')).toBeUndefined();
+      await process().trigger('click');
+      finishOld(true);
+      await flushPromises();
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(process().attributes('disabled')).toBeDefined();
+      finishNew(false);
+      await flushPromises();
+      expect(process().attributes('disabled')).toBeUndefined();
+      await process().trigger('click');
+      await flushPromises();
+      expect(executeAction).toHaveBeenCalledTimes(3);
+      expect(process().attributes('disabled')).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+      wrapper.unmount();
+    }
+  },
+);

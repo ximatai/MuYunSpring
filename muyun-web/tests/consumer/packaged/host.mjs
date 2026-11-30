@@ -1,6 +1,7 @@
 // This entry is built by the independently installed business consumer's Vite.
 export { default as ExplorerConsumer } from './ExplorerConsumer.vue';
 export { default as TenantScopedOverviewExample } from './views/TenantScopedOverviewExample.vue';
+export { safetyAlertNotificationSection } from './safetyAlertNotificationSection';
 export { useRecordReadSession } from '@ximatai/muyun-web-app/record-read';
 export {
   useExternalLoginHost,
@@ -14,6 +15,7 @@ export {
   createAuthClient,
   createLoginContextClient,
   AppWorkbenchShell,
+  createWorkflowTodoNotificationSection,
   WorkbenchAccountCenter,
   confirmDiscardWorkspaceViewState,
   hasWorkspaceViewDiscardProtection,
@@ -51,6 +53,12 @@ export {
   UiError,
   UiButton,
   UiSearchInput,
+  RichTextEditor,
+  RichTextContent,
+  richTextFormat,
+  richTextExtendedFormat,
+  richTextDocumentFormat,
+  uploadRichTextImage,
   UiThemeProvider,
   UiDropdown,
   UiIcon,
@@ -72,6 +80,7 @@ export {
   storedAuthToken,
   useEffectiveAuthToken,
   subscribeAppDataChanges,
+  createBusinessNotificationSession,
   connectAppRealtime,
   disconnectAppRealtime,
 } from '@ximatai/muyun-web-app';

@@ -196,7 +196,7 @@ function headersOf(context: RequestContext, options: HttpRequestOptions) {
     Accept: 'application/json',
     ...context.headers,
   };
-  if (options.body !== undefined && !(options.body instanceof FormData)) {
+  if (options.body !== undefined && !(options.body instanceof FormData || options.body instanceof Blob)) {
     headers['Content-Type'] = 'application/json';
   }
   if (context.token) {
@@ -213,10 +213,10 @@ function headerValue(headers: Record<string, string> | undefined, name: string):
   return Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
 }
 
-/** Preserve multipart boundaries when a platform capability uploads browser files. */
+/** Preserve multipart boundaries and bytes when a platform capability uploads browser files. */
 function requestBody(body: unknown): BodyInit | undefined {
   if (body === undefined) return undefined;
-  return body instanceof FormData ? body : JSON.stringify(body);
+  return body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body);
 }
 
 async function appErrorFromResponse(response: Response) {

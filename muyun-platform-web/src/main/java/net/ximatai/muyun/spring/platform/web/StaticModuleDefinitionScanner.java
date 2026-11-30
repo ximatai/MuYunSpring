@@ -571,6 +571,11 @@ public class StaticModuleDefinitionScanner {
             LinkedHashMap<String, StaticModuleActionDefinition> merged = new LinkedHashMap<>();
             target.actions().forEach(action -> merged.put(action.actionCode(), action));
             LinkedHashMap<String, StaticModuleActionDefinition> declaredActions = new LinkedHashMap<>();
+            addMenuAction(declaredActions, beanClass);
+            var menu = declaredActions.remove(PlatformAction.MENU.code());
+            if (menu != null && !menu.equals(merged.get(PlatformAction.MENU.code()))) {
+                mergeDeclaredAction("@PlatformStaticActionDeclaration", target.moduleAlias(), beanClass, merged, menu);
+            }
             ReflectionUtils.doWithMethods(beanClass,
                     method -> { if (contentEndpointEnabled(method, target.capabilities())) addAnnotatedAction(declaredActions, method, java.util.Set.of()); });
             declaredActions.values().forEach(action -> mergeDeclaredAction("@PlatformStaticActionDeclaration",

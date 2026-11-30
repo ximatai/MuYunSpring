@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import WorkbenchGlobalTools from './WorkbenchGlobalTools.vue';
+import WorkbenchNotifications from './WorkbenchNotifications.vue';
+import BusinessNotificationPanel from '../platform-components/BusinessNotificationPanel.vue';
+import type { WorkbenchBusinessNotifications } from './workbenchBusinessNotifications';
+import type { NotificationSection } from './notificationSections';
+import { provideNotificationSourceConfiguration } from './notificationSourceConfiguration';
 import WorkbenchPageTitle from './WorkbenchPageTitle.vue';
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  onUnmounted,
+  ref,
+  shallowReactive,
+  shallowRef,
+  watch,
+} from 'vue';
 import { UiButton, UiEmpty, UiError, UiSpin, UiTabs, UiSidePanelHost } from '@muyun/vue-ui-antdv';
 import type {
   MenuNavigationTarget,
@@ -9,6 +24,8 @@ import type {
   MenuTab,
   PageDescriptor,
   WorkbenchStartupState,
+  WebBusinessNotification,
+  WebBusinessNotificationAction,
 } from '@muyun/web-contracts';
 import type { UiDropdownItem, UiTabItem } from '@muyun/vue-ui-antdv';
 import {
@@ -21,6 +38,14 @@ import {
   userPreferences,
   useLanguageContext,
   presentationLabel,
+  businessNotificationExpired,
+  createBusinessNotificationTimes,
+  isBusinessNotificationTime,
+  providePlatformTimeZoneContext,
+  usePlatformTimeZoneContext,
+  type NotificationSectionChangeHandler,
+  type RealtimeSubscription,
+  type HttpClient,
 } from '@muyun/web-core';
 import { createConfigurationCollaboration } from './configurationCollaboration';
 import { createConstructionPlanSession } from './constructionPlanSession';
@@ -61,6 +86,13 @@ const props = withDefaults(
     activeTabKey?: string;
     lockedTabKeys?: string[];
     realtimeStatus?: WorkbenchRealtimeStatus;
+    /** Enabled sections in display order for this host. */
+    notificationSections?: readonly NotificationSection[];
+    businessNotifications?: WorkbenchBusinessNotifications;
+    notificationConfigurationHttp?: HttpClient;
+    /** Host-owned epoch when the authentication changes without replacing startup.session. */
+    notificationScopeKey?: string | number | symbol;
+    subscribeNotificationSectionChanges?: (handler: NotificationSectionChangeHandler) => RealtimeSubscription;
     themeAppearance?: 'light' | 'dark';
     constructionPlanClient?: ConstructionPlanClient;
     assistantConversationClient?: AssistantConversationClient;
@@ -77,6 +109,10 @@ const props = withDefaults(
     activeTabKey: undefined,
     lockedTabKeys: () => [],
     realtimeStatus: 'unavailable',
+    notificationSections: () => [],
+    notificationConfigurationHttp: undefined,
+    notificationScopeKey: undefined,
+    subscribeNotificationSectionChanges: undefined,
     themeAppearance: 'light',
     accountMenuItems: () => [],
     managedAccountMenuItems: undefined,
@@ -85,6 +121,179 @@ const props = withDefaults(
     assistantWaitForPageReady: undefined,
   },
 );
+
+const hostTimeZone = usePlatformTimeZoneContext();
+providePlatformTimeZoneContext(
+  computed(() => props.startup?.session.currentUser.timeZone ?? hostTimeZone?.value),
+);
+
+const { displayed: displayedNotificationSections } = provideNotificationSourceConfiguration({
+  http: () => props.notificationConfigurationHttp,
+  sections: () => props.notificationSections,
+  session: () => props.startup?.session,
+  sessionScope: () => props.notificationScopeKey,
+  connected: () => props.realtimeStatus === 'connected',
+});
+
+const notificationCenter = ref<InstanceType<typeof WorkbenchNotifications>>();
+const noticeScope = computed(() => {
+  const session = props.startup?.session;
+  const user = session?.currentUser;
+  return [
+    session,
+    props.notificationScopeKey,
+    user?.userId,
+    user?.tenantId,
+    user?.organizationId,
+    user?.system,
+    user?.passwordChangeRequired,
+  ] as const;
+});
+const noticeScopeRevision = ref(0);
+const noticeTimes = createBusinessNotificationTimes();
+const noticeNow = ref(Date.now());
+type NoticeActionState = { signature: string; pending: boolean; completed: boolean };
+const noticeActionStates = ref(new Map<string, NoticeActionState>());
+onScopeDispose(() => noticeActionStates.value.clear());
+watch(
+  noticeScope,
+  () => {
+    noticeScopeRevision.value++;
+    noticeActionStates.value.clear();
+    noticeTimes.clear();
+  },
+  { flush: 'sync' },
+);
+
+watch(
+  () => props.businessNotifications?.notifications.map((notice) => notice.expiresAt),
+  (expiries, _, onCleanup) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      noticeNow.value = Date.now();
+      const future = (expiries ?? [])
+        .map((value) => Date.parse(value ?? ''))
+        .filter((expiry) => expiry > noticeNow.value);
+      if (future.length)
+        timer = setTimeout(tick, Math.min(2_147_483_647, Math.min(...future) - noticeNow.value));
+    };
+    tick();
+    onCleanup(() => clearTimeout(timer));
+  },
+  { immediate: true },
+);
+const currentNotices = computed(() => {
+  const user = props.startup?.session.currentUser;
+  return user && !user.passwordChangeRequired
+    ? (props.businessNotifications?.notifications ?? []).filter(
+        (notice) => !businessNotificationExpired(notice, noticeNow.value),
+      )
+    : [];
+});
+const displayNotices = shallowRef<WebBusinessNotification[]>([]);
+const liveNoticeIds = computed(
+  () => new Set(props.businessNotifications?.liveNotifications.map((notice) => notice.id)),
+);
+watch(
+  [currentNotices, liveNoticeIds, noticeScopeRevision],
+  ([notices, live]) => {
+    const receivedAt = new Date().toISOString();
+    displayNotices.value = notices.map((notice) =>
+      noticeTimes.record(
+        notice,
+        isBusinessNotificationTime(notice.receivedAt)
+          ? notice.receivedAt
+          : live.has(notice.id)
+            ? receivedAt
+            : undefined,
+      ),
+    );
+  },
+  { immediate: true },
+);
+const immediateNotices = computed(() =>
+  displayNotices.value.filter((notice) => !notice.sectionKey).reverse(),
+);
+const floatingNotices = computed(() => {
+  return displayNotices.value
+    .filter((notice) => {
+      if (!liveNoticeIds.value.has(notice.id)) return false;
+      if (!notice.sectionKey) return true;
+      const currentUser = props.startup?.session.currentUser;
+      const section = displayedNotificationSections.value.find(({ key }) => key === notice.sectionKey);
+      if (!section || !currentUser) return false;
+      try {
+        return section.isVisible?.({ currentUser, menus: props.startup?.menus ?? [], language }) ?? true;
+      } catch {
+        return false;
+      }
+    })
+    .map((notice) => {
+      const sectionKey = notice.sectionKey;
+      if (!sectionKey || notice.actions.length) return notice;
+      const action: WebBusinessNotificationAction = {
+        kind: 'navigate',
+        key: 'open-section',
+        label: language.t('platform.notification.arrival.open', '查看详情'),
+        moduleAlias: sectionKey,
+        dismissOnSuccess: false,
+      };
+      return { ...notice, actions: [action] };
+    });
+});
+
+function noticeActionSignature(notice: WebBusinessNotification) {
+  return JSON.stringify([notice.code, notice.sectionKey, notice.expiresAt, notice.actions]);
+}
+
+watch(
+  () => new Map(currentNotices.value.map((notice) => [notice.id, noticeActionSignature(notice)])),
+  (current) => {
+    for (const [id, state] of noticeActionStates.value) {
+      if (state.signature !== current.get(id)) noticeActionStates.value.delete(id);
+    }
+  },
+  { flush: 'sync' },
+);
+
+function isNoticeActionDisabled(notice: WebBusinessNotification, action: WebBusinessNotificationAction) {
+  const state = noticeActionStates.value.get(notice.id);
+  return Boolean(state && (state.pending || (action.kind === 'record' && state.completed)));
+}
+
+function dismissImmediateNotice(id: string) {
+  const notice = immediateNotices.value.find((item) => item.id === id);
+  if (notice?.dismissible) props.businessNotifications?.dismiss(id);
+}
+
+async function runNoticeAction(notice: WebBusinessNotification, action: WebBusinessNotificationAction) {
+  const center = props.businessNotifications;
+  const current = currentNotices.value.find((item) => item.id === notice.id);
+  if (!center || !current || businessNotificationExpired(current) || isNoticeActionDisabled(current, action))
+    return false;
+  if (!current.actions.length && current.sectionKey) {
+    return notificationCenter.value?.openSection(current.sectionKey) ?? false;
+  }
+  if (!current.actions.some((item) => JSON.stringify(item) === JSON.stringify(action))) return false;
+  const running =
+    noticeActionStates.value.get(notice.id) ??
+    shallowReactive({ signature: noticeActionSignature(current), pending: false, completed: false });
+  noticeActionStates.value.set(notice.id, running);
+  running.pending = true;
+  const isCurrent = () => noticeActionStates.value.get(notice.id) === running;
+  try {
+    const result = await center.executeAction(current, action);
+    if (!isCurrent() || result === false || businessNotificationExpired(current)) return false;
+    if (action.kind === 'record') running.completed = true;
+    if (action.dismissOnSuccess) props.businessNotifications?.dismiss(notice.id);
+    return true;
+  } finally {
+    if (isCurrent()) {
+      if (running.completed) running.pending = false;
+      else noticeActionStates.value.delete(notice.id);
+    }
+  }
+}
 
 const emit = defineEmits<{
   selectMenu: [menu: MenuRecord, target: MenuNavigationTarget];
@@ -612,6 +821,25 @@ onUnmounted(() => {
             @user-command="handleUserCommand"
             @account-menu-open="emit('accountMenuOpen')"
           >
+            <template
+              v-if="displayedNotificationSections.length || businessNotifications"
+              #notifications="{ focusAccountMenu }"
+            >
+              <WorkbenchNotifications
+                ref="notificationCenter"
+                :immediate-notifications="businessNotifications ? immediateNotices : undefined"
+                :run-notice-action="runNoticeAction"
+                :is-notice-action-disabled="isNoticeActionDisabled"
+                :session="startup?.session"
+                :scope-key="notificationScopeKey"
+                :menus="startup?.menus ?? []"
+                :sections="displayedNotificationSections"
+                :subscribe="subscribeNotificationSectionChanges"
+                :connected="realtimeStatus === 'connected'"
+                @dismiss-notice="dismissImmediateNotice"
+                @focus-fallback="focusAccountMenu"
+              />
+            </template>
             <template v-if="$slots['topbar-actions']" #topbar-actions="context">
               <slot name="topbar-actions" v-bind="context" />
             </template>
@@ -663,6 +891,14 @@ onUnmounted(() => {
         </section>
       </section>
     </main>
+    <BusinessNotificationPanel
+      v-if="businessNotifications"
+      :key="noticeScopeRevision"
+      workbench-center
+      :notifications="floatingNotices"
+      :execute-action="runNoticeAction"
+      @focus-fallback="notificationCenter?.focusTrigger()"
+    />
     <WorkbenchAssistantPanel
       v-if="assistantUsable"
       :open="assistantOpen"

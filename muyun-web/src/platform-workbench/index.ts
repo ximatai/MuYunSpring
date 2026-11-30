@@ -77,3 +77,17 @@ export type {
   WorkbenchAccountMenuOptions,
   WorkbenchAccountCommandGuard,
 } from './workbenchAccountMenu';
+
+export type {
+  NotificationSection,
+  NotificationSectionContext,
+  NotificationSectionCount,
+  NotificationSectionItem,
+  NotificationSectionPanelProps,
+  NotificationSectionRequest,
+} from './notificationSections';
+export { createAnnouncementNotificationSection } from './announcementNotificationSection';
+export { createRetainedReminderSection } from './retainedReminderSection';
+export { createWorkflowTodoNotificationSection } from './workflowTodoNotificationSection';
+
+export type { WorkbenchBusinessNotifications } from './workbenchBusinessNotifications';

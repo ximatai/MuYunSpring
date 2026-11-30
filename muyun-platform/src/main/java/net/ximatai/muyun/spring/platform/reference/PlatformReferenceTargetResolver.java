@@ -132,7 +132,7 @@ public final class PlatformReferenceTargetResolver implements ReferenceTargetRes
         if (type == null) return FormulaValueType.ANY;
         return switch (type) {
             case STRING -> FormulaValueType.STRING;
-            case TEXT -> FormulaValueType.TEXT;
+            case TEXT, RICH_TEXT -> FormulaValueType.TEXT;
             case INTEGER -> FormulaValueType.INTEGER;
             case LONG -> FormulaValueType.LONG;
             case BOOLEAN -> FormulaValueType.BOOLEAN;

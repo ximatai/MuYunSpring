@@ -75,6 +75,12 @@ public class RealtimeConnectionRegistry implements UserSessionPresenceLookup {
                 (key, entry) -> new ConnectionEntry(entry.principal(), entry.connectedAt(), clock.instant()));
     }
 
+    Map<String, CurrentUserPrincipal> sessionPrincipals() {
+        Map<String, CurrentUserPrincipal> snapshot = new HashMap<>();
+        connectionsByWebSocketSessionId.forEach((sessionId, entry) -> snapshot.put(sessionId, entry.principal()));
+        return snapshot;
+    }
+
     public List<CurrentUserPrincipal> principals() {
         return connectionsByWebSocketSessionId.values().stream()
                 .map(ConnectionEntry::principal)

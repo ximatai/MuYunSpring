@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { UiSwitch } from '@muyun/vue-ui-antdv';
+import RichTextContent from './RichTextContent.vue';
 import type { OptionItemDescriptor } from '@muyun/web-contracts';
+import { richTextDocumentFormat } from './richTextDocument';
+import { recordRichTextReader } from './recordRichTextImages';
 import type { ModuleContext } from '@muyun/web-core';
 import { useLanguageContext } from '@muyun/web-core';
 import RecordStatusTag from './RecordStatusTag.vue';
@@ -284,6 +287,18 @@ function groupEndsAt(index: number) {
               :relation="contentRelation"
               mode="view"
               :display-text="displayValue(field)"
+            />
+            <RichTextContent
+              v-else-if="
+                field.controlType === 'richText' && !hasCustomDisplayValue(field) && record[field.fieldName]
+              "
+              :body="String(record[field.fieldName])"
+              :body-format="richTextDocumentFormat(String(record[field.fieldName]))"
+              :read-image="
+                contentRelation
+                  ? undefined
+                  : recordRichTextReader(fileTransferContext ?? optionContext, record.id, field.fieldName)
+              "
             />
             <span v-else>{{ displayValue(field) }}</span>
           </dd>

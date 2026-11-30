@@ -11,11 +11,14 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import net.ximatai.muyun.spring.ability.TransactionScopeSupport;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Objects;
 
 /** Shared admission and ownership boundary for business file fields and record attachments. */
@@ -46,8 +49,8 @@ public class FileReferenceBindingService {
                                          String fieldName, String fileId, FileReferenceDefinition definition) {
         FileTransferClient client = clients.getIfAvailable();
         if (client == null) throw new PlatformException("file transfer client is not configured");
-        if (!TransactionScopeSupport.isTransactionActive()) {
-            throw new IllegalStateException("file reference binding requires an active transaction");
+        if (!TransactionScopeSupport.isTransactionActive() || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("file reference binding requires an active transaction with synchronization");
         }
         FileReferenceOwnership claim = new FileReferenceOwnership();
         claim.setId(required(fileId, "fileId"));
@@ -76,10 +79,35 @@ public class FileReferenceBindingService {
                     moduleAlias, recordId, fieldName, fileId, failure);
             throw failure;
         }
-        TransactionScopeSupport.afterCompletionOrNow(() -> {}, () ->
-                log.error("File reference was promoted but record save did not complete: moduleAlias={}, recordId={}, fieldName={}, fileId={}",
-                        moduleAlias, recordId, fieldName, fileId));
+        auditUncommittedPromotion(tenantId, moduleAlias, recordId, fieldName, fileId);
         return metadata;
+    }
+
+    private void auditUncommittedPromotion(String tenantId, String moduleAlias, String recordId, String fieldName,
+                                           String fileId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            private final HashSet<Object> laterSavepoints = new HashSet<>();
+            private boolean savepointRolledBack;
+
+            @Override
+            public void savepoint(Object savepoint) {
+                laterSavepoints.add(savepoint);
+            }
+
+            @Override
+            public void savepointRollback(Object savepoint) {
+                // Any savepoint predating promotion also encloses its database ownership claim.
+                savepointRolledBack |= !laterSavepoints.contains(savepoint);
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (!savepointRolledBack && status == STATUS_COMMITTED) return;
+                log.error("File reference was promoted but record save did not complete: tenantId={}, moduleAlias={}, "
+                                + "recordId={}, fieldName={}, fileId={}, savepointRolledBack={}, transactionStatus={}",
+                        tenantId, moduleAlias, recordId, fieldName, fileId, savepointRolledBack, status);
+            }
+        });
     }
 
     private PlatformException alreadyBound(String moduleAlias, String fieldName, String fileId, Throwable cause) {

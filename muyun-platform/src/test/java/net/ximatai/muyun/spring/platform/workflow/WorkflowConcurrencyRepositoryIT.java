@@ -5,8 +5,16 @@ import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.MutationTransactionOperator;
 import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
+import net.ximatai.muyun.spring.ability.TransactionScopeSupport;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.platform.notification.NotificationArrival;
+import net.ximatai.muyun.spring.platform.notification.NotificationSectionChanged;
+import net.ximatai.muyun.spring.platform.notification.NotificationSectionChanges;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotification;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotificationDelivery;
+import net.ximatai.muyun.spring.platform.notification.BusinessNotificationRecipients;
+import net.ximatai.muyun.spring.platform.notification.TransactionalBusinessNotificationService;
 import net.ximatai.muyun.spring.platform.support.PlatformPostgresIntegrationTest;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import org.junit.jupiter.api.*;
@@ -16,6 +24,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.*;
 import org.springframework.transaction.support.*;
 import javax.sql.DataSource;
@@ -25,12 +35,16 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
 
 @SpringBootTest(classes = WorkflowConcurrencyRepositoryIT.Host.class)
+@RecordApplicationEvents
 class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties) {
         properties.add("muyun.database.repository-schema-mode", () -> "ENSURE");
     }
     @Autowired WorkflowSubmitFacade submissions;
     @Autowired WorkflowTaskActionService actions;
+    @Autowired WorkflowInstanceActionService instanceActions;
+    @Autowired WorkflowRuntimeReadFacade reads;
+    @Autowired WorkflowDelegationDao delegations;
     @Autowired WorkflowDefinitionDao definitions;
     @Autowired WorkflowVersionDao versions;
     @Autowired WorkflowNodeDefinitionDao nodeDefinitions;
@@ -46,6 +60,10 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired DataSource dataSource;
     @Autowired WorkflowConcurrencyProbe pauses;
+    @Autowired ApplicationEvents applicationEvents;
+    @Autowired NotificationSectionChanges sectionChanges;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    BusinessNotificationDelivery notificationDelivery;
     private String module;
     private final String tenant = "concurrent-tenant";
 
@@ -268,6 +286,249 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
         }
     }
 
+    @Test void firstSubmissionAndCompletionRefreshTheAuthoritativeTenantStats() {
+        try (var scope = TenantContext.use(tenant)) {
+            assertThat(todoCount("one")).isZero();
+            var submitted = submissions.submit(WorkflowSubmitRequest.approval(module, "stats").withOperator("initiator"));
+            assertTodoChange("one", "two");
+            assertThat(todoCount("one")).isOne();
+            assertThat(todoCount("two")).isOne();
+            try (var foreign = TenantContext.use("another-tenant")) {
+                assertThat(todoCount("one")).isZero();
+            }
+            var task = submitted.draft().tasks().stream().filter(row -> "one".equals(row.getAssigneeId()))
+                    .findFirst().orElseThrow();
+            actions.approve(WorkflowTaskActionRequest.builder(task.getId(), "one").build());
+            assertTodoChange("one");
+            assertThat(todoCount("one")).isZero();
+            assertThat(todoCount("two")).isOne();
+        }
+    }
+
+    @Test void nestedRollbackKeepsEarliestCommittedChangeAndDiscardsTheLaterOne() {
+        try (var scope = TenantContext.use(tenant)) {
+            var submitted = submissions.submit(WorkflowSubmitRequest.approval(module, "savepoint").withOperator("initiator"));
+            applicationEvents.clear();
+            var first = submitted.draft().tasks().stream().filter(row -> "one".equals(row.getAssigneeId()))
+                    .findFirst().orElseThrow();
+            var second = submitted.draft().tasks().stream().filter(row -> "two".equals(row.getAssigneeId()))
+                    .findFirst().orElseThrow();
+            var nested = new TransactionTemplate(transactionManager);
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                actions.approve(WorkflowTaskActionRequest.builder(first.getId(), "one").build());
+                nested.executeWithoutResult(savepoint -> {
+                    actions.approve(WorkflowTaskActionRequest.builder(second.getId(), "two").build());
+                    savepoint.setRollbackOnly();
+                });
+                assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            });
+            assertTodoChange("one");
+            assertThat(todoCount("one")).isZero();
+            assertThat(todoCount("two")).isOne();
+        }
+    }
+
+    @Test void onlineReminderAndAfterCommitPluginDiscardCallbacksFromRolledBackSavepoints() {
+        var delivered = new ArrayList<String>();
+        var reminders = new TransactionalBusinessNotificationService(notification -> delivered.add(notification.id()));
+        var dispatcher = new WorkflowRuntimePluginDispatcher(List.of(new WorkflowRuntimePlugin() {
+            @Override public String pluginKey() { return "test.after-commit"; }
+            @Override public WorkflowRuntimePluginDispatchTiming dispatchTiming() {
+                return WorkflowRuntimePluginDispatchTiming.AFTER_COMMIT;
+            }
+            @Override public void handle(WorkflowRuntimePluginContext context) {
+                delivered.add("plugin-" + context.recordId());
+            }
+        }));
+        var transaction = new TransactionTemplate(transactionManager);
+        var nested = new TransactionTemplate(transactionManager);
+        nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        transaction.executeWithoutResult(status -> {
+            publishReminderAndPlugin(reminders, dispatcher, "outer");
+            nested.executeWithoutResult(inner -> {
+                publishReminderAndPlugin(reminders, dispatcher, "rolled-back");
+                inner.setRollbackOnly();
+            });
+            nested.executeWithoutResult(inner -> publishReminderAndPlugin(reminders, dispatcher, "retained"));
+            assertThat(delivered).isEmpty();
+        });
+        assertThat(delivered).containsExactly("outer", "plugin-outer", "retained", "plugin-retained");
+        delivered.clear();
+
+        transaction.executeWithoutResult(status -> {
+            nested.executeWithoutResult(inner -> publishReminderAndPlugin(reminders, dispatcher, "discarded"));
+            status.setRollbackOnly();
+        });
+        assertThat(delivered).isEmpty();
+
+        publishReminderAndPlugin(reminders, dispatcher, "immediate");
+        assertThat(delivered).containsExactly("immediate", "plugin-immediate");
+    }
+
+    private void publishReminderAndPlugin(TransactionalBusinessNotificationService reminders,
+                                          WorkflowRuntimePluginDispatcher dispatcher, String id) {
+        reminders.publish(new BusinessNotification(id, "test.reminder", id, null, id, true,
+                BusinessNotificationRecipients.none(), List.of()));
+        dispatcher.dispatch(new WorkflowRuntimePluginContext(WorkflowRuntimePluginEventType.AFTER_APPROVE, "approve",
+                module, id, null, null, null, null, null, null, null, null, null, null, null));
+    }
+
+    @Test void committedSectionsStillDeliverWhenAnEarlierLegacyAfterCommitCallbackThrows() {
+        var tx = new TransactionTemplate(transactionManager);
+        var nested = new TransactionTemplate(transactionManager);
+        nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        var arrival = new NotificationArrival("event-1", "test.arrival", "Arrived", "Open the source", null, null);
+        var failure = new IllegalArgumentException("legacy callback failure");
+        try (var ignored = TenantContext.use(tenant)) {
+            tx.executeWithoutResult(status -> {
+                sectionChanges.arrived("test.section", Set.of("discarded"), Set.of("discarded"), arrival);
+                status.setRollbackOnly();
+            });
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            org.mockito.Mockito.verifyNoInteractions(notificationDelivery);
+
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+                TransactionScopeSupport.afterCommitOrNow(() -> { throw failure; });
+                sectionChanges.arrived("test.section", Set.of("a"), Set.of("a"), arrival);
+                nested.executeWithoutResult(savepoint -> {
+                    sectionChanges.arrived("test.section", Set.of("discarded"), Set.of("discarded"), arrival);
+                    savepoint.setRollbackOnly();
+                });
+            })).isInstanceOf(TransactionScopeSupport.AfterCommitActionException.class)
+                    .hasCause(failure);
+        }
+        assertThat(applicationEvents.stream(NotificationSectionChanged.class)).containsExactly(
+                new NotificationSectionChanged(tenant, "test.section", Set.of("a")));
+        var card = org.mockito.ArgumentCaptor.forClass(BusinessNotification.class);
+        org.mockito.Mockito.verify(notificationDelivery).deliverInTenant(
+                org.mockito.ArgumentMatchers.eq(tenant), card.capture());
+        assertThat(card.getValue().recipients().userIds()).containsExactly("a");
+    }
+
+    @Test void mergesRecipientsForOneCommittedArrivalAndDropsNestedRolledBackEntries() {
+        var tx = new TransactionTemplate(transactionManager);
+        var nested = new TransactionTemplate(transactionManager);
+        nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        var arrival = new NotificationArrival("event-1", "test.arrival", "Arrived", "Open the source", null, null);
+        try (var ignored = TenantContext.use(tenant)) {
+            tx.executeWithoutResult(outer -> {
+                sectionChanges.arrived("test.section", Set.of("a"), List.of("a", "a"), arrival);
+                nested.executeWithoutResult(savepoint -> {
+                    sectionChanges.arrived("test.section", Set.of("discarded"), Set.of("discarded"), arrival);
+                    savepoint.setRollbackOnly();
+                });
+                sectionChanges.arrived("test.section", Set.of("a", "b"), Set.of("a", "b"), arrival);
+                org.mockito.Mockito.verifyNoInteractions(notificationDelivery);
+            });
+        }
+        var card = org.mockito.ArgumentCaptor.forClass(BusinessNotification.class);
+        org.mockito.Mockito.verify(notificationDelivery).deliverInTenant(
+                org.mockito.ArgumentMatchers.eq(tenant), card.capture());
+        assertThat(card.getValue().recipients().userIds()).containsExactlyInAnyOrder("a", "b");
+        assertThat(applicationEvents.stream(NotificationSectionChanged.class)).containsExactly(
+                new NotificationSectionChanged(tenant, "test.section", Set.of("a", "b")));
+    }
+
+    @Test void sectionBatchKeepsTenantAndSectionRecipientsSeparate() {
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            try (var scope = TenantContext.use(tenant)) {
+                sectionChanges.changed("section", List.of("one", "two"));
+                sectionChanges.changed("section", List.of("two", "three"));
+                sectionChanges.changed("another", List.of("four"));
+            }
+            try (var scope = TenantContext.use("other-tenant")) {
+                sectionChanges.changed("section", List.of("five"));
+            }
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+        });
+        assertThat(applicationEvents.stream(NotificationSectionChanged.class)).containsExactlyInAnyOrder(
+                new NotificationSectionChanged(tenant, "section", Set.of("one", "two", "three")),
+                new NotificationSectionChanged(tenant, "another", Set.of("four")),
+                new NotificationSectionChanged("other-tenant", "section", Set.of("five")));
+    }
+
+    @Test void tasksCreatedAndCompletedWithinOneTransactionNeverEnterTheCommittedQuery() {
+        try (var scope = TenantContext.use(tenant)) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                var submitted = submissions.submit(WorkflowSubmitRequest.approval(module, "net-zero").withOperator("initiator"));
+                for (var task : submitted.draft().tasks()) {
+                    actions.approve(WorkflowTaskActionRequest.builder(task.getId(), task.getAssigneeId()).build());
+                }
+            });
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            assertThat(todoCount("one")).isZero();
+            assertThat(todoCount("two")).isZero();
+        }
+    }
+
+    @Test void terminateAndArchiveMergeRevokedAssigneesIntoOneSectionChange() {
+        try (var scope = TenantContext.use(tenant)) {
+            var terminated = submissions.submit(WorkflowSubmitRequest.approval(module, "terminated").withOperator("initiator"));
+            var archived = submissions.submit(WorkflowSubmitRequest.approval(module, "archived").withOperator("initiator"));
+            applicationEvents.clear();
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                instanceActions.terminate(WorkflowInstanceActionRequest.terminate(terminated.instance().getId(),
+                        "initiator", "stop"));
+                instanceActions.revoke(WorkflowInstanceActionRequest.revoke(archived.instance().getId(),
+                        "initiator", "recall"));
+                assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            });
+            assertTodoChange("one", "two");
+            assertThat(instances.findById(archived.instance().getId())).isNull();
+            assertThat(instances.findById(terminated.instance().getId()).getInstanceStatus())
+                    .isEqualTo(WorkflowInstanceStatus.TERMINATED);
+            assertThat(todoCount("one")).isZero();
+            assertThat(todoCount("two")).isZero();
+        }
+    }
+
+    @Test void retainedDelegateCompletionNoticeDoesNotRefreshThePrincipalsTodo() {
+        try (var scope = TenantContext.use(tenant)) {
+            installDelegation(false);
+            var submitted = submissions.submit(WorkflowSubmitRequest.approval(module, "notice").withOperator("initiator"));
+            assertTodoChange("delegate", "two");
+            var task = submitted.draft().tasks().stream().filter(row -> "delegate".equals(row.getAssigneeId()))
+                    .findFirst().orElseThrow();
+            actions.approve(WorkflowTaskActionRequest.builder(task.getId(), "delegate").build());
+            assertTodoChange("delegate");
+            assertThat(tasks.query(Criteria.of().eq("instanceId", submitted.instance().getId())
+                    .eq("taskKind", WorkflowTaskKind.NOTICE), PageRequest.of(1, 10)))
+                    .singleElement().satisfies(notice -> assertThat(notice.getAssigneeId()).isEqualTo("one"));
+            assertThat(todoCount("one")).isZero();
+        }
+    }
+
+    private long todoCount(String userId) {
+        var query = new WorkflowWorkbenchQueryRequest(module, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, List.of());
+        return reads.workbenchStats("TODO", userId, query).items().stream()
+                .filter(item -> item.code().equals("ALL")).findFirst().orElseThrow().count();
+    }
+
+    private void assertTodoChange(String... users) {
+        assertThat(applicationEvents.stream(NotificationSectionChanged.class)).singleElement().satisfies(change -> {
+            assertThat(change.tenantId()).isEqualTo(tenant);
+            assertThat(change.sectionKey()).isEqualTo("iam.workflow_workbench.todo");
+            assertThat(change.userIds()).containsExactlyInAnyOrder(users);
+        });
+        applicationEvents.clear();
+    }
+
+    private void installDelegation(boolean shared) {
+        var delegation = new WorkflowDelegation();
+        delegation.setTitle("Transfer scope");
+        delegation.setPrincipalUserId("one");
+        delegation.setDelegateUserId("delegate");
+        delegation.setPrincipalCanProcess(shared);
+        delegation.setModuleScopeType(WorkflowDelegationScopeType.INCLUDE);
+        delegation.setModuleAliases(Set.of(module));
+        delegation.setEnabled(true);
+        EntityLifecycle.prepareInsert(delegation, Instant.now());
+        delegations.insert(delegation);
+    }
+
     @Test void anyConvergenceCancelsPersistedTodoEvenWhenSiblingNodeHasAlreadyBeenSkipped() {
         try (var context = TenantContext.use(tenant)) {
             var submitted = nestedAnyFixture(false);
@@ -292,6 +553,7 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
         try (var context = TenantContext.use(tenant)) {
             var submitted = nestedAnyFixture(true);
             var id = submitted.instance().getId();
+            applicationEvents.clear();
             var outerTask = taskFor(id, "outerRight");
             var innerLoser = taskFor(id, "innerRight");
             var winner = taskFor(id, "innerLeft");
@@ -300,6 +562,7 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
             assertThat(tasks.findById(outerTask.getId()).getTaskStatus()).isEqualTo(WorkflowTaskStatus.TODO);
             var afterJoin = taskFor(id, "afterInner");
             assertThat(afterJoin.getTaskStatus()).isEqualTo(WorkflowTaskStatus.TODO);
+            assertTodoChange(winner.getAssigneeId(), innerLoser.getAssigneeId(), afterJoin.getAssigneeId());
             assertThat(instances.findById(id).getInstanceStatus()).isEqualTo(WorkflowInstanceStatus.RUNNING);
             actions.approve(WorkflowTaskActionRequest.builder(afterJoin.getId(), afterJoin.getAssigneeId()).build());
             assertThat(tasks.findById(outerTask.getId()).getTaskStatus()).isEqualTo(WorkflowTaskStatus.TODO);
@@ -307,6 +570,73 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
             actions.approve(WorkflowTaskActionRequest.builder(outerTask.getId(), outerTask.getAssigneeId()).build());
             assertThat(instances.findById(id).getInstanceStatus()).isEqualTo(WorkflowInstanceStatus.COMPLETED);
             assertThat(tasks.query(Criteria.of().eq("instanceId", id).eq("taskStatus", WorkflowTaskStatus.TODO), PageRequest.of(1, 20))).isEmpty();
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void transferInvalidatesOldAndNewAssigneesAndOnlyAnEligibleDelegationPrincipalAfterCommit(boolean shared) {
+        try (var context = TenantContext.use(tenant)) {
+            installDelegation(shared);
+            var submitted = submissions.submit(WorkflowSubmitRequest.approval(module, "transfer").withOperator("initiator"));
+            assertTodoChange(shared ? new String[]{"one", "delegate", "two"} : new String[]{"delegate", "two"});
+            var arrivals = org.mockito.ArgumentCaptor.<List<BusinessNotification>>captor();
+            org.mockito.Mockito.verify(notificationDelivery)
+                    .deliverBatchInTenant(org.mockito.ArgumentMatchers.eq(tenant), arrivals.capture());
+            assertThat(arrivals.getValue()).hasSize(2).allSatisfy(card ->
+                    assertThat(card.sectionKey()).isEqualTo("iam.workflow_workbench.todo"));
+            org.mockito.Mockito.clearInvocations(notificationDelivery);
+            var source = submitted.draft().tasks().stream().filter(task -> "delegate".equals(task.getAssigneeId()))
+                    .findFirst().orElseThrow();
+            var assignments = new WorkflowTaskAssignmentPolicyService();
+            assertThat(assignments.canSeeTodo(tasks.findById(source.getId()), "one")).isEqualTo(shared);
+            var transfer = WorkflowTaskActionRequest.builder(source.getId(), "delegate")
+                    .targetAssigneeId("new-assignee").build();
+            var transaction = new TransactionTemplate(transactionManager);
+            transaction.executeWithoutResult(status -> {
+                actions.transfer(transfer);
+                assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+                status.setRollbackOnly();
+            });
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            assertThat(tasks.findById(source.getId()).getTaskStatus()).isEqualTo(WorkflowTaskStatus.TODO);
+
+            var nested = new TransactionTemplate(transactionManager);
+            nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            transaction.executeWithoutResult(status -> nested.executeWithoutResult(savepoint -> {
+                actions.transfer(transfer);
+                savepoint.setRollbackOnly();
+            }));
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+            assertThat(tasks.findById(source.getId()).getTaskStatus()).isEqualTo(WorkflowTaskStatus.TODO);
+
+            org.mockito.Mockito.verifyNoInteractions(notificationDelivery);
+            var result = transaction.execute(status -> {
+                var transferred = actions.transfer(transfer);
+                assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
+                return transferred;
+            });
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).singleElement().satisfies(change -> {
+                assertThat(change.tenantId()).isEqualTo(tenant);
+                assertThat(change.sectionKey()).isEqualTo("iam.workflow_workbench.todo");
+                assertThat(change.userIds()).isEqualTo(shared
+                        ? Set.of("delegate", "new-assignee", "one") : Set.of("delegate", "new-assignee"));
+            });
+            var transferArrival = org.mockito.ArgumentCaptor.forClass(BusinessNotification.class);
+            org.mockito.Mockito.verify(notificationDelivery).deliverInTenant(
+                    org.mockito.ArgumentMatchers.eq(tenant), transferArrival.capture());
+            assertThat(transferArrival.getValue().id()).endsWith(":" + result.createdTask().getId());
+            assertThat(transferArrival.getValue().recipients().userIds()).containsExactly("new-assignee");
+            var current = tasks.findById(result.createdTask().getId());
+            assertThat(assignments.canSeeTodo(tasks.findById(source.getId()), "delegate")).isFalse();
+            assertThat(assignments.canSeeTodo(current, "new-assignee")).isTrue();
+            assertThat(assignments.canSeeTodo(current, "one")).isFalse();
+
+            applicationEvents.clear();
+            actions.transfer(WorkflowTaskActionRequest.builder(current.getId(), "new-assignee")
+                    .targetAssigneeId("next-assignee").build());
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).singleElement().satisfies(change ->
+                    assertThat(change.userIds()).containsExactlyInAnyOrder("new-assignee", "next-assignee"));
         }
     }
 
@@ -503,6 +833,7 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
             }
             String source = beforeSelector ? "upstream" : "left", target = beforeSelector ? "first" : "join";
             var current = taskFor(id, source);
+            applicationEvents.clear();
             var created = actions.addSign(WorkflowTaskActionRequest.addSign(current.getId(), source,
                     addSignSegment("old-inserted", source, target, "old-operator"), "增加复核"));
             assertThat(created.addSignEditMode()).isEqualTo(WorkflowAddSignEditMode.CREATE);
@@ -515,7 +846,9 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
                     .extracting(WorkflowRouteInstance::getRouteKey).containsExactlyInAnyOrder("new-inserted-entry", "new-inserted-exit");
             assertThat(nodeRuns.query(Criteria.of().eq("instanceId", id).eq("nodeKey", "branch"), PageRequest.of(1, 1)).getFirst().getSelectorNodeKey())
                     .isEqualTo("first");
+            assertThat(applicationEvents.stream(NotificationSectionChanged.class)).isEmpty();
             actions.approve(WorkflowTaskActionRequest.builder(current.getId(), source).build());
+            assertTodoChange(source, "new-operator");
             var extra = taskFor(id, "new-inserted");
             assertThat(extra.getAssigneeId()).isEqualTo("new-operator");
             actions.approve(WorkflowTaskActionRequest.builder(extra.getId(), "new-operator").build());
@@ -755,6 +1088,7 @@ class WorkflowConcurrencyRepositoryIT extends PlatformPostgresIntegrationTest {
     }
 
     @SpringBootConfiguration
-    @Import({WorkflowRepositoryTestConfiguration.class, WorkflowConcurrencyProbe.Configuration.class})
+    @Import({WorkflowRepositoryTestConfiguration.class, WorkflowConcurrencyProbe.Configuration.class,
+            WorkflowInstanceActionService.class, WorkflowRuntimeReadFacade.class, WorkflowTaskActionAvailabilityService.class})
     static class Host {}
 }

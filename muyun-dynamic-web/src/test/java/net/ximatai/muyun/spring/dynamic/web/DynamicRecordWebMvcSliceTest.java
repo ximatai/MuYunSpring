@@ -91,6 +91,9 @@ class DynamicRecordWebMvcSliceTest {
     private net.ximatai.muyun.spring.platform.permission.RecordPermissionService recordPermissions;
 
     @MockitoBean
+    private net.ximatai.muyun.spring.platform.attachment.RichTextImageService richTextImages;
+
+    @MockitoBean
     private DynamicRecordService recordService;
 
     @MockitoBean
@@ -132,6 +135,18 @@ class DynamicRecordWebMvcSliceTest {
     @AfterEach
     void resetReferenceResolver() {
         PlatformAbilityRuntime.resetReferenceTargetResolver();
+    }
+
+    @Test
+    void richTextUploadCannotTargetAnOrdinaryField() throws Exception {
+        when(recordService.mainEntityAlias(MODULE)).thenReturn(ENTITY);
+        when(recordService.newRecord(MODULE, ENTITY)).thenReturn(new DynamicRecord(entity()));
+
+        mvc.perform(post("/{moduleAlias}/rich-text-images/drafts/{id}/code", MODULE, "contract-1")
+                        .contentType("application/octet-stream").content(new byte[] {1}))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(richTextImages);
     }
 
     @Test

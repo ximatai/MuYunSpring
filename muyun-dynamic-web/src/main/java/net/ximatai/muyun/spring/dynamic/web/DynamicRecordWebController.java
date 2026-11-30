@@ -105,8 +105,12 @@ import net.ximatai.muyun.spring.dynamic.descriptor.DynamicRelationDescriptor;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityActionCategory;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityActionLevel;
 import net.ximatai.muyun.spring.dynamic.metadata.FieldDefinition;
-import net.ximatai.muyun.spring.dynamic.metadata.FieldType;
 import net.ximatai.muyun.spring.common.security.FieldOutputContext;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
+import net.ximatai.muyun.spring.dynamic.metadata.FieldType;
+import net.ximatai.muyun.spring.platform.attachment.RichTextImageService;
+import net.ximatai.muyun.spring.platform.web.RichTextImageResponse;
+import org.springframework.http.ResponseEntity;
 import net.ximatai.muyun.spring.dynamic.openapi.DynamicOpenApiGenerator;
 import net.ximatai.muyun.spring.common.openapi.OpenApi31Projector;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicActionExecutionRequest;
@@ -136,6 +140,7 @@ import net.ximatai.muyun.spring.platform.ui.PlatformUiSet;
 import net.ximatai.muyun.spring.platform.ui.PlatformUiSetType;
 import net.ximatai.muyun.spring.platform.deletion.RecycleBinFacade;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -147,6 +152,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.ArrayList;
@@ -830,6 +836,79 @@ public class DynamicRecordWebController implements
                 return saved;
             });
         });
+    }
+
+    @Autowired
+    private RichTextImageService richTextImages;
+
+    @PostMapping(value = "/rich-text-images/drafts/{id}/{fieldName}", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @ActionEndpoint(PlatformAction.CREATE)
+    @CompiledRecordScope(CompiledRecordScope.Kind.SAVE)
+    public Map<String, String> uploadNewRichTextImage(@PathVariable String id, @PathVariable String fieldName,
+                                                      InputStream stream) {
+        return webScope(() -> Map.of("id", richTextImages.upload(createImageDraft(id, fieldName), stream)));
+    }
+
+    @PostMapping(value = "/update/{id}/rich-text-images/{fieldName}", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @ActionEndpoint(PlatformAction.UPDATE)
+    @CompiledRecordScope(CompiledRecordScope.Kind.SAVE)
+    public Map<String, String> uploadUpdateRichTextImage(@PathVariable String id, @PathVariable String fieldName,
+                                                         InputStream stream) {
+        return webScope(() -> Map.of("id", richTextImages.upload(updateImageDraft(id, fieldName), stream)));
+    }
+
+    @GetMapping("/rich-text-images/drafts/{id}/{fieldName}/{fileId}")
+    @ActionEndpoint(PlatformAction.CREATE)
+    @CompiledRecordScope(CompiledRecordScope.Kind.SAVE)
+    public ResponseEntity<byte[]> pendingNewRichTextImage(@PathVariable String id, @PathVariable String fieldName,
+                                                          @PathVariable String fileId) {
+        return webScope(() -> RichTextImageResponse.from(richTextImages.readPending(createImageDraft(id, fieldName), fileId)));
+    }
+
+    @GetMapping("/update/{id}/rich-text-images/{fieldName}/{fileId}")
+    @ActionEndpoint(PlatformAction.UPDATE)
+    @CompiledRecordScope(CompiledRecordScope.Kind.SAVE)
+    public ResponseEntity<byte[]> pendingUpdateRichTextImage(@PathVariable String id, @PathVariable String fieldName,
+                                                             @PathVariable String fileId) {
+        return webScope(() -> RichTextImageResponse.from(richTextImages.readPending(updateImageDraft(id, fieldName), fileId)));
+    }
+
+    private RichTextImageService.Target createImageDraft(String id, String fieldName) {
+        var target = richTextImageTarget(id, fieldName);
+        if (service().getDao().existsById(id)) throw new PlatformAccessDeniedException("Rich text draft is unavailable");
+        return target;
+    }
+
+    private RichTextImageService.Target updateImageDraft(String id, String fieldName) {
+        var target = richTextImageTarget(id, fieldName);
+        recordService.requireUpdateTarget(target.moduleAlias(), target.relationCode(), id,
+                actionPolicy(PlatformAction.UPDATE), record -> requireRecordScope(record, PlatformAction.UPDATE));
+        return target;
+    }
+
+    @GetMapping("/view/{id}/rich-text-images/{fieldName}/{fileId}")
+    @ActionEndpoint(PlatformAction.VIEW)
+    @CompiledRecordScope
+    public ResponseEntity<byte[]> attachedRichTextImage(@PathVariable String id, @PathVariable String fieldName,
+                                                        @PathVariable String fileId) {
+        return webScope(() -> {
+            var record = RecordReadSupport.requireVisible(webScopeName(), id, selectForAction(PlatformAction.VIEW, id));
+            requireRecordScope(record);
+            requireDataScopeRecord(PlatformAction.VIEW, id);
+            var visible = WebOutputSupport.record(service(), record, FieldOutputContext.VIEW);
+            return RichTextImageResponse.from(richTextImages.readBound(record.getTenantId(), richTextImageTarget(id, fieldName),
+                    visible.outputValues(FieldOutputContext.VIEW).get(fieldName), fileId));
+        });
+    }
+
+    private RichTextImageService.Target richTextImageTarget(String id, String fieldName) {
+        String moduleAlias = DynamicWebRequest.moduleAlias();
+        var main = recordService.newRecord(moduleAlias, mainEntityAlias(moduleAlias));
+        if (main.getEntity().fields().stream().noneMatch(field -> field.isPhysical()
+                && field.type() == FieldType.RICH_TEXT && field.code().equals(fieldName))) {
+            throw new PlatformAccessDeniedException("Field is not a rich text image field");
+        }
+        return new RichTextImageService.Target(moduleAlias, main.getEntity().alias(), id, fieldName);
     }
 
     @PostMapping("/view/{id}/attachments/query")

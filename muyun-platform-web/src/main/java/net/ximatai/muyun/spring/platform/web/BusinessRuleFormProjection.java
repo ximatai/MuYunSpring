@@ -514,7 +514,7 @@ final class BusinessRuleFormProjection {
         if (valueType == null) return FormulaValueType.ANY;
         return switch (valueType) {
             case STRING -> FormulaValueType.STRING;
-            case TEXT -> FormulaValueType.TEXT;
+            case TEXT, RICH_TEXT -> FormulaValueType.TEXT;
             case INTEGER -> FormulaValueType.INTEGER;
             case LONG -> FormulaValueType.LONG;
             case BOOLEAN -> FormulaValueType.BOOLEAN;

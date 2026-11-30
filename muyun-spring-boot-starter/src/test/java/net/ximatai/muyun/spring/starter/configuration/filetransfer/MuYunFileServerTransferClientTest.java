@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.starter.configuration.filetransfer;
 
+import com.sun.net.httpserver.HttpServer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
@@ -11,9 +12,16 @@ import org.springframework.http.HttpMethod;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -22,6 +30,58 @@ class MuYunFileServerTransferClientTest {
     @AfterEach
     void clearCurrentUser() {
         CurrentUserContext.clear();
+    }
+
+    @Test
+    void boundedImageDownloadStopsAnOversizedBodyAndTimesOutAfterHeaders() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var stall = new AtomicBoolean();
+        var sentFirstBodyByte = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        server.createContext("/api/v1/public/files/file", exchange -> {
+            byte[] data = """
+                    {"data":{"id":"file","temporary":false,"mimeType":"image/png","sizeBytes":2}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.createContext("/api/v1/public/files/file/download", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            try (var body = exchange.getResponseBody()) {
+                if (!stall.get()) {
+                    body.write(new byte[] {1, 2, 3});
+                } else {
+                    body.write(1);
+                    body.flush();
+                    sentFirstBodyByte.countDown();
+                    try {
+                        resume.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        });
+        server.start();
+        try (var user = CurrentUserContext.use(CurrentUser.tenantUser("u", "u", "tenant"))) {
+            var properties = new MuYunFileServerTransferProperties();
+            properties.setBaseUrl(URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+            properties.setIssuer("test");
+            properties.setSecret("server-secret");
+            var mapper = new ObjectMapper();
+            var access = new MuYunFileServerTransferAccessService(properties, mapper);
+            var client = new MuYunFileServerTransferClient(access, RestClient.create(), mapper, Duration.ofSeconds(2));
+            assertThatThrownBy(() -> client.readContent("file", 5)).hasMessage("file server download request failed").hasNoCause();
+            stall.set(true);
+            long start = System.nanoTime();
+            assertThatThrownBy(() -> client.readContent("file", 5)).hasMessage("file server download request timed out").hasNoCause();
+            assertThat(sentFirstBodyByte.getCount()).isZero();
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+        } finally {
+            resume.countDown();
+            server.stop(0);
+        }
     }
 
     @Test
@@ -242,12 +302,36 @@ class MuYunFileServerTransferClientTest {
         String fileId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
         server.expect(requestTo(org.hamcrest.Matchers.containsString("/" + fileId + "?access_token=")))
                 .andExpect(method(HttpMethod.DELETE))
-                .andRespond(withSuccess("{\"data\":{\"fileId\":\"" + fileId + "\",\"status\":\"DELETED\"}}",
+                .andRespond(withSuccess("{\"data\":{\"id\":\"" + fileId + "\",\"status\":\"DELETED\"}}",
                         org.springframework.http.MediaType.APPLICATION_JSON));
 
         try (CurrentUserContext.Scope ignored = CurrentUserContext.use(
                 CurrentUser.tenantUser("user-1", "operator", "tenant-a"))) {
             client.delete(fileId);
+        }
+        server.verify();
+    }
+
+    @Test
+    void refusesDeleteReceiptsWithoutTheRequestedIdAndDeletedStatus() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        FileTransferClient client = new MuYunFileServerTransferClient(accessService(), builder.build(), new ObjectMapper());
+        String fileId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        var wrongReceipts = java.util.List.of(
+                "{\"data\":{\"id\":\"different-file\",\"status\":\"DELETED\"}}",
+                "{\"data\":{\"id\":\"" + fileId + "\",\"status\":\"ACTIVE\"}}",
+                "{\"data\":{\"fileId\":\"" + fileId + "\",\"status\":\"DELETED\"}}");
+        try (var ignored = CurrentUserContext.use(CurrentUser.tenantUser("user-1", "operator", "tenant-a"))) {
+            for (String receipt : wrongReceipts) {
+                server.expect(requestTo(org.hamcrest.Matchers.containsString("/" + fileId + "?access_token=")))
+                        .andExpect(method(HttpMethod.DELETE))
+                        .andRespond(withSuccess(receipt, org.springframework.http.MediaType.APPLICATION_JSON));
+            }
+            for (String receipt : wrongReceipts) {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.delete(fileId))
+                        .hasMessageContaining("delete response does not confirm requested file");
+            }
         }
         server.verify();
     }

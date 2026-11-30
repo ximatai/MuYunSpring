@@ -1030,7 +1030,7 @@ public class DynamicEntityService implements
                                     && field.type() != net.ximatai.muyun.spring.dynamic.metadata.FieldType.JSON)
                             .map(field -> switch (field.type()) {
                                 case STRING -> net.ximatai.muyun.spring.common.formula.FormulaValueType.STRING;
-                                case TEXT -> net.ximatai.muyun.spring.common.formula.FormulaValueType.TEXT;
+                                case TEXT, RICH_TEXT -> net.ximatai.muyun.spring.common.formula.FormulaValueType.TEXT;
                                 case INTEGER -> net.ximatai.muyun.spring.common.formula.FormulaValueType.INTEGER;
                                 case LONG -> net.ximatai.muyun.spring.common.formula.FormulaValueType.LONG;
                                 case BOOLEAN -> net.ximatai.muyun.spring.common.formula.FormulaValueType.BOOLEAN;

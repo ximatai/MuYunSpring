@@ -25,6 +25,7 @@ public class WorkflowInstanceActionService {
     private final WorkflowNodeInstanceDao nodeDao;
     private final WorkflowRouteInstanceDao routeDao;
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowEventWriter eventWriter;
     private final WorkflowRuntimeEventFactory eventFactory;
     private final WorkflowArchiveService archiveService;
@@ -36,11 +37,12 @@ public class WorkflowInstanceActionService {
                                          WorkflowNodeInstanceDao nodeDao,
                                          WorkflowRouteInstanceDao routeDao,
                                          WorkflowTaskDao taskDao,
+                                         WorkflowTaskWriter taskWriter,
                                          WorkflowEventWriter eventWriter,
                                          WorkflowRuntimeEventFactory eventFactory,
                                          WorkflowArchiveService archiveService,
                                          Optional<WorkflowApprovalSummaryWriter> approvalSummaryWriter) {
-        this(instanceDao, nodeDao, routeDao, taskDao, eventWriter, eventFactory, archiveService, new WorkflowActionPolicyService(),
+        this(instanceDao, nodeDao, routeDao, taskDao, taskWriter, eventWriter, eventFactory, archiveService, new WorkflowActionPolicyService(),
                 approvalSummaryWriter, null);
     }
 
@@ -48,12 +50,13 @@ public class WorkflowInstanceActionService {
                                          WorkflowNodeInstanceDao nodeDao,
                                          WorkflowRouteInstanceDao routeDao,
                                          WorkflowTaskDao taskDao,
+                                         WorkflowTaskWriter taskWriter,
                                          WorkflowEventWriter eventWriter,
                                          WorkflowRuntimeEventFactory eventFactory,
                                          WorkflowArchiveService archiveService,
                                          WorkflowActionPolicyService actionPolicyService,
                                          Optional<WorkflowApprovalSummaryWriter> approvalSummaryWriter) {
-        this(instanceDao, nodeDao, routeDao, taskDao, eventWriter, eventFactory, archiveService, actionPolicyService,
+        this(instanceDao, nodeDao, routeDao, taskDao, taskWriter, eventWriter, eventFactory, archiveService, actionPolicyService,
                 approvalSummaryWriter, null);
     }
 
@@ -62,6 +65,7 @@ public class WorkflowInstanceActionService {
                                          WorkflowNodeInstanceDao nodeDao,
                                          WorkflowRouteInstanceDao routeDao,
                                          WorkflowTaskDao taskDao,
+                                         WorkflowTaskWriter taskWriter,
                                          WorkflowEventWriter eventWriter,
                                          WorkflowRuntimeEventFactory eventFactory,
                                          WorkflowArchiveService archiveService,
@@ -72,6 +76,7 @@ public class WorkflowInstanceActionService {
         this.nodeDao = nodeDao;
         this.routeDao = routeDao;
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.eventWriter = java.util.Objects.requireNonNull(eventWriter, "eventWriter");
         this.eventFactory = eventFactory;
         this.archiveService = archiveService;
@@ -348,7 +353,7 @@ public class WorkflowInstanceActionService {
     private void updateTask(WorkflowTask task, Instant now) {
         Integer expectedVersion = task.getVersion();
         EntityLifecycle.prepareUpdate(task, now, EntityLifecycle.nextVersion(expectedVersion));
-        int updated = taskDao.updateByIdAndVersion(task, expectedVersion);
+        int updated = taskWriter.updateByIdAndVersion(task, expectedVersion);
         if (updated <= 0) {
             throw new OptimisticLockException("workflow task version conflict: " + task.getId());
         }

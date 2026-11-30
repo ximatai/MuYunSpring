@@ -46,7 +46,7 @@ public final class DynamicFormulaFieldDefinitions {
         }
         return switch (fieldType) {
             case STRING -> FormulaValueType.STRING;
-            case TEXT -> FormulaValueType.TEXT;
+            case TEXT, RICH_TEXT -> FormulaValueType.TEXT;
             case INTEGER -> FormulaValueType.INTEGER;
             case LONG -> FormulaValueType.LONG;
             case BOOLEAN -> FormulaValueType.BOOLEAN;

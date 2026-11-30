@@ -169,6 +169,14 @@ export type {
   TenantScopeSession,
 } from '../platform-components/useTenantScope';
 export {
+  RichTextContent,
+  RichTextEditor,
+  richTextFormat,
+  richTextExtendedFormat,
+  richTextDocumentFormat,
+  uploadRichTextImage,
+  type RichTextImageTransfer,
+  type RichTextImageReader,
   ManagementWorkspace,
   ManagementExplorerColumn,
   RecordExplorerPanel,

@@ -18,7 +18,7 @@ public final class FieldUiControlPresetCatalog {
      * matrix before publishing a dynamic page or accepting a static form at startup.
      */
     public static final Set<ViewControlType> WEB_FORM_EXECUTABLE_RENDERERS = Set.of(
-            ViewControlType.TEXT, ViewControlType.TEXTAREA, ViewControlType.NUMBER,
+            ViewControlType.TEXT, ViewControlType.TEXTAREA, ViewControlType.RICH_TEXT, ViewControlType.NUMBER,
             ViewControlType.DECIMAL, ViewControlType.SWITCH, ViewControlType.SELECT,
             ViewControlType.MULTI_SELECT, ViewControlType.DATE, ViewControlType.DATETIME,
             ViewControlType.DICTIONARY_PICKER, ViewControlType.DICTIONARY_RADIO_GROUP,
@@ -30,6 +30,7 @@ public final class FieldUiControlPresetCatalog {
                 fieldUiType("cron", "分钟精度 Cron", "string", FieldUiControlValueShape.SCALAR, ViewControlType.TEXT),
                 fieldUiType("password", "密码输入框", "string", FieldUiControlValueShape.SCALAR, ViewControlType.TEXT),
                 fieldUiType("textarea", "文本域", "text", FieldUiControlValueShape.SCALAR, ViewControlType.TEXTAREA),
+                fieldUiType("rich_text", "富文本", "rich_text", FieldUiControlValueShape.SCALAR, ViewControlType.RICH_TEXT),
                 fieldUiType("number", "数字", "decimal", FieldUiControlValueShape.SCALAR, ViewControlType.DECIMAL),
                 fieldUiType("integer", "整数", "integer", FieldUiControlValueShape.SCALAR, ViewControlType.NUMBER),
                 fieldUiType("duration_seconds", "时长（秒存储）", "integer", FieldUiControlValueShape.SCALAR, ViewControlType.NUMBER),
@@ -75,6 +76,7 @@ public final class FieldUiControlPresetCatalog {
         return List.of(
                 string,
                 fieldType("text", "长文本", FieldType.TEXT, null, null, null, DynamicQueryOperator.LIKE, "textarea"),
+                fieldType("rich_text", "富文本", FieldType.RICH_TEXT, null, null, null, null, "rich_text"),
                 fieldType("integer", "整数", FieldType.INTEGER, null, null, null, DynamicQueryOperator.EQ, "integer"),
                 fieldType("long", "长整数", FieldType.LONG, null, null, null, DynamicQueryOperator.EQ, "number"),
                 fieldType("decimal", "小数", FieldType.DECIMAL, null, 18, 2, DynamicQueryOperator.EQ, "number"),

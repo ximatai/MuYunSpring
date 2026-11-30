@@ -265,13 +265,18 @@ const { explorer, session } = useTenantScope({
 
 ## 临时业务提醒
 
-公开 `BusinessNotificationPanel` 继续接收 `notifications`、`executeAction` 和可选附件槽，不增加消息中心。
-单条提醒只展示卡片；多条时铃铛位于右下角，切换本次提醒卡片的展开与收起（无面板外框），减少为单条时自动恢复单卡片状态；叉号只移除本次页面展示，不代表业务完成。
-宿主用 `@dismiss` 同步删除内存集合对应项；组件也会本地排除，避免依赖宿主回传才更新数量。
-动作成功后是否移除由 `dismissOnSuccess` 声明；取消或失败返回 `false`。业务撤回通过更新输入集合表达。
-动作需要确认时使用公开 `confirmAction({ title: '确认操作', layer: 'notification' })`，使确认入口位于提醒之上。
-账号切换时以身份为 `key` 重建组件。刷新后集合清空，业务恢复仍由领域服务负责。
-边界和完整生命周期见[实时业务提醒接入](../platform/BUSINESS_NOTIFICATION_BACKEND_INTEGRATION.md#本次页面内的临时提醒)。
+使用 `AppWorkbenchShell` 时，将当前身份的 `notifications`、`liveNotifications`、`executeAction` 和 `dismiss` 传入
+`businessNotifications`。两个通知集合由 `createBusinessNotificationSession` 的 `onChange` 提供，连接时将同一实例传给
+`connectAppRealtime`。换账号、租户或会话时重建通知会话，并更新 `notificationScopeKey`。工作台为实时到达显示卡片，
+在顶栏为当前会话保留即时提醒，也允许用户从持久化事项的所属板块找回条目。重连恢复的快照同步到可查找的集合。
+工作台优先显示有效的业务发生时间 `occurredAt`，否则使用当前会话首次在线接收时记录的 `receivedAt`。
+直接传入通知集合的宿主也可以继续省略时间字段，工作台首次看到条目进入 `liveNotifications` 时会记录接收时间。
+只有恢复快照且缺少业务发生时间的条目省略时间。两处时间都使用账号时区，完整时间提示说明来源。
+
+独立使用公开 `BusinessNotificationPanel` 的宿主可以继续传入 `notifications`、`executeAction` 和可选附件槽，
+并用 `@dismiss` 同步删除会话条目。动作成功后是否移除由 `dismissOnSuccess` 声明，取消或失败返回 `false`。
+需要确认时使用公开 `confirmAction({ title: '确认操作', layer: 'notification' })` 将确认层置于卡片之上。
+完整会话契约见[实时业务提醒接入](../platform/BUSINESS_NOTIFICATION_BACKEND_INTEGRATION.md#本次页面内的临时提醒)。
 
 ## 宿主请求与认证恢复
 

@@ -14,7 +14,7 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
-function fixture() {
+function fixture(now = () => 1000) {
   const isCurrent = vi.fn(() => true);
   const onChange = vi.fn();
   const onRecoveryError = vi.fn();
@@ -22,7 +22,7 @@ function fixture() {
     isCurrent,
     onChange,
     onRecoveryError,
-    now: () => 1000,
+    now,
   });
   return { session, isCurrent, onChange, onRecoveryError };
 }
@@ -42,6 +42,72 @@ describe('business notification session recovery', () => {
         .map((n) => n.id)
         .sort(),
     ).toEqual(['new-a', 'new-b', 'unowned']);
+  });
+
+  it('keeps recovered reminders available without reopening their floating cards', async () => {
+    const { session, onChange } = fixture();
+    session.register({ id: 'a', owns: (n) => n.code === 'a', load: async () => [notice('offline')] });
+    session.receive(notice('online', 'b'));
+    const online = { ...notice('online', 'b'), receivedAt: new Date(1000).toISOString() };
+    await session.recover();
+    expect(onChange).toHaveBeenLastCalledWith([online, notice('offline')], [online]);
+
+    session.receive(notice('offline'));
+    const offline = { ...notice('offline'), receivedAt: new Date(1000).toISOString() };
+    expect(onChange).toHaveBeenLastCalledWith([online, offline], [online]);
+    session.dismiss('online');
+    session.receive(notice('online', 'b'));
+    expect(onChange).toHaveBeenLastCalledWith([offline], []);
+  });
+
+  it('restores a previously withdrawn live reminder to the list without reopening its card', async () => {
+    const { session, onChange } = fixture();
+    let items: WebBusinessNotification[] = [];
+    session.register({ id: 'a', owns: (n) => n.code === 'a', load: async () => items });
+    session.receive(notice('current'));
+    await session.recover();
+    expect(onChange).toHaveBeenLastCalledWith([], []);
+
+    items = [notice('current')];
+    await session.recover();
+    expect(onChange).toHaveBeenLastCalledWith(
+      [{ ...notice('current'), receivedAt: new Date(1000).toISOString() }],
+      [],
+    );
+  });
+
+  it('keeps the first receipt and valid occurrence across repeat delivery and reconnect', async () => {
+    let time = 1000;
+    const { session, onChange } = fixture(() => time);
+    const occurredAt = '2026-11-30T04:15:00Z';
+    const receivedAt = new Date(time).toISOString();
+    const live = notice('legacy');
+    const historical = notice('historical');
+    const source = notice('source');
+    session.register({
+      id: 'a',
+      owns: () => true,
+      load: async () => [live, { ...historical, receivedAt }, source],
+    });
+    session.receive({ ...live, occurredAt: 'invalid' });
+    session.receive({ ...source, occurredAt });
+
+    time = 2000;
+    session.receive({ ...live, title: 'updated' });
+    expect(session.snapshot()).toEqual([
+      { ...source, occurredAt, receivedAt },
+      { ...live, title: 'updated', receivedAt },
+    ]);
+
+    session.cancelRecovery();
+    await session.recover();
+    expect(onChange).toHaveBeenLastCalledWith(
+      [{ ...live, receivedAt }, historical, { ...source, occurredAt, receivedAt }],
+      [
+        { ...live, receivedAt },
+        { ...source, occurredAt, receivedAt },
+      ],
+    );
   });
 
   it('coalesces requests per source and preserves realtime updates while applying the remaining snapshot', async () => {
@@ -137,7 +203,7 @@ describe('business notification session recovery', () => {
     await session.recover();
     session.dispose();
     expect(session.snapshot()).toEqual([]);
-    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(onChange).toHaveBeenLastCalledWith([], []);
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 

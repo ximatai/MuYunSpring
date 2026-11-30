@@ -24,7 +24,8 @@ import static org.mockito.Mockito.mock;
             WorkflowSubmitFacade.class, WorkflowRuntimeActivationService.class, WorkflowRuntimeProgressionService.class,
             WorkflowTaskActionService.class, WorkflowAutomaticApprovalService.class, WorkflowActionPolicyService.class, WorkflowTaskAssignmentPolicyService.class,
             WorkflowApprovalTaskPolicyService.class, WorkflowDelegationService.class, WorkflowDelegationCompletionNoticeService.class,
-            WorkflowRuntimePluginDispatcher.class, WorkflowArchiveService.class})
+            WorkflowRuntimePluginDispatcher.class, WorkflowArchiveService.class, WorkflowTaskWriter.class,
+            net.ximatai.muyun.spring.platform.notification.NotificationSectionChanges.class})
 class WorkflowRepositoryTestConfiguration extends PlatformPostgresIntegrationTest {
     @Bean WorkflowSubmitActionPolicyResolver submissionPolicies() { return WorkflowTestSupport.submissionPolicies(); }
     @Bean DataSource dataSource() { return DataSourceBuilder.create().url(postgres.getJdbcUrl()).username(postgres.getUsername()).password(postgres.getPassword()).driverClassName(postgres.getDriverClassName()).build(); }

@@ -26,8 +26,17 @@ public record BusinessNotification(
         BusinessNotificationDisplayPolicy displayPolicy,
         Instant expiresAt,
         Map<String, TextReference> textSources,
-        Map<String, Object> messageArgs
+        Map<String, Object> messageArgs,
+        String sectionKey
 ) {
+    public BusinessNotification(String id, String code, String title, String subtitle, String content,
+            boolean dismissible, BusinessNotificationRecipients recipients, List<BusinessNotificationAction> actions,
+            BusinessNotificationTone tone, Instant occurredAt, BusinessNotificationDisplayPolicy displayPolicy,
+            Instant expiresAt, Map<String, TextReference> textSources, Map<String, Object> messageArgs) {
+        this(id, code, title, subtitle, content, dismissible, recipients, actions, tone, occurredAt,
+                displayPolicy, expiresAt, textSources, messageArgs, null);
+    }
+
     public BusinessNotification(String id, String code, String title, String subtitle, String content,
             boolean dismissible, BusinessNotificationRecipients recipients, List<BusinessNotificationAction> actions,
             BusinessNotificationTone tone, Instant occurredAt, Map<String, TextReference> textSources,
@@ -38,12 +47,12 @@ public record BusinessNotification(
 
     public BusinessNotification withDisplayPolicy(BusinessNotificationDisplayPolicy policy) {
         return new BusinessNotification(id, code, title, subtitle, content, dismissible, recipients, actions,
-                tone, occurredAt, policy, expiresAt, textSources, messageArgs);
+                tone, occurredAt, policy, expiresAt, textSources, messageArgs, sectionKey);
     }
 
     public BusinessNotification withExpiresAt(Instant deadline) {
         return new BusinessNotification(id, code, title, subtitle, content, dismissible, recipients, actions,
-                tone, occurredAt, displayPolicy, deadline, textSources, messageArgs);
+                tone, occurredAt, displayPolicy, deadline, textSources, messageArgs, sectionKey);
     }
 
     public BusinessNotification(String id, String code, String title, String subtitle, String content,
@@ -54,7 +63,7 @@ public record BusinessNotification(
 
     public BusinessNotification withTextSources(Map<String, TextReference> sources,
                                                Map<String, Object> arguments) {
-        return new BusinessNotification(id, code, title, subtitle, content, dismissible, recipients, actions, tone, occurredAt, displayPolicy, expiresAt, sources, arguments);
+        return new BusinessNotification(id, code, title, subtitle, content, dismissible, recipients, actions, tone, occurredAt, displayPolicy, expiresAt, sources, arguments, sectionKey);
     }
     /**
      * Keeps existing business callers source- and binary-compatible while presentation metadata is optional.

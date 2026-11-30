@@ -8,6 +8,10 @@ import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreeScanner;
 import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.common.model.contract.CodeTitleEnum;
+import net.ximatai.muyun.spring.platform.localization.ConfigurationTextSources;
+import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
+import net.ximatai.muyun.spring.platform.web.PlatformMenu;
+import net.ximatai.muyun.spring.platform.web.PlatformStaticActionDeclaration;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -24,6 +28,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -60,6 +65,29 @@ class DeclaredTextResourcesTest {
         }
         assertThat(sources).isNotEmpty();
         assertEnglish(sources, english);
+    }
+
+    @Test
+    void richTextFieldSpecRejectionsAndEnumOptionsHaveThreeLanguageResources() {
+        var loader = getClass().getClassLoader();
+        var resources = net.ximatai.muyun.spring.common.i18n.TextResources.load(loader,
+                net.ximatai.muyun.spring.common.i18n.LanguageCatalog.load(loader, "zh-CN", List.of("zh-CN", "en", "fr")));
+        var enumTitles = Map.of("zh-CN", "富文本", "en", "Rich text", "fr", "Texte enrichi");
+        for (var entry : enumTitles.entrySet()) {
+            String language = entry.getKey();
+            for (String type : List.of("FieldType", "ViewControlType")) {
+                String key = "enum/net.ximatai.muyun.spring.dynamic.metadata." + type + "/RICH_TEXT/title";
+                var resolved = resources.resolve(key, "RICH_TEXT", Map.of(), language);
+                assertThat(resolved.resourceTag()).as(key).isEqualTo(language);
+                assertThat(resolved.text()).isEqualTo(entry.getValue());
+            }
+            for (String error : List.of("rich-text-requires-new-spec", "rich-text-type-cannot-be-changed")) {
+                String key = "platform.rejection.field-spec." + error;
+                var resolved = resources.resolve(key, null, Map.of(), language);
+                assertThat(resolved.resourceTag()).as(key).isEqualTo(language);
+                assertThat(resolved.text()).isNotBlank();
+            }
+        }
     }
 
     @Test
@@ -106,14 +134,27 @@ class DeclaredTextResourcesTest {
                 baselines.load(reader);
             }
         }
-        for (var name : declarations.moduleTypes()) {
-            var type = Class.forName(name);
-            var module = type.getAnnotation(net.ximatai.muyun.spring.platform.module.PlatformStaticModule.class);
-            assertEnglish(List.of(net.ximatai.muyun.spring.platform.module.ModuleTitleView.declaredSource(module.alias(), module.title())), english);
-            for (var menu : type.getAnnotationsByType(net.ximatai.muyun.spring.platform.web.PlatformMenu.class)) {
-                String menuId = menu.id().isBlank() ? "platform.menu.module." + module.alias() : menu.id().trim();
-                String title = menu.title().isBlank() ? module.title() : menu.title().trim();
-                var source = net.ximatai.muyun.spring.platform.localization.ConfigurationTextSources.menuTitle(menuId, title);
+        var modulesByAlias = new LinkedHashMap<String, List<PlatformStaticModule>>();
+        for (String name : declarations.moduleTypes()) {
+            var module = Class.forName(name).getAnnotation(PlatformStaticModule.class);
+            modulesByAlias.computeIfAbsent(module.alias(), alias -> new ArrayList<>()).add(module);
+            assertEnglish(List.of(net.ximatai.muyun.spring.platform.module.ModuleTitleView.declaredSource(
+                    module.alias(), module.title())), english);
+        }
+        for (String name : declarations.menuTypes()) {
+            Class<?> type = Class.forName(name);
+            PlatformStaticModule owner = type.getAnnotation(PlatformStaticModule.class);
+            if (owner == null) {
+                var projection = type.getAnnotation(PlatformStaticActionDeclaration.class);
+                assertThat(projection).as("Menu owner for %s", name).isNotNull();
+                var candidates = modulesByAlias.getOrDefault(projection.module(), List.of());
+                assertThat(candidates).as("Domain owner for %s (%s)", name, projection.module()).hasSize(1);
+                owner = candidates.getFirst();
+            }
+            for (var menu : type.getAnnotationsByType(PlatformMenu.class)) {
+                String menuId = menu.id().isBlank() ? "platform.menu.module." + owner.alias() : menu.id().trim();
+                String title = menu.title().isBlank() ? owner.title() : menu.title().trim();
+                var source = ConfigurationTextSources.menuTitle(menuId, title);
                 String key = "platform.menu|" + source.sourceId() + "|" + source.sourceVersion();
                 assertThat(baselines.getProperty(key)).as(key).isNotBlank().doesNotContainPattern("[\\p{IsHan}]");
             }
@@ -126,6 +167,10 @@ class DeclaredTextResourcesTest {
                 package example;
                 // TextReference.code("comment.only", "注释");
                 class Example {
+                    @PlatformStaticModule @PlatformMenu class DirectMenu {}
+                    @PlatformStaticModule class MenuDomain {}
+                    @PlatformStaticActionDeclaration @PlatformMenu class ProjectedMenu {}
+                    @PlatformStaticActionDeclaration @PlatformMenus({@PlatformMenu}) class ProjectedMenus {}
                     enum State implements CodeTitleEnum { READY }
                     Object text = net.ximatai.muyun.spring.common.i18n.TextReference
                         .code("unregistered.rejection", "拒绝 {name}");
@@ -134,6 +179,9 @@ class DeclaredTextResourcesTest {
                 }
                 """)));
         assertThat(declarations.enumTypes()).containsExactly("example.Example$State");
+        assertThat(declarations.moduleTypes()).containsExactly("example.Example$DirectMenu", "example.Example$MenuDomain");
+        assertThat(declarations.menuTypes()).containsExactly(
+                "example.Example$DirectMenu", "example.Example$ProjectedMenu", "example.Example$ProjectedMenus");
         assertThat(declarations.textKeys()).containsExactly("unregistered.rejection", "constant.original");
         assertThat(declarations.texts()).containsExactly(TextReference.code("unregistered.rejection", "拒绝 {name}"));
         assertThatThrownBy(() -> assertEnglish(declarations.texts(), Map.of()))
@@ -202,7 +250,8 @@ class DeclaredTextResourcesTest {
         };
     }
 
-    private record Declarations(List<String> enumTypes, List<String> textKeys, List<TextReference> texts, List<String> moduleTypes) { }
+    private record Declarations(List<String> enumTypes, List<String> textKeys, List<TextReference> texts,
+                                List<String> moduleTypes, List<String> menuTypes) { }
 
     private static Declarations parse(List<SimpleJavaFileObject> sources) throws Exception {
         // Parse Java syntax rather than regex: comments, multiline calls and nested binary names matter.
@@ -210,6 +259,7 @@ class DeclaredTextResourcesTest {
         assertThat(compiler).as("JDK compiler").isNotNull();
         var enums = new ArrayList<String>();
         var modules = new ArrayList<String>();
+        var menus = new LinkedHashSet<String>();
         var texts = new ArrayList<TextReference>();
         var keys = new ArrayList<String>();
         var diagnostics = new DiagnosticCollector<JavaFileObject>();
@@ -221,11 +271,16 @@ class DeclaredTextResourcesTest {
                     @Override public Void visitClass(ClassTree tree, Void unused) {
                         boolean named = !tree.getSimpleName().toString().isEmpty();
                         if (named) nesting.addLast(tree.getSimpleName().toString());
-                        if (tree.getModifiers().getAnnotations().stream().anyMatch(annotation ->
-                                annotation.getAnnotationType().toString().endsWith("PlatformStaticModule")))
-                            modules.add(unit.getPackageName() + "." + String.join("$", nesting));
-                        if (tree.getKind() == Tree.Kind.ENUM)
-                            enums.add(unit.getPackageName() + "." + String.join("$", nesting));
+                        String name = unit.getPackageName() + "." + String.join("$", nesting);
+                        for (var annotation : tree.getModifiers().getAnnotations()) {
+                            String annotationType = annotation.getAnnotationType().toString();
+                            switch (annotationType.substring(annotationType.lastIndexOf('.') + 1)) {
+                                case "PlatformStaticModule" -> modules.add(name);
+                                case "PlatformMenu", "PlatformMenus" -> menus.add(name);
+                                default -> { }
+                            }
+                        }
+                        if (tree.getKind() == Tree.Kind.ENUM) enums.add(name);
                         super.visitClass(tree, unused);
                         if (named) nesting.removeLast();
                         return null;
@@ -247,6 +302,6 @@ class DeclaredTextResourcesTest {
         }
         assertThat(diagnostics.getDiagnostics().stream().filter(item -> item.getKind() == Diagnostic.Kind.ERROR).toList())
                 .as("Production Java parse errors").isEmpty();
-        return new Declarations(enums, keys, texts, modules);
+        return new Declarations(enums, keys, texts, modules, List.copyOf(menus));
     }
 }

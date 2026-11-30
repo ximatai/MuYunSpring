@@ -5,6 +5,7 @@ import net.ximatai.muyun.spring.common.model.contract.CodeTitleEnum;
 public enum ViewControlType implements CodeTitleEnum {
     TEXT("文本框"),
     TEXTAREA("文本域"),
+    RICH_TEXT("富文本"),
     NUMBER("数字"),
     SWITCH("开关"),
     DATE("日期"),

@@ -113,6 +113,7 @@ final class DynamicViewDescriptors {
         return switch (field.type()) {
             case STRING -> ViewControlType.TEXT;
             case TEXT -> ViewControlType.TEXTAREA;
+            case RICH_TEXT -> ViewControlType.RICH_TEXT;
             case INTEGER, LONG -> ViewControlType.NUMBER;
             case BOOLEAN -> ViewControlType.SWITCH;
             case DATE -> ViewControlType.DATE;

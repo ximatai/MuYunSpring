@@ -148,6 +148,8 @@ export interface WebBusinessNotification {
   subtitle?: string;
   content: string;
   dismissible: boolean;
+  /** Authoritative workbench section for a persisted arrival. */
+  sectionKey?: string;
   actions: WebBusinessNotificationAction[];
   /** Persistent floating cards remain actionable above ordinary overlays; all reminders share the current collection. */
   displayPolicy?: 'standard' | 'persistent';
@@ -157,6 +159,8 @@ export interface WebBusinessNotification {
   tone?: WebBusinessNotificationTone;
   /** The business fact's occurrence time, displayed in the workbench time zone when supplied. */
   occurredAt?: string;
+  /** First online receipt in this frontend session. Assigned by the client, in ISO-8601 format. */
+  receivedAt?: string;
 }
 
 export type WebBusinessNotificationTone = 'default' | 'success' | 'danger';
@@ -190,6 +194,11 @@ export interface WebBusinessNotificationRecordAction {
   confirmation?: string;
   placement?: 'leading' | 'trailing';
   dismissOnSuccess: boolean;
+}
+
+export interface WebNotificationSectionChange {
+  tenantId: string | null;
+  sectionKey: string;
 }
 
 export interface WebBusinessRealtimeEvent {
@@ -1211,6 +1220,7 @@ export type FieldValuePresentation = 'FILE_SIZE';
 export type ViewFieldValueType =
   | 'STRING'
   | 'TEXT'
+  | 'RICH_TEXT'
   | 'INTEGER'
   | 'LONG'
   | 'BOOLEAN'
@@ -2396,3 +2406,8 @@ export interface ModuleTitleView {
 export interface ModuleTitleCatalog {
   modules: Record<string, ModuleTitleView>;
 }
+
+/** Wire format shared by formatted business content and its read-only view. */
+export const richTextFormat = 'rich-text-v1';
+
+export const richTextExtendedFormat = 'rich-text-v2';

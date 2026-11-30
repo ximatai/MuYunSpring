@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.spring.common.time.PlatformTimeService;
+import net.ximatai.muyun.spring.common.richtext.RichTextDocument;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -36,6 +37,7 @@ public final class DynamicFieldValueSupport {
         }
         return switch (type) {
             case STRING, TEXT -> requireType(type, value, String.class);
+            case RICH_TEXT -> RichTextDocument.normalizeExtended((String) requireType(type, value, String.class));
             case INTEGER -> requireType(type, value, Integer.class);
             case LONG -> longValue(value);
             case BOOLEAN -> requireType(type, value, Boolean.class);
@@ -62,6 +64,7 @@ public final class DynamicFieldValueSupport {
         }
         return switch (type) {
             case STRING, TEXT -> value;
+            case RICH_TEXT -> RichTextDocument.normalizeExtended(value);
             case JSON -> parseJsonValue(value);
             case INTEGER -> Integer.valueOf(value);
             case LONG -> Long.valueOf(value);

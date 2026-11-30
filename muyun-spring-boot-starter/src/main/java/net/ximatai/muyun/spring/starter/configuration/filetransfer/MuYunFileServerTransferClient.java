@@ -12,11 +12,24 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.time.Instant;
+import java.time.Duration;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Official backend client for MuYunFileServer's public, token-protected API.
@@ -24,17 +37,27 @@ import java.net.http.HttpResponse;
  * least-privilege credential from {@link MuYunFileServerTransferAccessService}.
  */
 final class MuYunFileServerTransferClient implements FileTransferClient {
+    private static final Duration TRANSFER_TIMEOUT = Duration.ofSeconds(15);
+    private static final int MAX_METADATA_BYTES = 64 * 1024;
     private final MuYunFileServerTransferAccessService accessService;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
-    private final HttpClient contentHttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+    private final Duration transferTimeout;
+    private final HttpClient contentHttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(5)).build();
 
     MuYunFileServerTransferClient(MuYunFileServerTransferAccessService accessService,
                                   RestClient restClient,
                                   ObjectMapper objectMapper) {
+        this(accessService, restClient, objectMapper, TRANSFER_TIMEOUT);
+    }
+
+    MuYunFileServerTransferClient(MuYunFileServerTransferAccessService accessService, RestClient restClient,
+                                  ObjectMapper objectMapper, Duration transferTimeout) {
         this.accessService = accessService;
         this.restClient = restClient;
         this.objectMapper = objectMapper;
+        this.transferTimeout = transferTimeout;
     }
 
     @Override
@@ -57,6 +80,128 @@ final class MuYunFileServerTransferClient implements FileTransferClient {
     @Override
     public FileTransferFileMetadata promote(String fileId) {
         return metadata(accessService.issuePromoteAccess(fileId), FileTransferOperation.PROMOTE);
+    }
+
+    @Override
+    public String uploadTemporary(String filename, String mimeType, byte[] bytes) {
+        var access = accessService.issueUploadAccess();
+        String boundary = "muyun-" + UUID.randomUUID();
+        // The originating platform capability supplies a verified MIME type and canonical filename.
+        if (!filename.matches("[A-Za-z0-9._-]{1,64}") || !mimeType.matches("image/[a-z]+")) {
+            throw new IllegalArgumentException("Invalid server-side image upload headers");
+        }
+        byte[] header = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"files\"; filename=\""
+                + filename + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] footer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
+        var request = HttpRequest.newBuilder(URI.create(access.url()))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofByteArray(header),
+                        HttpRequest.BodyPublishers.ofByteArray(bytes), HttpRequest.BodyPublishers.ofByteArray(footer))).build();
+        JsonNode items = data(sendBounded(request, "upload", MAX_METADATA_BYTES, deadline()), "upload").path("items");
+        if (!items.isArray() || items.size() != 1) throw new PlatformException("file server returned an invalid upload response");
+        JsonNode item = items.get(0);
+        String id = item.path("id").textValue();
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,64}") || !item.path("temporary").asBoolean(false)
+                || !mimeType.equals(item.path("mimeType").textValue()) || item.path("sizeBytes").asLong(-1) != bytes.length) {
+            throw new PlatformException("file server did not confirm a matching temporary image");
+        }
+        return id;
+    }
+
+    @Override
+    public Content readContent(String fileId, int maxBytes) {
+        long deadline = deadline();
+        var source = readBoundedMetadata(fileId, deadline);
+        var metadata = toMetadata(source, fileId);
+        if (metadata.sizeBytes() < 1 || metadata.sizeBytes() > maxBytes) {
+            throw new PlatformException("file server content is outside the download size limit for file: " + fileId);
+        }
+        var access = accessService.issueDownloadAccess(fileId);
+        var request = HttpRequest.newBuilder(URI.create(access.url())).GET().build();
+        return new Content(metadata, source.path("uploadedBy").textValue(), source.path("tenantId").textValue(),
+                sendBounded(request, "download", (int) metadata.sizeBytes(), deadline));
+    }
+
+    private long deadline() {
+        return System.nanoTime() + transferTimeout.toNanos();
+    }
+
+    private JsonNode readBoundedMetadata(String fileId, long deadline) {
+        var access = accessService.issueMetadataAccess(fileId);
+        var request = HttpRequest.newBuilder(URI.create(access.url())).GET().build();
+        return data(sendBounded(request, "metadata", MAX_METADATA_BYTES, deadline), "metadata");
+    }
+
+    private JsonNode data(byte[] bytes, String operation) {
+        try {
+            return requiredData(objectMapper.readTree(bytes));
+        } catch (IOException exception) {
+            throw new PlatformException("file server returned invalid " + operation + " data");
+        }
+    }
+
+    private byte[] sendBounded(HttpRequest request, String operation, int maxBytes, long deadline) {
+        var response = contentHttpClient.sendAsync(request, info -> new BoundedBody(maxBytes));
+        try {
+            var result = response.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            if (result.statusCode() / 100 != 2) {
+                throw new PlatformException("file server " + operation + " request failed, HTTP " + result.statusCode());
+            }
+            return result.body();
+        } catch (InterruptedException exception) {
+            response.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new PlatformException("file server " + operation + " request was interrupted");
+        } catch (TimeoutException exception) {
+            response.cancel(true);
+            throw new PlatformException("file server " + operation + " request timed out");
+        } catch (ExecutionException exception) {
+            throw new PlatformException("file server " + operation + " request failed");
+        }
+    }
+
+    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final ByteBuffer bytes;
+        private final CompletableFuture<byte[]> result = new CompletableFuture<>();
+        private Flow.Subscription subscription;
+
+        private BoundedBody(int limit) {
+            bytes = ByteBuffer.allocate(limit);
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return result;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            subscription.request(1);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > bytes.remaining()) {
+                    subscription.cancel();
+                    result.completeExceptionally(new IOException("File server response exceeded its byte limit"));
+                    return;
+                }
+                bytes.put(buffer);
+            }
+            subscription.request(1);
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            result.completeExceptionally(error);
+        }
+
+        @Override
+        public void onComplete() {
+            result.complete(bytes.hasRemaining() ? Arrays.copyOf(bytes.array(), bytes.position()) : bytes.array());
+        }
     }
 
     @Override
@@ -92,7 +237,7 @@ final class MuYunFileServerTransferClient implements FileTransferClient {
         try {
             String responseBody = restClient.delete().uri(access.url()).retrieve().body(String.class);
             JsonNode data = requiredData(objectMapper.readTree(responseBody));
-            if (!access.fileId().equals(text(data, "fileId")) || !"DELETED".equals(text(data, "status"))) {
+            if (!access.fileId().equals(data.path("id").textValue()) || !"DELETED".equals(data.path("status").textValue())) {
                 throw new PlatformException("file server delete response does not confirm requested file");
             }
         } catch (RestClientException | java.io.IOException | IllegalArgumentException exception) {

@@ -26,6 +26,7 @@ export {
   disconnectAppRealtime,
   subscribeAppBusinessEvents,
   subscribeAppDataChanges,
+  subscribeAppNotificationSectionChanges,
 } from './realtime';
 export type { AppRealtimeConnection, AppRealtimeOptions } from './realtime';
 export {
@@ -37,3 +38,4 @@ export {
   storedAuthSessionId,
   storedAuthToken,
 } from './authSession';
+export { createInternalMailNotificationSection } from './internal-mail/internalMailNotificationSection';

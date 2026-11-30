@@ -1632,6 +1632,50 @@ class MetadataRelationChangeSetApplyIT extends PlatformPostgresIntegrationTest {
         assertThat(columnDataType(metadata.getTableName(), "status")).isEqualTo("character varying");
     }
 
+    @Test
+    void shouldKeepPersistedRichTextAndItsImageReferenceUnderSpecificationChanges() {
+        FieldSpec compatible = new FieldSpec();
+        compatible.setAlias("rich_compatible_" + metadata.getAlias());
+        compatible.setFieldType(FieldType.RICH_TEXT);
+        fieldSpecService.insert(compatible);
+        FieldSpec rich = new FieldSpec();
+        rich.setAlias("rich_" + metadata.getAlias());
+        rich.setFieldType(FieldType.RICH_TEXT);
+        rich.setSafeTargetFieldSpecAliases(Set.of("text", compatible.getAlias()));
+        fieldSpecService.insert(rich);
+
+        var addition = proposal("body", "body", rich.getAlias(), false);
+        var additionPreview = previewService.preview(moduleAlias, relationId, addition);
+        assertThat(additionPreview.errors()).isEmpty();
+        applyService.apply(moduleAlias, relationId,
+                new MetadataRelationChangeSetApplyCommand(addition, additionPreview.proposalFingerprint()));
+        var entity = useRealChildRuntime(metadata);
+        String document = """
+                {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"正文"},{"type":"inlineImage","attrs":{"fileId":"existing-image"}}]}]}""";
+        String id = entity.create(entity.newRecord().setValue("body", document));
+        assertThat(entity.select(id).getValue("body")).isEqualTo(document);
+
+        var proposedType = fieldSpecService.select(rich.getId());
+        proposedType.setFieldType(FieldType.TEXT);
+        assertThatThrownBy(() -> fieldSpecService.update(proposedType))
+                .hasMessageContaining("runtime type of a rich text field specification cannot be changed");
+        assertThat(fieldSpecService.select(rich.getId()).getFieldType()).isEqualTo(FieldType.RICH_TEXT);
+
+        var storedField = field("body");
+        var unsafe = fieldSpecChangeProposal(storedField, "text");
+        var unsafePreview = previewService.preview(moduleAlias, relationId, unsafe);
+        assertThat(unsafePreview.errors()).extracting(MetadataChangeSetValidationIssue::code)
+                .contains("FIELD_SPEC_CHANGE_WITH_DATA");
+        assertThatThrownBy(() -> applyService.apply(moduleAlias, relationId,
+                new MetadataRelationChangeSetApplyCommand(unsafe, unsafePreview.proposalFingerprint())))
+                .hasMessageContaining("FIELD_SPEC_CHANGE_WITH_DATA");
+        assertThat(field("body").getFieldSpecAlias()).isEqualTo(rich.getAlias());
+
+        applyFieldSpecChange(storedField, compatible.getAlias());
+        assertThat(field("body").getFieldSpecAlias()).isEqualTo(compatible.getAlias());
+        assertThat(useRealChildRuntime(metadata).select(id).getValue("body")).isEqualTo(document);
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"list", "form", "group", "titleField", "secondaryField", "quickSearchFields"})
     void shouldProtectPersistedPageFieldsUntilActiveRevisionsReleaseThem(String placement) {

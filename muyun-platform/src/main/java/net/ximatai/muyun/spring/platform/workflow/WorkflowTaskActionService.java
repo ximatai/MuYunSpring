@@ -35,6 +35,7 @@ public class WorkflowTaskActionService {
     private static final PageRequest ALL = new PageRequest(0, Integer.MAX_VALUE);
 
     private final WorkflowTaskDao taskDao;
+    private final WorkflowTaskWriter taskWriter;
     private final WorkflowInstanceDao instanceDao;
     private final WorkflowNodeInstanceDao nodeInstanceDao;
     private final WorkflowRouteInstanceDao routeInstanceDao;
@@ -55,6 +56,7 @@ public class WorkflowTaskActionService {
 
     @Autowired
     public WorkflowTaskActionService(WorkflowTaskDao taskDao,
+                                     WorkflowTaskWriter taskWriter,
                                      WorkflowInstanceDao instanceDao,
                                      WorkflowNodeInstanceDao nodeInstanceDao,
                                      WorkflowRouteInstanceDao routeInstanceDao,
@@ -76,6 +78,7 @@ public class WorkflowTaskActionService {
         this.taskSpecifications = java.util.Objects.requireNonNull(taskSpecifications, "taskSpecifications");
         this.taskCheckResults = java.util.Objects.requireNonNull(taskCheckResults, "taskCheckResults");
         this.taskDao = taskDao;
+        this.taskWriter = java.util.Objects.requireNonNull(taskWriter, "taskWriter");
         this.instanceDao = instanceDao;
         this.nodeInstanceDao = nodeInstanceDao;
         this.routeInstanceDao = routeInstanceDao;
@@ -230,7 +233,7 @@ public class WorkflowTaskActionService {
         retry.setCreatedAt(null); retry.setCreatedBy(null); retry.setUpdatedAt(null); retry.setUpdatedBy(null); retry.setTaskStatus(WorkflowTaskStatus.TODO);
         retry.setParentTaskId(source.getId()); retry.setOriginTaskId(source.getOriginTaskId() == null ? source.getId() : source.getOriginTaskId());
         retry.setActualProcessorId(null); retry.setDecision(null); retry.setCompletedAt(null); retry.setResultMessage(null);
-        EntityLifecycle.prepareInsert(retry, now); taskDao.insert(retry);
+        EntityLifecycle.prepareInsert(retry, now); taskWriter.insert(retry);
         return retry;
     }
 
@@ -337,7 +340,7 @@ public class WorkflowTaskActionService {
 
         WorkflowTask resubmitTask = resubmitTask(instance, task, now);
         EntityLifecycle.prepareInsert(resubmitTask, now);
-        taskDao.insert(resubmitTask);
+        taskWriter.insert(resubmitTask);
         WorkflowEvent event = eventFactory.taskRejected(instance, task, operatorId, request.reason(), now);
         eventWriter.insert(event);
         WorkflowMutationFacts.recordChanged(instance);
@@ -415,7 +418,7 @@ public class WorkflowTaskActionService {
 
         WorkflowTask createdTask = approvalTaskForNode(instance, previousNode, previousAssignee(previousNode), now);
         EntityLifecycle.prepareInsert(createdTask, now);
-        taskDao.insert(createdTask);
+        taskWriter.insert(createdTask);
         WorkflowEvent event = eventFactory.nodeRolledBack(instance, currentNode, operatorId, request.reason(), now);
         eventWriter.insert(event);
         WorkflowMutationFacts.recordChanged(instance);
@@ -472,7 +475,7 @@ public class WorkflowTaskActionService {
         instance.setCurrentNodeKeys(node.getNodeKey());
         WorkflowTask createdTask = approvalTaskForNode(instance, node, assigneeId, now);
         EntityLifecycle.prepareInsert(createdTask, now);
-        taskDao.insert(createdTask);
+        taskWriter.insert(createdTask);
         eventWriter.insert(eventFactory.taskCreated(instance, node, createdTask, operatorId, now));
         instance.setLastActionCode("resubmit_return_to_me");
         instance.setLastActionReason(request.reason());
@@ -629,7 +632,7 @@ public class WorkflowTaskActionService {
 
         WorkflowTask createdTask = transferredTask(task, targetAssigneeId, operatorId, now);
         EntityLifecycle.prepareInsert(createdTask, now);
-        taskDao.insert(createdTask);
+        taskWriter.insert(createdTask);
 
         WorkflowEvent event = eventFactory.taskTransferred(instance, task, operatorId,
                 "transfer to " + targetAssigneeId, request.reason(), now);
@@ -1754,7 +1757,7 @@ public class WorkflowTaskActionService {
     private void updateTask(WorkflowTask task, Instant now) {
         Integer expectedVersion = task.getVersion();
         EntityLifecycle.prepareUpdate(task, now, EntityLifecycle.nextVersion(expectedVersion));
-        int updated = taskDao.updateByIdAndVersion(task, expectedVersion);
+        int updated = taskWriter.updateByIdAndVersion(task, expectedVersion);
         if (updated <= 0) {
             throw new OptimisticLockException("workflow task version conflict: " + task.getId());
         }

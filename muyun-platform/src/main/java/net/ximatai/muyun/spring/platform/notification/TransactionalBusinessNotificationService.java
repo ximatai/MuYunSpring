@@ -14,6 +14,6 @@ public class TransactionalBusinessNotificationService implements BusinessNotific
     @Override
     public void publish(BusinessNotification notification) {
         if (notification == null) return;
-        TransactionScopeSupport.afterCommitOrNow(() -> delivery.deliver(notification));
+        TransactionScopeSupport.afterSuccessfulCommitOrNow(() -> delivery.deliver(notification));
     }
 }

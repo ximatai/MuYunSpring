@@ -6,6 +6,7 @@ defineOptions({ name: 'UiTooltip', inheritAttrs: false });
 withDefaults(
   defineProps<{
     title: string;
+    open?: boolean;
     placement?:
       | 'top'
       | 'topLeft'
@@ -20,12 +21,12 @@ withDefaults(
       | 'leftTop'
       | 'leftBottom';
   }>(),
-  { placement: 'top' },
+  { placement: 'top', open: undefined },
 );
 </script>
 
 <template>
-  <ATooltip :title="title" :placement="placement" :class="$attrs.class" :style="$attrs.style">
+  <ATooltip :title="title" :placement="placement" :open="open" :class="$attrs.class" :style="$attrs.style">
     <slot />
   </ATooltip>
 </template>

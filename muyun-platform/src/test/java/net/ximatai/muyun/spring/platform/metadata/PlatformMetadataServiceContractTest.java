@@ -801,6 +801,21 @@ class PlatformMetadataServiceContractTest {
     }
 
     @Test
+    void shouldRequireNewStorageSpecificationForRichText() {
+        FieldSpec text = fieldType("legacy_text", FieldType.TEXT, null);
+        text.setSafeTargetFieldSpecAliases(java.util.Set.of("structured_text"));
+        fieldTypeService.insert(text);
+        fieldTypeService.insert(fieldType("structured_text", FieldType.RICH_TEXT, null));
+
+        assertThat(fieldTypeService.allowsDataSafeTarget("legacy_text", "structured_text")).isFalse();
+        FieldSpec patched = fieldType("legacy_text", FieldType.RICH_TEXT, null);
+        patched.setId(text.getId());
+        assertThatThrownBy(() -> fieldTypeService.update(patched))
+                .isInstanceOf(PlatformException.class)
+                .hasMessageContaining("requires a new field specification");
+    }
+
+    @Test
     void shouldRejectFieldTypeDefaultUiTypeOutsideAllowedSet() {
         fieldUiTypeService.insert(fieldUiType("text", "输入框", "string", ViewControlType.TEXT));
         fieldUiTypeService.insert(fieldUiType("select", "下拉单选", "string", ViewControlType.SELECT));

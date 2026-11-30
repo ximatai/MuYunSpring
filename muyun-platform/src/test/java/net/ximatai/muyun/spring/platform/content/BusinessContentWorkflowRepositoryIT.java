@@ -90,7 +90,7 @@ class BusinessContentWorkflowRepositoryIT extends PlatformPostgresIntegrationTes
         var policies = mock(WorkflowActionPolicyService.class);
         doAnswer(call -> { if (!visible.get()) throw new PlatformAccessDeniedException("scope revoked"); return null; })
                 .when(policies).requireRecordView(any());
-        archives = new WorkflowArchiveService(instances, nodes, routes, tasks, events, histories);
+        archives = new WorkflowArchiveService(instances, nodes, routes, tasks, WorkflowTestSupport.taskWriter(tasks), events, histories);
         access = new WorkflowOpinionAccess(instances, histories, events, archives, policies, facts);
         scope = new WorkflowOpinionContentScope(access, new ObjectMapper().findAndRegisterModules());
         gateway = mock(AiModelGateway.class); when(gateway.isTextGenerationAvailable()).thenAnswer(call -> model.get());

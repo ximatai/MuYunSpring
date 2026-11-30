@@ -2,6 +2,7 @@ package net.ximatai.muyun.spring.platform.exchange.model;
 
 public enum ExcelValueType {
     TEXT,
+    RICH_TEXT,
     NUMBER,
     BOOLEAN,
     DATE,

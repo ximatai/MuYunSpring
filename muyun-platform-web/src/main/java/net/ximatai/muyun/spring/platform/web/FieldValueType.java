@@ -6,6 +6,7 @@ import net.ximatai.muyun.spring.dynamic.metadata.FieldType;
 public enum FieldValueType {
     STRING,
     TEXT,
+    RICH_TEXT,
     INTEGER,
     LONG,
     BOOLEAN,

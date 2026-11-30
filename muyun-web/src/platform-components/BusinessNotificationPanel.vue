@@ -9,6 +9,8 @@ import { useNotificationDeckMotion } from './useNotificationDeckMotion';
 defineOptions({ name: 'BusinessNotificationPanel' });
 const props = defineProps<{
   notifications: WebBusinessNotification[];
+  /** A workbench notification center already provides the recovery entry. */
+  workbenchCenter?: boolean;
   /** Identity-scoped presentation memory; stores viewed IDs only in this browser tab. */
   presentationKey?: string;
   /** Opt a card into the optional right-hand attachment area. */
@@ -19,7 +21,7 @@ const props = defineProps<{
   ) => void | boolean | Promise<void | boolean>;
 }>();
 // Dismiss affects only this page session; the owning business keeps its processing state.
-const emit = defineEmits<{ dismiss: [notificationId: string] }>();
+const emit = defineEmits<{ dismiss: [notificationId: string]; focusFallback: [] }>();
 const language = useLanguageContext();
 const overlayOpen = useUiBlockingOverlayState();
 const expanded = ref(false);
@@ -109,7 +111,7 @@ const top = computed(() => floating.value[0]);
 const depth = computed(() => Math.max(0, Math.min(floating.value.length - 1, 2)));
 const stackPositions = computed(() => new Map(floating.value.map((notice, index) => [notice.id, index])));
 const deckCards = computed(() =>
-  display.value.map((notice, index) => ({
+  (props.workbenchCenter ? floating.value : display.value).map((notice, index) => ({
     notice,
     stackIndex: stackPositions.value.get(notice.id) ?? -1,
     zIndex: display.value.length - index + depth.value,
@@ -164,8 +166,29 @@ onBeforeUnmount(() => {
   disposed = true;
   clearTimeout(expiryTimer);
 });
-function dismissCard(id: string) {
+function dismissCard(id: string, transferFocus = false) {
   if (!latest.value.get(id)?.dismissible) return;
+  if (props.workbenchCenter) {
+    const focused = document.activeElement;
+    const card = focused?.closest('.business-notification-deck-card');
+    shelved.value = new Set([...shelved.value, id]);
+    rememberViewed();
+    if (
+      transferFocus &&
+      card?.getAttribute('data-notification-id') === id &&
+      panelElement.value?.contains(card)
+    ) {
+      void nextTick(() => {
+        if (disposed || focused?.isConnected || document.activeElement !== document.body) return;
+        const next = panelElement.value?.querySelector<HTMLElement>(
+          '.business-notification-deck-card--top .business-notification-card',
+        );
+        if (next) next.focus({ preventScroll: true });
+        else emit('focusFallback');
+      });
+    }
+    return;
+  }
   dismissed.value = new Set([...dismissed.value, id]);
   emit('dismiss', id);
 }
@@ -229,6 +252,14 @@ async function openPanel() {
   const focused = document.activeElement;
   if (!focused || focused === document.body || focused === bell.value) panelElement.value?.focus();
 }
+function onEscape() {
+  if (props.workbenchCenter) {
+    if (top.value) dismissCard(top.value.id, true);
+  } else {
+    void closePanel();
+  }
+}
+
 async function closePanel() {
   restoredTopId.value = top.value?.id;
   void deckMotion.arrange(false);
@@ -240,13 +271,16 @@ async function closePanel() {
 <template>
   <Teleport to="body" :disabled="!hasPersistent">
     <aside
-      v-if="active.length"
+      v-if="workbenchCenter ? floating.length : active.length"
       :hidden="overlayOpen && !hasPersistent"
       class="business-notification-panel"
-      :class="{ 'business-notification-panel--single': active.length === 1 }"
+      :class="{
+        'business-notification-panel--single': (workbenchCenter ? floating.length : active.length) === 1,
+        'business-notification-panel--workbench': workbenchCenter,
+      }"
       :aria-label="language.t('platform.screen.BusinessNotificationPanel.business-reminders', '业务提醒')"
       aria-live="polite"
-      @keydown.esc.stop="closePanel"
+      @keydown.esc.stop="onEscape"
     >
       <section
         :id="panelId"
@@ -296,8 +330,11 @@ async function closePanel() {
             :notification="notice"
             :has-accessory="hasAccessory?.(notice) ?? false"
             :busy-action="busyAction(notice.id)"
+            :close-label="
+              workbenchCenter ? language.t('platform.notifications.shelve', '收起提醒') : undefined
+            "
             :record-handled="recordHandled(notice.id)"
-            @close="dismissCard(notice.id)"
+            @close="dismissCard(notice.id, $event.detail === 0)"
             @action="run(notice, $event)"
           >
             <template #accessory="context"><slot name="accessory" v-bind="context" /></template>
@@ -305,7 +342,7 @@ async function closePanel() {
         </div>
       </section>
       <button
-        v-if="active.length > 1 || active.some((notice) => shelved.has(notice.id))"
+        v-if="!workbenchCenter && (active.length > 1 || active.some((notice) => shelved.has(notice.id)))"
         ref="bell"
         type="button"
         class="business-notification-bell"
@@ -378,6 +415,9 @@ async function closePanel() {
   width: 100%;
   padding: 16px 16px calc(16px + var(--notification-stack-depth) * 10px);
   pointer-events: auto;
+}
+.business-notification-panel--workbench .business-notification-stack {
+  bottom: 0;
 }
 .business-notification-panel--single .business-notification-stack {
   bottom: 0;

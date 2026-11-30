@@ -23,7 +23,7 @@ public final class DynamicFieldColumnMetadata {
             return List.class;
         }
         return switch (field.type()) {
-            case STRING, TEXT -> String.class;
+            case STRING, TEXT, RICH_TEXT -> String.class;
             case INTEGER -> Integer.class;
             case LONG -> Long.class;
             case BOOLEAN -> Boolean.class;

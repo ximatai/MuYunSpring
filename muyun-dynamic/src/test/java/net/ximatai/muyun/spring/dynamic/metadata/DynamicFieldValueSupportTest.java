@@ -12,6 +12,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DynamicFieldValueSupportTest {
     @Test
+    void validatesRichTextStringsAndKeepsPlainTextUnchanged() {
+        String document = """
+                {"type":"doc","content":[{"type":"paragraph","content":[
+                  {"type":"text","marks":[{"type":"bold"}],"text":"交接记录"}
+                ]}]}""";
+        String canonical = """
+                {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"交接记录","marks":[{"type":"bold"}]}]}]}""";
+        assertThat(DynamicFieldValueSupport.normalize(FieldType.RICH_TEXT, document)).isEqualTo(canonical);
+        assertThat(DynamicFieldValueSupport.normalizeLoaded(FieldType.RICH_TEXT, canonical)).isEqualTo(canonical);
+        assertThat(DynamicFieldValueSupport.normalize(FieldType.RICH_TEXT, null)).isNull();
+        assertThatThrownBy(() -> DynamicFieldValueSupport.normalize(FieldType.RICH_TEXT, "<b>历史说明</b>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(DynamicFieldValueSupport.normalize(FieldType.TEXT, "<b>历史说明</b>"))
+                .isEqualTo("<b>历史说明</b>");
+    }
+
+    @Test
     void shouldKeepBusinessDateAsLocalDateWithoutTimeZoneConversion() {
         Object value = DynamicFieldValueSupport.normalize(FieldType.DATE, "2026-06-17");
 
