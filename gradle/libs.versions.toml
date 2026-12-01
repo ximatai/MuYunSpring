@@ -10,7 +10,7 @@ postgresql = "42.7.14"
 testcontainers = "1.21.4"
 lombok = "1.18.46"
 caffeine = "3.3.0"
-jackson = "2.22.3"
+jackson = "2.23.0"
 poi = "6.0.0"
 swagger-parser = "2.1.48"
 
