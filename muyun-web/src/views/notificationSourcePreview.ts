@@ -5,11 +5,12 @@ import type {
 } from '../platform-workbench/notificationSections';
 
 export function previewNotificationSource(
-  section: NotificationSection,
+  section: Pick<NotificationSection, 'key' | 'route' | 'fullEntryMenu'> &
+    Partial<Pick<NotificationSection, 'countLabel'>>,
   title: NotificationSection['title'],
   iconName: NotificationSection['iconName'],
   language: LanguageContext,
-  choice?: { countLabel?: string; displayLabel?: string },
+  choice?: { countLabel?: string; displayLabel?: string; staticItems?: boolean },
 ): NotificationSection {
   const t = (key: string, fallback: string) =>
     language.t(`platform.notification-sources.preview.${key}`, fallback);
@@ -38,15 +39,16 @@ export function previewNotificationSource(
     title: sampleTitle,
     description: [description, choice?.displayLabel].filter(Boolean).join(' · '),
     occurredAt: `2026-11-${String(28 - index).padStart(2, '0')}T01:40:00Z`,
-    route: '/preview',
+    route: choice?.staticItems ? undefined : '/preview',
   }));
   const countLabel = choice?.countLabel;
   return {
     key: section.key,
     title,
     iconName,
-    countLabel: countLabel ? () => countLabel : section.countLabel,
-    route: '/preview',
+    countLabel: countLabel ? () => countLabel : (section.countLabel ?? (() => '')),
+    route: section.route,
+    fullEntryMenu: section.fullEntryMenu,
     loadCount: async () => rows.length,
     loadItems: async () => rows,
   };

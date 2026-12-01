@@ -1,8 +1,15 @@
 import { mount } from '@vue/test-utils';
 import { defineComponent, h, ref, type FunctionalComponent } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
-import { AppError, providePlatformTimeZoneContext, type HttpRequestOptions } from '@muyun/web-core';
+import { page, userEvent } from 'vitest/browser';
+import {
+  AppError,
+  providePlatformTimeZoneContext,
+  type HttpRequestOptions,
+  type NotificationSectionChangeHandler,
+} from '@muyun/web-core';
+import type { MenuTreeNode } from '@muyun/web-contracts';
+import { provideWorkbenchNavigation } from '@/platform-workbench/workbenchNavigation';
 import { UiSidePanelHost } from '@muyun/vue-ui-antdv';
 import NotificationSourceConfigurationView from '@/views/NotificationSourceConfigurationView.vue';
 import type {
@@ -39,7 +46,7 @@ it('previews ordered drafts safely, applies and cancels drawer edits, and keeps 
   ): NotificationSection => ({ key, title, iconName, loadCount, loadItems, countLabel: () => '待关注' });
   const sections = [
     source(mail, '站内信', 'mail'),
-    source(announcement, '公告栏', 'announcement'),
+    { ...source(announcement, '公告栏', 'announcement'), route: '/platform/announcements' },
     source(workflow, '流程待办', 'check'),
     source(reminders, '业务提醒', 'notification'),
     {
@@ -152,6 +159,12 @@ it('previews ordered drafts safely, applies and cancels drawer edits, and keeps 
     const previewTabs = preview.getByRole('group', { name: '消息通知' });
     const row = page.getByRole('row').filter({ hasText: '安全帽告警' });
     await expect.element(preview.getByText('2026-11-28 09:40')).toBeVisible();
+    await expect.element(preview.getByRole('button', { name: '冬季施工现场安全巡查要求' })).toBeVisible();
+    const viewAll = preview.getByRole('button', { name: '查看全部' });
+    await expect.element(viewAll).toBeVisible();
+    await previewTabs.getByRole('button', { name: '业务提醒' }).click();
+    await expect.element(viewAll).not.toBeInTheDocument();
+    await previewTabs.getByRole('button', { name: '公告栏' }).click();
     await expect.element(saveButton).toBeDisabled();
     await expect
       .element(page.getByRole('row').filter({ hasText: '站内信' }).getByText('平台管理'))
@@ -185,8 +198,10 @@ it('previews ordered drafts safely, applies and cancels drawer edits, and keeps 
     await page.getByText('标准列表 · 当前告警', { exact: true }).click();
     await page.getByText('宿主组件 · 安全巡检看板', { exact: true }).click();
     await page.getByRole('button', { name: /^应\s*用$/ }).click();
-    await previewTabs.getByRole('button', { name: '现场巡检告警' }).click();
-    await expect.element(preview.getByText('高优先级告警', { exact: true })).toBeVisible();
+    const alertTab = previewTabs.getByRole('button', { name: '现场巡检告警' });
+    await alertTab.click();
+    await expect.element(alertTab).toHaveAttribute('aria-description', '高优先级告警 1');
+    await expect.element(preview.getByText('高优先级告警', { exact: true })).not.toBeInTheDocument();
     await expect.element(preview.getByText(/宿主组件 · 安全巡检看板/)).toBeVisible();
     await expect.element(page.getByText('Live map')).not.toBeInTheDocument();
     expect(writes).toHaveLength(0);
@@ -228,6 +243,306 @@ it('previews ordered drafts safely, applies and cancels drawer edits, and keeps 
     await expect.element(page.getByText('Live map')).toBeVisible();
     expect(loadUrgent).toHaveBeenCalled();
     expect(loadItems).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('discovers a server-only alert source and reuses the same selected display in preview and runtime', async () => {
+  const key = 'business.safety_alert';
+  const path = '/platform.notification_source_configuration';
+  const mail: NotificationSection = {
+    key: 'platform.internal_mail',
+    title: '站内信',
+    iconName: 'mail',
+    countLabel: () => '未读',
+    loadCount: async () => 0,
+    loadItems: async () => [],
+  };
+  const choices: NotificationSourceManagement['choices'] = [
+    {
+      key,
+      appearance: { title: '安全帽告警', icon: 'safety' },
+      counts: [
+        { id: 'pending', label: '待处置告警' },
+        { id: 'urgent', label: '高优先级告警' },
+      ],
+      displays: [
+        { id: 'alerts', label: '当前告警', mode: 'LIST', fullEntryDeclared: true, fullEntryModuleAlias: key },
+        { id: 'restricted', label: '受限入口的告警', mode: 'LIST', fullEntryDeclared: true },
+        { id: 'summary', label: '仅显示摘要', mode: 'LIST', fullEntryDeclared: false },
+      ],
+    },
+  ];
+  let settings: NotificationSourceManagement = {
+    version: -1,
+    order: [],
+    business: { [key]: { enabled: false, countTarget: 'pending', displayTarget: 'alerts' } },
+    choices,
+  };
+  const reads: string[] = [];
+  let count = 2;
+  let rowTitle = '东门安全帽未上线';
+  async function request<T>({ path: url, method, body }: HttpRequestOptions): Promise<T> {
+    if (method === 'PUT') {
+      const save = JSON.parse(JSON.stringify(body)) as NotificationSourceSave;
+      settings = { ...settings, ...save, version: settings.version + 1 };
+      return settings as T;
+    }
+    if (url === path) return settings as T;
+    if (url === path + '/effective') {
+      const selected = settings.business[key]!;
+      const choice = choices[0]!;
+      return {
+        ...settings,
+        standard: selected.enabled
+          ? {
+              [key]: {
+                appearance: choice.appearance,
+                countLabel: choice.counts.find(({ id }) => id === selected.countTarget)?.label,
+                fullEntryModuleAlias: choice.displays.find(({ id }) => id === selected.displayTarget)
+                  ?.fullEntryModuleAlias,
+              },
+            }
+          : {},
+      } as T;
+    }
+    reads.push(url);
+    const selected = settings.business[key]!;
+    const prefix = path + '/standard/' + [key, selected.countTarget, selected.displayTarget].join('/');
+    if (url === prefix + '/count') return { count: selected.countTarget === 'pending' ? 4 : count } as T;
+    if (url === prefix + '/items')
+      return [{ key: 'east', title: rowTitle, description: '东门', occurredAt: '2026-11-28T01:40:00Z' }] as T;
+    throw new Error(url);
+  }
+  const settingsVisible = ref(true);
+  const menu = {
+    id: 'safety-menu',
+    schemeId: 'safety',
+    title: '安全帽监控',
+    moduleAlias: key,
+    entryType: 'module',
+    openMode: 'tab',
+  } satisfies MenuTreeNode['record'];
+  const menus: MenuTreeNode[] = [{ record: menu, children: [] }];
+  let onChange: NotificationSectionChangeHandler | undefined;
+  const openMenu = vi.fn();
+  const screen = defineComponent({
+    setup() {
+      const session = { currentUser: { userId: 'inspector', tenantId: 'plant', system: false } };
+      const configuration = provideNotificationSourceConfiguration({
+        http: () => ({ request }),
+        sections: () => [mail],
+        menus: () => menus,
+        session: () => session,
+        sessionScope: () => undefined,
+      });
+      return () =>
+        h(UiSidePanelHost, { style: 'height: 100vh; overflow: auto' }, () =>
+          settingsVisible.value
+            ? h(NotificationSourceConfigurationView)
+            : h(WorkbenchNotifications, {
+                session,
+                menus,
+                sections: configuration.displayed.value,
+                connected: true,
+                subscribe(handler) {
+                  onChange = handler;
+                  return {
+                    unsubscribe: () => {
+                      onChange = undefined;
+                    },
+                  };
+                },
+              }),
+        );
+    },
+  });
+
+  const shell = defineComponent({
+    setup() {
+      providePlatformTimeZoneContext(ref('Asia/Shanghai'));
+      provideWorkbenchNavigation({
+        openMenu,
+        canOpenMenu: () => true,
+        openPage: () => ({ created: false }),
+        openRoute: () => ({ created: false }),
+        replaceRoute: () => ({ created: false }),
+        closeCurrentTab: () => ({ created: false }),
+        replacePage: () => undefined,
+        closePage: () => undefined,
+        setTabName: () => undefined,
+      });
+      return () => h(screen);
+    },
+  });
+
+  await page.viewport(1536, 920);
+  const wrapper = mount(shell, { attachTo: document.body });
+  try {
+    const preview = page.getByRole('region', { name: /面板预览/ });
+    const enable = page.getByRole('switch', { name: '启用 安全帽告警' });
+    const row = page.getByRole('row').filter({ hasText: '安全帽告警' });
+    const viewAll = preview.getByRole('button', { name: '查看全部' });
+    const save = page.getByRole('button', { name: '保存配置', exact: true });
+    const edit = (title: string) => page.getByRole('button', { name: '编辑 ' + title }).click();
+    const apply = () => page.getByRole('button', { name: /^应\s*用$/ }).click();
+    const missingEntry = page.getByText('此展示方式未声明「查看全部」入口。', { exact: true });
+    const unavailableMenu = page.getByText('当前账号或宿主没有可用菜单，无法查看全部。', {
+      exact: true,
+    });
+    const sample = '一项需要关注的业务事项';
+    await expect.element(enable).toHaveAttribute('aria-checked', 'false');
+    await enable.click();
+    await row.getByRole('button', { name: '上移 安全帽告警' }).click();
+    await preview.getByRole('button', { name: '安全帽告警' }).click();
+    await expect.element(viewAll).toBeVisible();
+    await expect.element(preview.getByText(sample)).toBeVisible();
+    await expect.element(preview.getByRole('button', { name: sample })).not.toBeInTheDocument();
+    await viewAll.click();
+    expect(openMenu).not.toHaveBeenCalled();
+
+    await preview.getByRole('button', { name: '站内信' }).click();
+    await edit('安全帽告警');
+    const icon = page.getByRole('button', { name: /^图标 · / });
+    const picker = page.getByRole('group', { name: '图标', exact: true });
+    const iconSearch = picker.getByRole('textbox', { name: '搜索图标' });
+    const cancel = () => page.getByRole('button', { name: /^取\s*消$/ }).click();
+    const mailOption = picker.getByRole('button', { name: '信封', exact: true });
+    const defaultIcon = picker.getByRole('button', { name: '使用来源默认图标', exact: true });
+    const chooseMailIcon = async () => {
+      await icon.click();
+      await mailOption.click();
+    };
+    await expect.element(preview.getByRole('heading', { name: '安全帽告警' })).toBeVisible();
+    await expect.element(page.getByText(key, { exact: true })).not.toBeVisible();
+    await page.getByText('来源信息', { exact: true }).click();
+    await expect.element(page.getByText(key, { exact: true })).toBeVisible();
+    await icon.click();
+    await expect.element(iconSearch).toHaveFocus();
+    await expect.element(defaultIcon).toHaveAttribute('aria-pressed', 'true');
+    expect(defaultIcon.element().querySelector('svg.lucide-hard-hat')).not.toBeNull();
+    expect(mailOption.element().querySelector('svg[data-icon="mail"]')).not.toBeNull();
+    expect(mailOption.element().textContent?.trim()).toBe('');
+    await iconSearch.fill('不存在的图标');
+    await expect.element(picker.getByRole('status')).toHaveTextContent('没有匹配的图标');
+    await expect.element(defaultIcon).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(icon).toHaveFocus();
+    await expect.element(picker).not.toBeInTheDocument();
+    await icon.click();
+    await iconSearch.fill('MAIL');
+    await expect.element(mailOption).toBeVisible();
+    await expect.element(picker.getByRole('button', { name: '公告', exact: true })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Tab}');
+    await expect.element(mailOption).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await expect.element(icon).toHaveFocus();
+    await expect.element(preview.getByRole('heading', { name: '安全帽告警' })).toBeVisible();
+    expect(
+      preview.getByRole('button', { name: '安全帽告警' }).element().querySelector('[data-icon="mail"]'),
+    ).not.toBeNull();
+    await cancel();
+    expect(
+      preview.getByRole('button', { name: '安全帽告警' }).element().querySelector('[data-icon="mail"]'),
+    ).toBeNull();
+
+    await edit('安全帽告警');
+    await expect.element(missingEntry).not.toBeInTheDocument();
+    await expect.element(unavailableMenu).not.toBeInTheDocument();
+    await page.getByRole('textbox', { name: '显示名称' }).fill('现场安全帽告警');
+    await page.getByText('待处置告警', { exact: true }).click();
+    await page.getByText('高优先级告警', { exact: true }).click();
+    await page.getByText('标准列表 · 当前告警', { exact: true }).click();
+    await page.getByText('标准列表 · 受限入口的告警', { exact: true }).click();
+    await expect.element(unavailableMenu).toBeVisible();
+    await expect.element(missingEntry).not.toBeInTheDocument();
+    await page.screenshot({ path: '../../test-results/notification-standard-unavailable-menu.png' });
+    await page.getByTitle('标准列表 · 受限入口的告警', { exact: true }).first().click();
+    await page.getByText('标准列表 · 仅显示摘要', { exact: true }).click();
+    await expect.element(missingEntry).toBeVisible();
+    await expect.element(unavailableMenu).not.toBeInTheDocument();
+    await expect.element(viewAll).not.toBeInTheDocument();
+    await expect.element(preview.getByRole('heading', { name: '现场安全帽告警' })).toBeVisible();
+    await chooseMailIcon();
+    expect(icon.element().querySelector('[data-icon="mail"]')).not.toBeNull();
+    await icon.click();
+    await expect.element(icon).toHaveAttribute('aria-expanded', 'true');
+    await expect.element(mailOption).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      preview.getByRole('button', { name: '现场安全帽告警' }).element().querySelector('[data-icon="mail"]'),
+    ).not.toBeNull();
+    await page.screenshot({ path: '../../test-results/notification-source-edit-icons.png' });
+    await userEvent.keyboard('{Escape}');
+    await page.screenshot({ path: '../../test-results/notification-standard-missing-entry.png' });
+    await apply();
+    expect(settings.business[key]?.icon).toBeUndefined();
+    await expect.element(viewAll).not.toBeInTheDocument();
+    await expect.element(preview.getByText(sample)).toBeVisible();
+    await expect.element(preview.getByText(/待关注 · 标准列表 · 仅显示摘要/)).toBeVisible();
+    await expect.element(preview.getByText('2026-11-28 09:40')).toBeVisible();
+    await expect.element(preview.getByRole('button', { name: sample })).not.toBeInTheDocument();
+    await expect.element(preview.getByRole('link', { name: sample })).not.toBeInTheDocument();
+    await expect
+      .element(preview.getByRole('button', { name: '现场安全帽告警' }))
+      .toHaveAttribute('aria-description', '高优先级告警 1');
+    expect(reads).toEqual([]);
+    await page.screenshot({ path: '../../test-results/notification-standard-preview.png' });
+    await save.click();
+    await expect.element(page.getByText('配置已保存')).toBeVisible();
+    expect(settings.order[0]).toBe(key);
+    expect(settings.business[key]?.icon).toBe('mail');
+
+    settingsVisible.value = false;
+    const dialog = page.getByRole('dialog', { name: '消息通知' });
+    await page.getByRole('button', { name: '消息通知，共 2 项' }).click();
+    await expect.element(dialog.getByText(rowTitle)).toBeVisible();
+    await expect
+      .element(dialog.getByText('2026-11-28 09:40'))
+      .toHaveAttribute('datetime', '2026-11-28T01:40:00.000Z');
+    await expect.element(dialog.getByRole('button', { name: '查看全部' })).not.toBeInTheDocument();
+    rowTitle = '东门安全帽已恢复';
+    count = 1;
+    onChange?.({ sectionKey: key, tenantId: 'plant' });
+    await expect.element(dialog.getByText(rowTitle)).toBeVisible();
+    await expect.element(page.getByRole('button', { name: '消息通知，共 1 项' })).toBeVisible();
+    expect(reads).toContain(path + '/standard/' + key + '/urgent/summary/items');
+
+    settingsVisible.value = true;
+    reads.length = 0;
+    await edit('现场安全帽告警');
+    await page.viewport(390, 890);
+    await icon.click();
+    await expect.element(picker).toBeVisible();
+    const pickerBounds = picker.element().getBoundingClientRect();
+    expect(pickerBounds.left).toBeGreaterThanOrEqual(0);
+    expect(pickerBounds.right).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: '../../test-results/notification-source-edit-icons-mobile.png' });
+    await defaultIcon.click();
+    expect(icon.element().querySelector('svg.lucide-hard-hat')).not.toBeNull();
+    await expect.element(icon).toHaveFocus();
+    expect(settings.business[key]?.icon).toBe('mail');
+    await page.viewport(1536, 960);
+    await page.getByText('高优先级告警', { exact: true }).click();
+    await page.getByText('待处置告警', { exact: true }).click();
+    await page.getByText('标准列表 · 仅显示摘要', { exact: true }).click();
+    await page.getByText('标准列表 · 当前告警', { exact: true }).click();
+    await expect.element(missingEntry).not.toBeInTheDocument();
+    await expect.element(unavailableMenu).not.toBeInTheDocument();
+    await apply();
+    await preview.getByRole('button', { name: '现场安全帽告警' }).click();
+    await expect.element(viewAll).toBeVisible();
+    expect(reads).toEqual([]);
+    await save.click();
+    await expect.element(page.getByText('配置已保存')).toBeVisible();
+    expect(settings.business[key]?.icon).toBeNull();
+    settingsVisible.value = false;
+    await page.getByRole('button', { name: '消息通知，共 4 项' }).click();
+    await expect.element(dialog.getByText(rowTitle)).toBeVisible();
+    await page.screenshot({ path: '../../test-results/notification-standard-runtime.png' });
+    await dialog.getByRole('button', { name: '查看全部' }).click();
+    expect(openMenu).toHaveBeenCalledExactlyOnceWith(menu);
+    await expect.element(dialog).not.toBeInTheDocument();
   } finally {
     wrapper.unmount();
   }

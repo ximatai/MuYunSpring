@@ -263,6 +263,28 @@ const { explorer, session } = useTenantScope({
 默认和 `footer` 插槽。业务仍负责筛选与数据请求；无需直接使用 Ant Design Vue API。
 两组件样式均通过上述 `style.css` 显式导入。
 
+## 自定义业务表单的图标字段
+
+```vue
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { UiIconPicker, businessIconOptions, useLanguageContext, type UiIconName } from '@ximatai/muyun-web-app';
+
+const icon = ref<UiIconName | null>(null);
+const language = useLanguageContext();
+const options = computed(() => businessIconOptions(language));
+</script>
+
+<template>
+  <UiIconPicker v-model="icon" label="分类图标" :options="options" />
+</template>
+```
+
+`null` 表示未设置图标。需要恢复默认值时，传入 `default-option`，例如 `{ name: 'app', label: '继承默认图标' }`。
+该选项会写入 `null`，省略其 `name` 时以纯文本呈现。省略整个选项时，表单从空值开始且面板只提供图标选项。
+`disabled` 关闭交互并移出键盘焦点顺序，`readonly` 保留可聚焦的当前值展示。业务可传入自己的图标子集，
+也可用 `businessIconNames` 读取共享稳定标识。样式沿用根包的 `style.css`。
+
 ## 临时业务提醒
 
 使用 `AppWorkbenchShell` 时，将当前身份的 `notifications`、`liveNotifications`、`executeAction` 和 `dismiss` 传入
@@ -272,6 +294,11 @@ const { explorer, session } = useTenantScope({
 工作台优先显示有效的业务发生时间 `occurredAt`，否则使用当前会话首次在线接收时记录的 `receivedAt`。
 直接传入通知集合的宿主也可以继续省略时间字段，工作台首次看到条目进入 `liveNotifications` 时会记录接收时间。
 只有恢复快照且缺少业务发生时间的条目省略时间。两处时间都使用账号时区，完整时间提示说明来源。
+
+标准列表型小铃铛来源可以由业务后端声明。将当前会话使用的宿主 HTTP 客户端传给
+`AppWorkbenchShell.notificationConfigurationHttp`，工作台会从生效配置装配这类板块。
+需要自定义 Vue 交互时继续传入 `notificationSections`。同一标识优先使用宿主已安装的板块。
+后端声明与权限契约见[后端声明标准列表](../platform/MESSAGE_NOTIFICATION_SYSTEM.md#后端声明标准列表)。
 
 独立使用公开 `BusinessNotificationPanel` 的宿主可以继续传入 `notifications`、`executeAction` 和可选附件槽，
 并用 `@dismiss` 同步删除会话条目。动作成功后是否移除由 `dismissOnSuccess` 声明，取消或失败返回 `false`。

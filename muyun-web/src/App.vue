@@ -495,6 +495,10 @@ useWorkbenchMenuRefresh({
 });
 provideWorkbenchNavigation({
   refreshMenus: refreshWorkbenchMenus,
+  canOpenMenu: (menu) => {
+    const target = getMenuNavigationTarget(menu);
+    return Boolean(target && canResolveMenuNavigationTarget(target, platformAdminRouteResolveOptions));
+  },
   openMenu: (menu) => {
     const target = getMenuNavigationTarget(menu);
     if (target) handleSelectMenu(menu, target);

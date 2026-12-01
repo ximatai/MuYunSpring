@@ -11,6 +11,7 @@ export interface OpenRouteOptions {
 export interface WorkbenchNavigation {
   /** Reloads visible menus without resetting open pages or their edits. */
   refreshMenus?(): Promise<MenuTreeNode[]>;
+  canOpenMenu?(menu: MenuRecord): boolean;
   /** Uses the same navigation policy as clicking a sidebar menu. */
   openMenu?(menu: MenuRecord): void;
   openRoute(path: string, options?: OpenRouteOptions): WorkbenchPageOpenResult;

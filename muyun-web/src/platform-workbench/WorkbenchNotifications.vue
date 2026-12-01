@@ -41,6 +41,7 @@ const props = defineProps<{
   ) => boolean;
   preview?: boolean;
   previewSelectedKey?: string;
+  previewEditingKey?: string;
 }>();
 
 const emit = defineEmits<{ dismissNotice: [id: string]; focusFallback: [] }>();
@@ -146,6 +147,15 @@ watch(
   (length) => {
     if (props.preview) open.value = length > 0;
     else if (!length) open.value = false;
+  },
+);
+watch(
+  () => props.previewEditingKey,
+  (key) => {
+    if (props.preview && key) {
+      selectedKey.value = key;
+      open.value = true;
+    }
   },
 );
 
@@ -297,6 +307,22 @@ function panelNavigation(host: WorkbenchNavigation): WorkbenchNavigation {
 }
 const panelNavigator = !props.preview && navigation ? panelNavigation(navigation) : undefined;
 const canOpenRoute = computed(() => props.preview || Boolean(panelNavigator));
+const canOpenFullEntry = computed(() => {
+  const section = selected.value?.section;
+  return Boolean(
+    section?.fullEntryMenu ? props.preview || navigation?.openMenu : section?.route && canOpenRoute.value,
+  );
+});
+function openFullEntry() {
+  if (props.preview) return;
+  const section = selected.value?.section;
+  if (section?.fullEntryMenu && navigation?.openMenu) {
+    navigation.openMenu(section.fullEntryMenu);
+    closeAfterNavigation();
+  } else if (section?.route) {
+    openPanelRoute(section.route);
+  }
+}
 function openPanelRoute(route: string) {
   panelNavigator?.openRoute(route);
 }
@@ -395,11 +421,11 @@ if (panelNavigator) provideWorkbenchNavigation(panelNavigator);
               {{ sectionTitle(selected.section) }}
             </h2>
             <UiButton
-              v-if="selected.section.route && canOpenRoute && !selected.accessDenied"
+              v-if="canOpenFullEntry && !selected.accessDenied"
               class="notification-open-page"
               type="link"
               size="small"
-              @click="openPanelRoute(selected.section.route)"
+              @click="openFullEntry"
             >
               {{ language.t('platform.workbench.notification.open-page', '查看全部') }}
             </UiButton>
@@ -422,24 +448,11 @@ if (panelNavigator) provideWorkbenchNavigation(panelNavigator);
             :aria-labelledby="sectionTitleId"
             tabindex="0"
           >
-            <div
-              v-if="selected.section.key !== immediateKey"
-              class="notification-count-status"
-              aria-live="polite"
-            >
-              <span>{{ selected.section.countLabel(language) }}</span>
-              <template v-if="selected.failed">
-                <span class="notification-count-unavailable">{{ unavailable }}</span>
-                <UiButton size="small" type="link" @click="invalidate(selected.section.key)">
-                  {{ language.t('platform.workbench.notification.retry', '重试') }}
-                </UiButton>
-              </template>
-              <span v-else-if="selected.count === undefined && selected.refreshing">
-                {{ language.t('platform.workbench.notification.loading', '正在加载') }}
-              </span>
-              <span v-else-if="selected.count !== undefined" class="notification-count-value">
-                {{ selected.count }}
-              </span>
+            <div v-if="selected.failed" class="notification-count-status" aria-live="polite">
+              <span>{{ unavailable }}</span>
+              <UiButton size="small" type="link" @click="invalidate(selected.section.key)">
+                {{ language.t('platform.workbench.notification.retry', '重试') }}
+              </UiButton>
             </div>
             <ImmediateNotificationPanel
               v-if="selected.section.key === immediateKey && runNoticeAction && isNoticeActionDisabled"
@@ -664,21 +677,7 @@ if (panelNavigator) provideWorkbenchNavigation(panelNavigator);
   min-height: 20px;
   margin-block-end: 2px;
   padding-inline: 6px;
-  color: var(--muyun-text-secondary);
-  font-size: var(--muyun-font-size-helper, 12px);
-}
-.notification-count-value {
-  min-width: 18px;
-  padding-inline: 4px;
-  border-radius: 9px;
-  background: var(--muyun-hover);
-  color: var(--muyun-text-body);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-}
-.notification-count-unavailable {
   color: var(--muyun-danger-text);
+  font-size: var(--muyun-font-size-helper, 12px);
 }
 </style>

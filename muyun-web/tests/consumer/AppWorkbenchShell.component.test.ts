@@ -1061,6 +1061,143 @@ it('reconciles effective notification sources on same-session reconnect', async 
   }
 });
 
+it.each(['changed', 'unchanged', 'disabled', 'session replaced', 'temporary failure'] as const)(
+  'calibrates a rejected standard notification snapshot once when configuration is %s',
+  async (scenario) => {
+    const key = 'business.safety_alert';
+    const base = '/platform.notification_source_configuration';
+    const originalTarget = `${base}/standard/${key}/pending/recent`;
+    const updatedTarget = `${base}/standard/${key}/urgent/summary`;
+    const original = {
+      order: [key],
+      business: { [key]: { enabled: true, countTarget: 'pending', displayTarget: 'recent' } },
+      standard: { [key]: { appearance: { title: '安全帽告警', icon: 'safety' }, countLabel: '待处置' } },
+    };
+    const updated = {
+      ...original,
+      business: { [key]: { enabled: true, countTarget: 'urgent', displayTarget: 'summary' } },
+      standard: { [key]: { ...original.standard[key], countLabel: '高优先级' } },
+    };
+    let changedElsewhere = false;
+    let completeEffective!: (settings: unknown) => void;
+    let failEffective!: (error: AppError) => void;
+    let pendingEffective = new Promise((resolve, reject) => {
+      completeEffective = resolve;
+      failEffective = reject;
+    });
+    const fetchEffective = vi.fn<(path: string) => Promise<unknown>>(() =>
+      changedElsewhere ? pendingEffective : Promise.resolve(original),
+    );
+    const denied = new AppError('The current account cannot use this notification source target.', {
+      status: 403,
+    });
+    let failDelayedCount: (() => void) | undefined;
+    const deny = vi.fn<(path: string) => Promise<never>>(async (path) => {
+      if (scenario === 'temporary failure' && path.endsWith('/count') && !failDelayedCount) {
+        return new Promise((_, reject) => (failDelayedCount = () => reject(denied)));
+      }
+      throw denied;
+    });
+    const http: HttpClient = {
+      async request<T>({ path }: HttpRequestOptions): Promise<T> {
+        if (path === base + '/effective') return (await fetchEffective(path)) as T;
+        if (path === updatedTarget + '/count') return { count: 7 } as T;
+        if (path === updatedTarget + '/items') return [{ key: 'urgent', title: '高优先级告警摘要' }] as T;
+        if (changedElsewhere) return deny(path);
+        if (path === originalTarget + '/count') return { count: 2 } as T;
+        throw new Error(path);
+      },
+    };
+    const wrapper = mount(AppWorkbenchShell, {
+      props: { startup: startup(), location: tabs[0]!.fullPath, notificationConfigurationHttp: http },
+    });
+    const trigger = () => wrapper.find('.notification-trigger-button');
+    const retryCount = () =>
+      document.querySelector<HTMLButtonElement>('.notification-count-status button')!.click();
+    const openBell = () =>
+      wrapper
+        .getComponent(WorkbenchNotifications)
+        .findComponent({ name: 'UiPopover' })
+        .vm.$emit('update:open', true);
+    try {
+      await flushPromises();
+      expect(trigger().attributes('aria-label')).toBe('消息通知，共 2 项');
+      changedElsewhere = true;
+      openBell();
+      await vi.waitFor(() => {
+        expect(deny).toHaveBeenCalledWith(originalTarget + '/items');
+        expect(deny).toHaveBeenCalledWith(originalTarget + '/count');
+      });
+      expect(fetchEffective).toHaveBeenCalledTimes(2);
+
+      if (scenario === 'temporary failure') {
+        failEffective(new AppError('Unavailable', { status: 503 }));
+        await flushPromises();
+        failDelayedCount!();
+        await flushPromises();
+        expect(trigger().attributes('aria-label')).toContain('部分数量暂不可用');
+        expect(fetchEffective).toHaveBeenCalledTimes(2);
+
+        pendingEffective = Promise.resolve(updated);
+        retryCount();
+        await vi.waitFor(() => expect(trigger().attributes('aria-label')).toBe('消息通知，共 7 项'));
+        expect(document.body.textContent).toContain('高优先级告警摘要');
+        expect(fetchEffective).toHaveBeenCalledTimes(3);
+        return;
+      }
+
+      if (scenario === 'session replaced') {
+        const completePreviousSession = completeEffective;
+        changedElsewhere = false;
+        // The host returns the same snapshot object for a replacement session.
+        await wrapper.setProps({ startup: startup() });
+        completePreviousSession(updated);
+        await flushPromises();
+        expect(trigger().attributes('aria-label')).toBe('消息通知，共 2 项');
+        expect(trigger().attributes('aria-expanded')).toBe('false');
+        expect(fetchEffective).toHaveBeenCalledTimes(3);
+
+        changedElsewhere = true;
+        pendingEffective = new Promise((resolve) => (completeEffective = resolve));
+        openBell();
+        await vi.waitFor(() => expect(fetchEffective).toHaveBeenCalledTimes(4));
+        completeEffective(updated);
+        await flushPromises();
+        expect(trigger().attributes('aria-label')).toBe('消息通知，共 7 项');
+        expect(document.body.textContent).toContain('高优先级告警摘要');
+        return;
+      }
+
+      completeEffective(
+        scenario === 'changed'
+          ? updated
+          : scenario === 'disabled'
+            ? {
+                ...original,
+                business: { [key]: { ...original.business[key], enabled: false } },
+                standard: {},
+              }
+            : original,
+      );
+      await flushPromises();
+      if (scenario === 'changed') {
+        expect(trigger().attributes('aria-label')).toBe('消息通知，共 7 项');
+        expect(document.body.textContent).toContain('高优先级告警摘要');
+      } else if (scenario === 'disabled') {
+        expect(trigger().exists()).toBe(false);
+      } else {
+        expect(trigger().attributes('aria-label')).toContain('部分数量暂不可用');
+        retryCount();
+        await vi.waitFor(() => expect(deny).toHaveBeenCalledTimes(3));
+        expect(trigger().attributes('aria-label')).toContain('部分数量暂不可用');
+      }
+      expect(fetchEffective).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+    }
+  },
+);
+
 it.each(['replace', 'remove and restore', 'change session scope', 'expire'] as const)(
   'keeps the current instant reminder actionable after an older request completes (%s)',
   async (scenario) => {

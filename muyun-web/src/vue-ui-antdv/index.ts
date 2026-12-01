@@ -58,6 +58,9 @@ export {
 } from './feedback';
 export type { UiFeedbackOptions, UiFeedbackTone } from './feedback';
 export { resolveFieldComponent } from './registry';
+export { default as UiIconPicker } from './components/UiIconPicker.vue';
+export { businessIconNames, businessIconOptions } from './businessIcons';
+export type { UiIconOption } from './types';
 export type { UiIconName } from './components/UiIcon.vue';
 export type { UiSidePanelScope } from './components/sidePanelHost';
 export { isUiDrawerWidth, resolveUiDrawerWidth, uiDrawerWidths } from './drawerWidth';

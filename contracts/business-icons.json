@@ -1,0 +1,18 @@
+{
+  "mail": "Envelope",
+  "announcement": "Announcement",
+  "check": "Check",
+  "notification": "Bell",
+  "safety": "Hard hat",
+  "help": "Help",
+  "user": "Person",
+  "settings": "Settings",
+  "app": "Application",
+  "locate": "Location",
+  "lock": "Lock",
+  "eye": "Observation",
+  "pin": "Pin",
+  "layout": "Hierarchy",
+  "language": "Globe",
+  "assistant": "Assistant"
+}

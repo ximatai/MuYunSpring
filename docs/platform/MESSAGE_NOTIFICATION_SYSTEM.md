@@ -24,9 +24,9 @@
 | 注册内容 | 业务与平台的约定 |
 | --- | --- |
 | 稳定标识、标题和图标 | 标识用于配置、刷新和定位；标题与图标用于呈现。宿主装配板块，租户配置顺序与可编辑来源，当前用户权限进一步决定可见范围。 |
-| 数量查询 URL | 返回当前用户、当前租户下该板块的权威数量，可适配已有查询。板块应写清数字代表未读、待签、待办或仍需关注的报警。查询数量无需挂载面板组件。普通板块返回数量即可；若数量会随时间自然变化，板块可附上来源端评估数量时距下次变化的剩余毫秒数。工作台从收到结果起计时，避免响应有延迟时提前重查。 |
+| 数量查询 | 返回当前用户、当前租户下该板块的权威数量，可适配已有查询。板块应写清数字代表未读、待签、待办或仍需关注的报警。查询数量无需挂载面板组件。普通板块返回数量即可；若数量会随时间自然变化，板块可附上来源端评估数量时距下次变化的剩余毫秒数。工作台从收到结果起计时，避免响应有延迟时提前重查。 |
 | 变化通知 | 业务提交成功后，通过平台通知受影响的用户及板块。一次转办可能同时影响原办理人与新办理人。平台复用实时连接，收到信号后重查数量。 |
-| 展示内容 | 业务可以复用标准列表或注册宿主组件。标准组件承载加载、空态、失败重试和列表交互；自定义内容适应面板空间。完整业务页通过宿主注册的路由打开。 |
+| 展示内容 | 业务可以复用标准列表或注册宿主组件。标准组件承载加载、空态、失败重试和列表交互；自定义内容适应面板空间。完整业务页通过当前可用的工作台菜单或宿主注册的路由打开。 |
 
 工作台按以下步骤交付：
 
@@ -95,6 +95,51 @@
 
 工作台的「平台设置 › 小铃铛来源配置」应用于当前租户，管理入口由 `platform.notification_source_configuration` 的菜单与 `manage` 动作授权控制。租户内普通账号登录时读取自己的生效配置，板块和记录查询继续按原有授权与数据范围执行。配置键由身份上下文确定，管理端使用 `GET /platform.notification_source_configuration` 读取配置并用同一路径 `PUT` 提交，提交携带读取到的版本。运行态从该路径的 `/effective` 读取。排序、启停与抽屉编辑构成一份草稿，统一保存；版本冲突后可以加载最新版本，复核仍可用的草稿。来源或目标选项失效时，界面提示移除对应草稿。
 
-平台内置来源由宿主装配，配置只记录其排序。业务来源需要后端通过 `NotificationSourceContribution` 声明目标及其已有查询动作，并在前端板块的 `configuration` 中按相同标识注册数量加载器、标准列表加载器或宿主组件。注册时应让板块标识与变更通知键相同。业务目标只在已有动作授权范围内可选，生效读取重新校验。宿主提交和执行自己的注册处理器，配置表只保存注册标识、显示名称、图标、启停与顺序。自有工作台使用 `AppWorkbenchShell` 时，可传入与宿主及当前身份绑定的 `notificationConfigurationHttp`。沿用原注册契约的板块仍按宿主顺序和权限显示。声明 `configuration` 的业务来源从服务端取得当前会话的生效配置后才查询或挂载。
+平台内置来源由宿主装配，配置只记录其排序。新标准列表来源可由 Java 后端单独声明，工作台按当前账号的生效描述构造板块。租户配置保存来源标识、目标标识、显示名称、图标、启停与顺序。目标选项来自已声明且当前账号有权使用的动作，运行态会再次校验。业务板块的标识也是 `NotificationSectionChanges.changed` 使用的变更通知键。
+
+来源图标使用 [业务图标目录](../../contracts/business-icons.json) 中区分大小写的稳定标识。选择「使用来源默认图标」会将覆盖值保存为 `null`，随来源声明的图标显示。
+
+### 后端声明标准列表
+
+注册一个 `NotificationSourceContribution` Bean，提供 `Appearance`、至少一个 `CountTarget` 和一个 `DisplayTarget`。每个目标引用现有已发布的列表级动作。计数返回 `Count`，可带 `refreshAfterMs`。展示目标的 `StandardList` 提供最多 20 条业务摘要，使用 `Item` 声明稳定条目标识、标题、可选摘要和发生时间。平台在目标动作的授权上下文中执行查询，传入该动作的生效权限策略，并保留认证账号与租户上下文。查询应复用业务授权读服务，按生效策略应用记录数据权限和业务可见范围。
+
+配置启用后，`/effective` 下发标准板块的生效描述。工作台使用同宿主的 `GET /platform.notification_source_configuration/standard/{key}/{count}/{display}/count` 和 `/items`，服务端按当前租户和账号复核启用状态、当前选择和两个目标的动作权限。完整入口可在 `StandardList` 声明模块别名。当前账号同时拥有对应菜单权限且宿主可打开可见的内部菜单时，预览和实际板块显示「查看全部」。
+
+安全帽告警接入示例。将模块别名、动作码和 `SafetyAlertService` 的读方法替换为项目中已有的实现。
+
+```java
+import java.util.List;
+import net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution;
+import net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.*;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration(proxyBeanMethods = false)
+class SafetyAlertNotificationConfiguration {
+    static final String MODULE = "safety.helmet_alert";
+    static final String SECTION = MODULE;
+
+    @Bean
+    NotificationSourceContribution helmetAlerts(SafetyAlertService alerts) {
+        var query = new Permission(MODULE, "query");
+        return new NotificationSourceContribution(SECTION, false,
+                List.of(
+                        new CountTarget("pending", "待处置告警", query,
+                                policy -> new Count(alerts.countPending(policy))),
+                        new CountTarget("urgent", "高优先级告警", query,
+                                policy -> new Count(alerts.countUrgent(policy)))),
+                List.of(new DisplayTarget("recent", "近期告警", query,
+                        new StandardList(policy -> alerts.latestPending(policy, 20).stream()
+                                .map(alert -> new Item(alert.id(), alert.title(),
+                                        alert.summary(), alert.occurredAt()))
+                                .toList(), MODULE))),
+                new Appearance("安全帽告警", "safety"));
+    }
+}
+```
+
+`StandardList` 的第二个参数填 `null` 即可省略完整入口。告警新增、升级或恢复后，在写入业务事实的同一事务内调用 `sectionChanges.changed(SafetyAlertNotificationConfiguration.SECTION, affectedUserIds)`，使用注入的 `NotificationSectionChanges` 登记受影响的用户。事务提交后平台刷新板块。
+
+自有工作台通过 `AppWorkbenchShell.notificationConfigurationHttp` 传入与当前身份绑定的业务宿主 HTTP 客户端。需要自定义 Vue 交互的业务仍可用四参数 `NotificationSourceContribution` 声明配置目标，并在前端板块的 `configuration` 注册同名处理器。宿主已安装板块与后端标准来源标识相同时，保留宿主板块。既有独立注册的板块继续采用宿主排序和可见性规则。
 
 预览使用与顶栏相同的面板，选择各板块时只显示示例摘要和发生时间。自定义组件的预览显示示例摘要和选定组件名。实际站内信显示会话活动时间，公告显示版本发布时间，流程待办显示任务产生时间，留存提醒显示最新更新时间。标准列表接入方可通过可选的 `occurredAt` 提供权威时间戳，前端使用账号时区和当前语言格式化。

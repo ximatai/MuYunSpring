@@ -1,5 +1,5 @@
 import type { Component } from 'vue';
-import type { CurrentUser, MenuTreeNode } from '@muyun/web-contracts';
+import type { CurrentUser, MenuRecord, MenuTreeNode } from '@muyun/web-contracts';
 import type { LanguageContext } from '@muyun/web-core';
 import type { UiIconName } from '@muyun/vue-ui-antdv';
 
@@ -51,6 +51,8 @@ export type NotificationSection = {
   loadCount(context: NotificationSectionRequest): Promise<number | NotificationSectionCount>;
   /** Optional full-page destination registered by the host. */
   route?: string;
+  /** Optional full-page destination using the workbench's current visible menu. */
+  fullEntryMenu?: MenuRecord;
   /** Optional settings targets also declared by this host on its own backend. */
   configuration?: {
     counts: Readonly<

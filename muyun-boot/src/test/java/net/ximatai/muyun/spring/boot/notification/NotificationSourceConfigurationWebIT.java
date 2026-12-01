@@ -2,6 +2,9 @@ package net.ximatai.muyun.spring.boot.notification;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import net.ximatai.muyun.spring.boot.MuYunSpringApplication;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.role.Role;
 import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
@@ -43,12 +46,20 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Appearance;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Count;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.CountTarget;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.DisplayTarget;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Item;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Permission;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.StandardList;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -132,10 +143,122 @@ class NotificationSourceConfigurationWebIT {
         assertThat(hidden.path("order").toString()).doesNotContain(BUSINESS);
     }
 
+    @Test void onlyPersistsBusinessIconIdsAndKeepsExistingOverridesUntilReset() {
+        var manager = user(tenant());
+        grant(manager, MODULE, "manage");
+        var effectiveIcon = "/standard/" + BUSINESS + "/appearance/icon";
+        var settingIcon = "/business/" + BUSINESS + "/icon";
+
+        body(request(manager, HttpMethod.PUT, PATH, save(-1, "pending", MAIL)));
+        var stored = body(request(manager, HttpMethod.GET, PATH, null));
+        assertThat(stored.at(settingIcon).asText()).isEqualTo("safety");
+
+        for (String invalid : List.of("PIN", " pin ", "unsupported-icon", "zoom-in", "")) {
+            assertStatus(request(manager, HttpMethod.PUT, PATH, withIcon(0, invalid)), HttpStatus.BAD_REQUEST);
+        }
+        var edited = body(request(manager, HttpMethod.PUT, PATH, withIcon(0, "pin")));
+        assertThat(edited.at(settingIcon).asText()).isEqualTo("pin");
+        assertThat(body(request(manager, HttpMethod.GET, PATH + "/effective", null)).at(settingIcon).asText())
+                .isEqualTo("pin");
+
+        body(request(manager, HttpMethod.PUT, PATH, withIcon(1, null)));
+        var effective = body(request(manager, HttpMethod.GET, PATH + "/effective", null));
+        assertThat(effective.at(settingIcon).isNull()).isTrue();
+        assertThat(effective.at(effectiveIcon).asText()).isEqualTo("safety");
+    }
+
+    private static Map<String, Object> withIcon(int version, String icon) {
+        var source = new LinkedHashMap<String, Object>();
+        source.put("enabled", true);
+        source.put("countTarget", "pending");
+        source.put("displayTarget", "standard");
+        source.put("icon", icon);
+        return Map.of("version", version, "order", List.of(MAIL, BUSINESS), "business", Map.of(BUSINESS, source));
+    }
+
+    @Test void executesOnlyEnabledSelectedStandardQueriesForTheCurrentUserAndTenant() {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS notification_test_safety_alert (
+                    id text PRIMARY KEY, tenant_id text NOT NULL, owner_id text NOT NULL,
+                    title text NOT NULL, urgent boolean NOT NULL, occurred_at timestamptz NOT NULL)
+                """);
+        String tenant = tenant();
+        var manager = user(tenant);
+        var responder = user(tenant);
+        var colleague = user(tenant);
+        var foreign = user(tenant());
+        grant(manager, MODULE, "manage");
+        grant(responder, MODULE, "manage");
+        grant(manager, AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT, "menu");
+        grant(responder, AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT);
+        recordAlert(responder, "East gate helmet offline", true);
+        recordAlert(responder, "West gate helmet low battery", false);
+        recordAlert(colleague, "Colleague only", true);
+        recordAlert(foreign, "Other tenant only", true);
+        var pending = standardPath("pending", "standard");
+        var restricted = standardPath("restricted", "summary");
+        var effective = PATH + "/effective";
+
+        assertStatus(request(null, HttpMethod.GET, pending + "/count", null), HttpStatus.UNAUTHORIZED);
+        assertStatus(request(responder, HttpMethod.GET, pending + "/count", null), HttpStatus.FORBIDDEN);
+        var catalog = body(request(manager, HttpMethod.GET, PATH, null));
+        assertThat(catalog.at("/choices/0/appearance/title").asText()).isEqualTo("Helmet alerts");
+        assertThat(catalog.at("/choices/0/displays/0/fullEntryDeclared").booleanValue()).isTrue();
+        assertThat(catalog.at("/choices/0/displays/0/fullEntryModuleAlias").asText())
+                .isEqualTo(AnnouncementService.MODULE_ALIAS);
+        assertThat(catalog.at("/choices/0/displays/1/fullEntryDeclared").isBoolean()).isTrue();
+        assertThat(catalog.at("/choices/0/displays/1/fullEntryDeclared").booleanValue()).isFalse();
+        var restrictedCatalog = body(request(responder, HttpMethod.GET, PATH, null));
+        assertThat(restrictedCatalog.at("/choices/0/displays/0/fullEntryDeclared").booleanValue()).isTrue();
+        assertThat(restrictedCatalog.at("/choices/0/displays/0/fullEntryModuleAlias").isNull()).isTrue();
+        body(request(manager, HttpMethod.PUT, PATH, save(-1, "pending", MAIL)));
+        assertThat(body(request(manager, HttpMethod.GET, effective, null))
+                .at("/standard/" + BUSINESS + "/fullEntryModuleAlias").asText())
+                .isEqualTo(AnnouncementService.MODULE_ALIAS);
+        assertThat(body(request(responder, HttpMethod.GET, effective, null))
+                .at("/standard/" + BUSINESS + "/fullEntryModuleAlias").isNull()).isTrue();
+        assertThat(body(request(responder, HttpMethod.GET, pending + "/count", null)).path("count").asInt())
+                .isEqualTo(2);
+        var items = body(request(responder, HttpMethod.GET, pending + "/items", null));
+        assertThat(items).hasSize(2);
+        assertThat(items.at("/0/title").asText()).isEqualTo("East gate helmet offline");
+        assertThat(items.at("/0/occurredAt").asText()).isEqualTo("2026-11-28T01:40:00Z");
+        assertThat(items.toString()).doesNotContain("Colleague only", "Other tenant only");
+        assertThat(body(request(manager, HttpMethod.GET, pending + "/items", null))).isEmpty();
+        assertStatus(request(foreign, HttpMethod.GET, pending + "/items", null), HttpStatus.FORBIDDEN);
+        assertStatus(request(foreign, HttpMethod.GET, pending + "/count", null, tenant), HttpStatus.FORBIDDEN);
+
+        body(request(manager, HttpMethod.PUT, PATH, settings(0, "restricted", "summary", true, MAIL)));
+        assertStatus(request(responder, HttpMethod.GET, pending + "/count", null), HttpStatus.FORBIDDEN);
+        assertStatus(request(colleague, HttpMethod.GET, restricted + "/count", null), HttpStatus.FORBIDDEN);
+        assertStatus(request(colleague, HttpMethod.GET, restricted + "/items", null), HttpStatus.FORBIDDEN);
+        assertThat(body(request(responder, HttpMethod.GET, restricted + "/count", null)).path("count").asInt())
+                .isEqualTo(1);
+        assertThat(body(request(responder, HttpMethod.GET, restricted + "/items", null))).hasSize(1);
+        assertThat(body(request(manager, HttpMethod.GET, effective, null))
+                .at("/standard/" + BUSINESS + "/fullEntryModuleAlias").isNull()).isTrue();
+        body(request(manager, HttpMethod.PUT, PATH, settings(1, "restricted", "summary", false, MAIL)));
+        assertStatus(request(responder, HttpMethod.GET, restricted + "/items", null), HttpStatus.FORBIDDEN);
+        assertThat(body(request(responder, HttpMethod.GET, effective, null)).path("standard")).isEmpty();
+    }
+
+    private void recordAlert(Account owner, String title, boolean urgent) {
+        jdbc.update("insert into notification_test_safety_alert values (?, ?, ?, ?, ?, ?)",
+                id(), owner.tenant(), owner.id(), title, urgent, Timestamp.from(Instant.parse("2026-11-28T01:40:00Z")));
+    }
+
+    private static String standardPath(String count, String display) {
+        return PATH + "/standard/" + BUSINESS + "/" + count + "/" + display;
+    }
+
     private static Map<String, Object> save(int version, String countTarget, String first) {
+        return settings(version, countTarget, "standard", true, first);
+    }
+
+    private static Map<String, Object> settings(int version, String count, String display, boolean enabled, String first) {
         return Map.of("version", version, "order", List.of(first, BUSINESS), "business", Map.of(BUSINESS,
-                Map.of("enabled", true, "title", "Inspection alerts", "icon", "safety",
-                        "countTarget", countTarget, "displayTarget", "standard")));
+                Map.of("enabled", enabled, "title", "Inspection alerts", "icon", "safety",
+                        "countTarget", count, "displayTarget", display)));
     }
 
     private ResponseEntity<JsonNode> request(Account user, HttpMethod method, String path, Object payload) {
@@ -182,7 +305,7 @@ class NotificationSourceConfigurationWebIT {
     private void grant(Account user, String module, String... actions) {
         try (var ignored = TenantContext.use(user.tenant())) {
             var role = new Role();
-            role.setTitle("Notification source test " + module);
+            role.setTitle("Notification " + user.id().substring(0, 8) + " " + module);
             role.setAssignmentType(RoleAssignmentType.ACCOUNT);
             role.setRoleKind(RoleKind.STANDARD);
             role.setOwnerScopeType(RoleOwnerScopeType.TENANT);
@@ -229,15 +352,45 @@ class NotificationSourceConfigurationWebIT {
 
     @TestConfiguration(proxyBeanMethods = false)
     static class HostSources {
-        @Bean NotificationSourceContribution safetyAlerts() {
-            var publicAction = new NotificationSourceContribution.Permission(AnnouncementBoard.MODULE_ALIAS, "boardPage");
-            var restrictedAction = new NotificationSourceContribution.Permission(
-                    AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT);
-            return new NotificationSourceContribution(BUSINESS, true,
-                    List.of(new NotificationSourceContribution.CountTarget("pending", "Pending alerts", publicAction),
-                            new NotificationSourceContribution.CountTarget("restricted", "Restricted alerts", restrictedAction)),
-                    List.of(new NotificationSourceContribution.DisplayTarget("standard", "Alert rows",
-                            NotificationSourceContribution.DisplayMode.LIST, publicAction)));
+        @Bean NotificationSourceContribution safetyAlerts(JdbcTemplate jdbc) {
+            var publicAction = new Permission(AnnouncementBoard.MODULE_ALIAS, "boardPage");
+            var restrictedAction = new Permission(AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT);
+            return new NotificationSourceContribution(BUSINESS, false,
+                    List.of(new CountTarget("pending", "Pending alerts", publicAction, policy -> count(jdbc, false, policy)),
+                            new CountTarget("restricted", "Restricted alerts", restrictedAction,
+                                    policy -> count(jdbc, true, policy))),
+                    List.of(new DisplayTarget("standard", "Alert rows", publicAction,
+                                    new StandardList(policy -> items(jdbc, false, policy), AnnouncementService.MODULE_ALIAS)),
+                            new DisplayTarget("summary", "Urgent rows", publicAction,
+                                    new StandardList(policy -> items(jdbc, true, policy), null))),
+                    new Appearance("Helmet alerts", "safety"));
+        }
+
+        private static Count count(JdbcTemplate jdbc, boolean urgentOnly, ActionExecutionPolicy policy) {
+            assertAuthorizedQuery(urgentOnly ? AnnouncementService.EDIT : "boardPage", policy);
+            return new Count(jdbc.queryForObject("""
+                    select count(*) from notification_test_safety_alert
+                    where tenant_id = ? and owner_id = ? and (not ? or urgent)
+                    """, Long.class, TenantContext.currentTenantId().orElseThrow(),
+                    CurrentUserContext.currentUser().orElseThrow().userId(), urgentOnly));
+        }
+
+        private static List<Item> items(JdbcTemplate jdbc, boolean urgentOnly, ActionExecutionPolicy policy) {
+            assertAuthorizedQuery("boardPage", policy);
+            return jdbc.query("""
+                    select id, title, occurred_at from notification_test_safety_alert
+                    where tenant_id = ? and owner_id = ? and (not ? or urgent)
+                    order by occurred_at desc, title limit 20
+                    """, (row, n) -> new Item(row.getString(1), row.getString(2), "Inspection",
+                    row.getTimestamp(3).toInstant()), TenantContext.currentTenantId().orElseThrow(),
+                    CurrentUserContext.currentUser().orElseThrow().userId(), urgentOnly);
+        }
+
+        private static void assertAuthorizedQuery(String actionCode, ActionExecutionPolicy policy) {
+            var action = ActionExecutionContextHolder.current().orElseThrow();
+            assertThat(action.actionPolicy()).isSameAs(policy);
+            assertThat(action.actionCode()).isEqualTo(actionCode);
+            assertThat(action.authorizationResult()).isNotNull();
         }
     }
 }

@@ -130,6 +130,7 @@ providePlatformTimeZoneContext(
 const { displayed: displayedNotificationSections } = provideNotificationSourceConfiguration({
   http: () => props.notificationConfigurationHttp,
   sections: () => props.notificationSections,
+  menus: () => props.startup?.menus ?? [],
   session: () => props.startup?.session,
   sessionScope: () => props.notificationScopeKey,
   connected: () => props.realtimeStatus === 'connected',

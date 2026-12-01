@@ -71,6 +71,7 @@ export function packageFingerprint(root = webRoot) {
         join(root, 'node_modules', name, 'package.json'),
       ),
       join(dirname(root), 'gradle.properties'),
+      join(dirname(root), 'contracts', 'business-icons.json'),
       join(dirname(root), 'scripts', 'version-lib.mjs'),
       ...npmInputs(root),
     ],

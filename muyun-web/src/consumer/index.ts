@@ -67,6 +67,9 @@ export {
   UiButton,
   UiDropdown,
   UiIcon,
+  UiIconPicker,
+  businessIconNames,
+  businessIconOptions,
   confirmAction,
   UiDataTable,
   UiSidePanel,
@@ -81,6 +84,7 @@ export {
 export type {
   UiDropdownItem,
   UiIconName,
+  UiIconOption,
   UiDatePickerMode,
   UiDatePickerPrecision,
 } from '../vue-ui-antdv/index';

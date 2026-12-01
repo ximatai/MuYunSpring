@@ -1,6 +1,6 @@
 import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 
 export function createViteConfig(mode = 'development') {
   const environment = loadEnv(mode, process.cwd(), '');
@@ -10,6 +10,14 @@ export function createViteConfig(mode = 'development') {
     // mount the same artifact at a different prefix.
     base: normalizeWorkbenchBase(environment.VITE_MUYUN_WEB_BASE),
     plugins: [vue()],
+    server: {
+      fs: {
+        allow: [
+          searchForWorkspaceRoot(fileURLToPath(new URL('.', import.meta.url))),
+          fileURLToPath(new URL('../contracts/business-icons.json', import.meta.url)),
+        ],
+      },
+    },
     optimizeDeps: {
       include: [
         'ant-design-vue/es/locale/en_US',

@@ -59,7 +59,7 @@ jobs:
               scripts/version.mjs | scripts/version-lib.mjs | scripts/version.test.mjs | \
               scripts/maven-publication* | scripts/wait-maven-central.mjs | scripts/github-release* | scripts/reuse-backend-ci* | \
               build.gradle | build.gradle.kts | settings.gradle | settings.gradle.kts | gradle.properties | \
-              gradle/* | gradlew | gradlew.bat | \
+              gradle/* | gradlew | gradlew.bat | contracts/business-icons.json | \
               muyun-common/* | muyun-ability/* | muyun-dynamic/* | \
               muyun-platform/* | muyun-iam/* | muyun-web-adapter/* | \
               muyun-platform-web/* | muyun-iam-web/* | muyun-dynamic-web/* | \
@@ -71,7 +71,7 @@ jobs:
             case "$file" in
               .github/workflows/ci.yml | .github/workflows/release.yml | .github/workflows/version-rollover.yml | \
               gradle.properties | scripts/version.mjs | scripts/version-lib.mjs | scripts/version.test.mjs | \
-              muyun-web/* | docs/frontend/*)
+              muyun-web/* | docs/frontend/* | contracts/business-icons.json)
                 frontend=true
                 ;;
             esac

@@ -1,13 +1,21 @@
 <script setup lang="ts">
 // Compiled by the installed consumer's vue-tsc; imports must resolve through package exports.
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
+  UiIconPicker,
   UiSearchInput,
   RecordExplorerPanel,
+  businessIconOptions,
+  useLanguageContext,
+  type UiIconName,
   type ModulePageActionControlContribution,
   type ActionControlContext,
 } from '@ximatai/muyun-web-app';
 
+defineProps<{ categoryIconDisabled?: boolean; categoryIconReadonly?: boolean }>();
+const language = useLanguageContext();
+const categoryIcon = ref<UiIconName | null>(null);
+const categoryIcons = computed(() => businessIconOptions(language));
 const value = ref('');
 const keyword = ref('');
 const disabled = ref(false);
@@ -63,6 +71,16 @@ void [operationControl, unauthenticatedControl, acceptsControlContext];
 </script>
 
 <template>
+  <form aria-label="项目分类">
+    <UiIconPicker
+      v-model="categoryIcon"
+      label="分类图标"
+      :options="categoryIcons"
+      :disabled="categoryIconDisabled"
+      :readonly="categoryIconReadonly"
+    />
+    <output>{{ categoryIcon ?? '未设置' }}</output>
+  </form>
   <UiSearchInput v-model:value="value" :disabled="disabled" search-icon-only @search="search" />
   <RecordExplorerPanel
     v-model:search-keyword="keyword"

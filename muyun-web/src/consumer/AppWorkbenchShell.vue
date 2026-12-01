@@ -175,6 +175,12 @@ provideWorkbenchNavigation({
         return records;
       }
     : undefined,
+  canOpenMenu: (menu) => {
+    const target = getMenuNavigationTarget(menu);
+    return Boolean(
+      target && canResolveMenuNavigationTarget(target, props.resolveOptions, props.startup.menus),
+    );
+  },
   openMenu: (menu) => {
     const target = getMenuNavigationTarget(menu);
     if (target) selectMenu(menu, target);

@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch, useId } from 'vue';
 import { normalizeError, useLanguageContext, userFacingErrorMessage } from '@muyun/web-core';
-import { UiButton, UiEmpty, UiError, UiIcon, UiInput, UiSelect, UiSpin, UiSwitch } from '@muyun/vue-ui-antdv';
+import {
+  UiButton,
+  UiEmpty,
+  UiError,
+  UiIcon,
+  UiIconPicker,
+  businessIconOptions,
+  UiInput,
+  UiSelect,
+  UiSpin,
+  UiSwitch,
+} from '@muyun/vue-ui-antdv';
 import { RecordDetailDrawer } from '@muyun/platform-components';
 import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
 import WorkbenchNotifications from '../platform-workbench/WorkbenchNotifications.vue';
 import type { NotificationSection } from '../platform-workbench/notificationSections';
 import {
-  notificationSourceIcons,
   orderedNotificationSources,
   platformNotificationSourceKeys,
   useNotificationSourceConfiguration,
@@ -40,14 +50,25 @@ const editor = ref<BusinessNotificationSourceSettings>();
 let saveRequest: AbortController | undefined;
 let reloadRequest: AbortController | undefined;
 
-const sources = computed(() => {
+type ConfigurableSource = Pick<
+  NotificationSection,
+  'key' | 'title' | 'iconName' | 'route' | 'configuration'
+> &
+  Partial<Pick<NotificationSection, 'countLabel' | 'fullEntryMenu'>>;
+const sources = computed<ConfigurableSource[]>(() => {
   const installed = configuration?.installed.value ?? [];
-  return installed.filter(
-    (section) =>
-      platformNotificationSourceKeys.has(section.key) ||
-      (Boolean(section.configuration) &&
-        Boolean(snapshot.value?.choices.some(({ key }) => key === section.key))),
-  );
+  const choices = snapshot.value?.choices ?? [];
+  const hostKeys = new Set(installed.map(({ key }) => key));
+  return [
+    ...installed.filter(
+      ({ key, configuration }) =>
+        platformNotificationSourceKeys.has(key) ||
+        (Boolean(configuration) && choices.some((choice) => choice.key === key)),
+    ),
+    ...choices.flatMap(({ key, appearance }) =>
+      appearance && !hostKeys.has(key) ? [{ key, title: appearance.title, iconName: appearance.icon }] : [],
+    ),
+  ];
 });
 const initialOrder = computed(() =>
   orderedNotificationSources(sources.value, snapshot.value?.order ?? []).map(({ key }) => key),
@@ -58,7 +79,8 @@ const dirty = computed(
 );
 const editorSection = computed(() => sources.value.find(({ key }) => key === editorKey.value));
 const editorChoices = computed(() => snapshot.value?.choices.find(({ key }) => key === editorKey.value));
-function availableChoices(section?: NotificationSection, choices?: NotificationSourceChoices) {
+function availableChoices(section?: ConfigurableSource, choices?: NotificationSourceChoices) {
+  if (section && !section.configuration && choices?.appearance) return choices;
   const targets = section?.configuration;
   return {
     counts: (choices?.counts ?? []).filter(({ id }) => targets && Object.hasOwn(targets.counts, id)),
@@ -76,23 +98,17 @@ const countChoices = computed(() =>
 const displayChoices = computed(() =>
   editorTargets.value.displays.map((choice) => ({ value: choice.id, label: describeDisplay(choice) })),
 );
-const iconChoices = computed(() => [
-  { value: '' as const, label: t('default-icon', '使用来源默认图标') },
-  ...notificationSourceIcons.map((icon) => ({
-    value: icon,
-    label: {
-      mail: t('icon-mail', '信封'),
-      announcement: t('icon-announcement', '公告'),
-      check: t('icon-check', '办理'),
-      notification: t('icon-notification', '铃铛'),
-      safety: t('icon-safety', '安全帽'),
-      help: t('icon-help', '提示'),
-      user: t('icon-user', '人员'),
-      settings: t('icon-settings', '设置'),
-      app: t('icon-app', '应用'),
-    }[icon],
-  })),
-]);
+const fullEntryHint = computed(() => {
+  const source = editorSection.value;
+  const display = editorTargets.value.displays.find(({ id }) => id === editor.value?.displayTarget);
+  if (!source || !display || source.route || fullEntryFor(source, display)) return undefined;
+  const declared =
+    !source.configuration && (display.fullEntryDeclared ?? Boolean(display.fullEntryModuleAlias));
+  return declared
+    ? t('full-entry-menu-unavailable', '当前账号或宿主没有可用菜单，无法查看全部。')
+    : t('full-entry-not-declared', '此展示方式未声明「查看全部」入口。');
+});
+const iconChoices = computed(() => businessIconOptions(language));
 const validEditor = computed(() =>
   Boolean(
     editor.value &&
@@ -103,16 +119,25 @@ const validEditor = computed(() =>
 
 const previewSources = computed(() =>
   displayed.value.flatMap((source) => {
-    const setting = valueFor(source.key);
-    if (setting?.enabled === false) return [];
+    const editing = editorKey.value === source.key && editor.value;
+    const setting = editing || valueFor(source.key);
+    if (!editing && setting?.enabled === false) return [];
     const choices = snapshot.value?.choices.find(({ key }) => key === source.key);
     const count = choices?.counts.find(({ id }) => id === setting?.countTarget);
     const display = choices?.displays.find(({ id }) => id === setting?.displayTarget);
+    const fullEntryMenu = fullEntryFor(source, display);
     return [
-      previewNotificationSource(source, sourceTitle(source), setting?.icon ?? source.iconName, language, {
-        countLabel: count?.label,
-        displayLabel: display && describeDisplay(display),
-      }),
+      previewNotificationSource(
+        { ...source, fullEntryMenu },
+        setting?.title?.trim() || sourceTitle(source, true),
+        setting?.icon ?? source.iconName,
+        language,
+        {
+          countLabel: count?.label,
+          displayLabel: display && describeDisplay(display),
+          staticItems: !source.configuration && Boolean(choices?.appearance),
+        },
+      ),
     ];
   }),
 );
@@ -125,9 +150,14 @@ useWorkspaceViewUnsavedState(
 );
 const listHeading = useId();
 const previewHeading = useId();
-const iconField = useId();
 const countField = useId();
 const displayField = useId();
+
+function fullEntryFor(source: ConfigurableSource, display?: NotificationSourceChoice) {
+  return source.configuration
+    ? source.fullEntryMenu
+    : (configuration?.fullEntry(display?.fullEntryModuleAlias) ?? source.fullEntryMenu);
+}
 
 function describeDisplay({ label, mode }: NotificationSourceChoice) {
   return mode === 'COMPONENT'
@@ -135,7 +165,7 @@ function describeDisplay({ label, mode }: NotificationSourceChoice) {
     : t('list-choice', '标准列表 · {name}', { name: label });
 }
 
-function sourceTitle(source: NotificationSection, useDefault = false) {
+function sourceTitle(source: ConfigurableSource, useDefault = false) {
   const value = (!useDefault && valueFor(source.key)?.title) || source.title;
   return typeof value === 'string' ? value : value(language);
 }
@@ -368,32 +398,31 @@ async function reloadVersion() {
 
 <template>
   <main class="notification-settings">
-    <header class="notification-settings__header">
-      <div>
-        <h1>{{ title }}</h1>
-        <p>{{ t('scope', '为当前租户设置小铃铛来源。拖动调整顺序。') }}</p>
-      </div>
-      <UiButton
-        type="primary"
-        :loading="saving"
-        :disabled="!snapshot || !dirty || Boolean(editor) || conflict"
-        @click="save"
-      >
-        {{ t('save', '保存配置') }}
-      </UiButton>
-    </header>
-    <div v-if="loadError || saveError" class="notification-settings__feedback">
-      <UiError :message="loadError || saveError" />
-      <UiButton v-if="loadError" @click="revision++">{{ t('retry', '重试') }}</UiButton>
-      <UiButton v-else-if="conflict" :loading="saving" :disabled="Boolean(editor)" @click="reloadVersion">
-        {{ t('reload-version', '保留草稿并加载新版本') }}
-      </UiButton>
+    <div v-if="loadError" class="notification-settings__feedback">
+      <UiError :message="loadError" />
+      <UiButton @click="revision++">{{ t('retry', '重试') }}</UiButton>
     </div>
-    <p v-if="notice" role="status" class="notification-settings__notice">{{ notice }}</p>
     <UiSpin v-if="loading" />
     <div v-else-if="snapshot" class="notification-settings__panels">
       <section class="notification-settings__panel" :aria-labelledby="listHeading">
-        <h2 :id="listHeading">{{ t('sources', '板块来源') }}</h2>
+        <header class="notification-settings__list-header">
+          <h1 :id="listHeading">{{ t('sources', '板块来源') }}</h1>
+          <UiButton
+            type="primary"
+            :loading="saving"
+            :disabled="!dirty || Boolean(editor) || conflict"
+            @click="save"
+          >
+            {{ t('save', '保存配置') }}
+          </UiButton>
+        </header>
+        <div v-if="saveError" class="notification-settings__feedback">
+          <UiError :message="saveError" />
+          <UiButton v-if="conflict" :loading="saving" :disabled="Boolean(editor)" @click="reloadVersion">
+            {{ t('reload-version', '保留草稿并加载新版本') }}
+          </UiButton>
+        </div>
+        <p v-if="notice" role="status" class="notification-settings__notice">{{ notice }}</p>
         <div v-if="displayed.length" class="notification-settings__list" role="table">
           <div class="notification-settings__row notification-settings__row--heading" role="row">
             <span role="columnheader">{{ t('source-name', '来源名称') }}</span>
@@ -509,6 +538,7 @@ async function reloadVersion() {
             :connected="false"
             preview
             preview-selected-key="platform.announcement_board.pending"
+            :preview-editing-key="editorKey"
           />
           <UiEmpty v-else :description="t('no-enabled-sources', '没有可预览的已启用来源')" />
         </div>
@@ -523,16 +553,6 @@ async function reloadVersion() {
     >
       <template v-if="editor && editorSection">
         <div class="notification-settings__fields">
-          <dl>
-            <div>
-              <dt>{{ t('source-key', '来源标识') }}</dt>
-              <dd>{{ editorSection.key }}</dd>
-            </div>
-            <div>
-              <dt>{{ t('change-key', '变更通知键') }}</dt>
-              <dd>{{ editorSection.key }}</dd>
-            </div>
-          </dl>
           <label>{{ t('display-name', '显示名称') }}</label>
           <UiInput
             :aria-label="t('display-name', '显示名称')"
@@ -540,15 +560,15 @@ async function reloadVersion() {
             :placeholder="sourceTitle(editorSection, true)"
             @update:value="editor.title = $event.slice(0, 80)"
           />
-          <label :for="iconField">{{ t('icon', '图标') }}</label>
-          <UiSelect
-            :id="iconField"
-            :value="editor.icon ?? ''"
+          <span class="notification-settings__field-label">{{ t('icon', '图标') }}</span>
+          <UiIconPicker
+            :model-value="editor.icon ?? null"
+            :label="t('icon', '图标')"
+            :default-option="{ name: editorSection.iconName, label: t('default-icon', '使用来源默认图标') }"
             :options="iconChoices"
-            :allow-clear="false"
-            @update:value="editor.icon = iconChoices.find(({ value }) => value === $event)?.value || null"
+            @update:model-value="editor.icon = $event"
           />
-          <label :for="countField">{{ t('count-target', '数量查询入口') }}</label>
+          <label :for="countField">{{ t('count-target', '角标统计') }}</label>
           <UiSelect
             :id="countField"
             :value="editor.countTarget"
@@ -556,7 +576,7 @@ async function reloadVersion() {
             :allow-clear="false"
             @update:value="editor.countTarget = typeof $event === 'string' ? $event : null"
           />
-          <label :for="displayField">{{ t('display-target', '展示方式与数据来源') }}</label>
+          <label :for="displayField">{{ t('display-target', '面板展示') }}</label>
           <UiSelect
             :id="displayField"
             :value="editor.displayTarget"
@@ -564,6 +584,16 @@ async function reloadVersion() {
             :allow-clear="false"
             @update:value="editor.displayTarget = typeof $event === 'string' ? $event : null"
           />
+          <p v-if="fullEntryHint" class="notification-settings__field-hint" role="status">
+            {{ fullEntryHint }}
+          </p>
+          <details class="notification-settings__source-details">
+            <summary>{{ t('source-info', '来源信息') }}</summary>
+            <dl>
+              <dt>{{ t('source-key', '来源标识') }}</dt>
+              <dd>{{ editorSection.key }}</dd>
+            </dl>
+          </details>
         </div>
       </template>
       <template #operation>
@@ -588,20 +618,18 @@ async function reloadVersion() {
   padding: clamp(10px, 2vw, 24px);
   background: var(--muyun-page-bg);
 }
-.notification-settings__header {
+.notification-settings__list-header {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   justify-content: space-between;
+  margin-block-end: 12px;
+  padding-inline: 5px;
 }
-.notification-settings__header h1 {
+.notification-settings__list-header h1 {
   margin: 0;
-  font-size: clamp(22px, 2.2vw, 32px);
-  line-height: 1.25;
-}
-.notification-settings__header p {
-  margin: 6px 0 0;
-  color: var(--muyun-text-secondary);
+  font-size: 19px;
 }
 .notification-settings__panels {
   display: grid;
@@ -712,24 +740,39 @@ async function reloadVersion() {
 .notification-settings__feedback {
   justify-items: start;
 }
+.notification-settings__panel > .notification-settings__feedback,
 .notification-settings__notice {
-  margin: 0;
+  margin: 0 0 12px;
+}
+.notification-settings__notice {
   color: var(--muyun-text-secondary);
 }
-.notification-settings__fields dl {
-  display: grid;
-  gap: 10px;
-  margin: 0 0 10px;
-  padding-block-end: 12px;
-  border-block-end: 1px solid var(--muyun-border);
+.notification-settings__source-details {
+  margin-block-start: 6px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--muyun-border);
+  color: var(--muyun-text-secondary);
+}
+.notification-settings__source-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.notification-settings__source-details dl {
+  margin: 8px 0 0;
 }
 .notification-settings__fields dd {
   margin: 2px 0 0;
   color: var(--muyun-text-secondary);
   overflow-wrap: anywhere;
 }
-.notification-settings__fields label {
+.notification-settings__fields label,
+.notification-settings__field-label {
   margin-block-start: 4px;
+}
+.notification-settings__field-hint {
+  margin: 0;
+  color: var(--muyun-text-secondary);
+  font-size: 13px;
 }
 .notification-settings__drawer-actions {
   display: flex;

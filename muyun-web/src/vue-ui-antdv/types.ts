@@ -1,6 +1,11 @@
 import type { UiIconName } from './components/UiIcon.vue';
 import type { RecordInlineAction } from '@muyun/web-contracts';
 
+export interface UiIconOption {
+  name: UiIconName;
+  label: string;
+}
+
 export type UiDataTableKey = string | number;
 export type UiDataTableRecord = Record<string, unknown>;
 

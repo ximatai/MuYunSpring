@@ -29,3 +29,9 @@ dependencies {
 
     testFixturesImplementation(libs.spring.boot.starter.test)
 }
+
+tasks.processResources {
+    from(rootProject.layout.projectDirectory.file("contracts/business-icons.json")) {
+        into("net/ximatai/muyun/spring/platform/notification")
+    }
+}

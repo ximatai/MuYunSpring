@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.platform.notification;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.spring.ability.OptimisticLockException;
 import net.ximatai.muyun.spring.common.exception.AuthenticationRequiredException;
@@ -11,7 +12,9 @@ import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.platform.application.PlatformApplication;
@@ -20,6 +23,7 @@ import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -41,8 +46,6 @@ public class NotificationSourceConfigurationService {
 
     private static final Set<String> PLATFORM_KEYS = Set.of("platform.internal_mail", "platform.announcement_board.pending",
             "iam.workflow_workbench.todo", "platform.retained_reminder.pending");
-    private static final Set<String> ICONS = Set.of("mail", "announcement", "check", "notification", "safety",
-            "help", "user", "settings", "app");
     private static final Settings EMPTY = new Settings(List.of(), Map.of());
 
     private final NotificationSourceConfigurationDao configurations;
@@ -50,6 +53,7 @@ public class NotificationSourceConfigurationService {
     private final ActionExecutionPolicyService authorization;
     private final PlatformModuleActionService actions;
     private final ObjectMapper json;
+    private final Set<String> icons;
 
     public NotificationSourceConfigurationService(NotificationSourceConfigurationDao configurations,
                                                   List<NotificationSourceContribution> contributions,
@@ -59,8 +63,11 @@ public class NotificationSourceConfigurationService {
         this.authorization = authorization;
         this.actions = actions;
         this.json = json;
+        this.icons = readIcons(json);
         for (var contribution : contributions) {
             if (!validId(contribution.key()) || PLATFORM_KEYS.contains(contribution.key())
+                    || "platform.immediate-notifications".equals(contribution.key())
+                    || contribution.appearance() != null && !icons.contains(contribution.appearance().icon())
                     || catalog.putIfAbsent(contribution.key(), contribution) != null) {
                 throw new IllegalArgumentException("Invalid or duplicate notification source contribution");
             }
@@ -74,11 +81,48 @@ public class NotificationSourceConfigurationService {
         var tenantId = effectiveTenant();
         var settings = tenantId == null ? EMPTY : read(select(tenantId));
         var business = new LinkedHashMap<String, BusinessSettings>();
+        var standard = new LinkedHashMap<String, StandardDescriptor>();
         catalog.forEach((key, source) -> {
             var selected = selected(settings, source);
-            if (tenantId != null && allowed(source, selected)) business.put(key, selected);
+            if (tenantId == null) return;
+            authorizedTargets(source, selected).ifPresent(targets -> {
+                business.put(key, selected);
+                if (selected.enabled() && source.appearance() != null) {
+                    standard.put(key, new StandardDescriptor(source.appearance(), targets.count().label(),
+                            authorizedFullEntry(declaredFullEntry(targets.display()))));
+                }
+            });
         });
-        return new Effective(visibleOrder(settings, business.keySet()), business);
+        return new Effective(visibleOrder(settings, business.keySet()), business, standard);
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationSourceContribution.Count standardCount(String key, String countId, String displayId) {
+        var targets = requireStandardTargets(key, countId, displayId);
+        try (var scope = ActionExecutionContextHolder.use(targets.countContext())) {
+            return targets.count().query().apply(targets.countContext().actionPolicy());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<NotificationSourceContribution.Item> standardItems(String key, String countId, String displayId) {
+        var targets = requireStandardTargets(key, countId, displayId);
+        try (var scope = ActionExecutionContextHolder.use(targets.displayContext())) {
+            return targets.display().list().query().apply(targets.displayContext().actionPolicy()).stream().limit(20).toList();
+        }
+    }
+
+    private AuthorizedTargets requireStandardTargets(String key, String countId, String displayId) {
+        var tenantId = effectiveTenant();
+        var source = catalog.get(key);
+        if (tenantId != null && source != null && source.appearance() != null) {
+            var setting = selected(read(select(tenantId)), source);
+            if (setting.enabled() && Objects.equals(countId, setting.countTarget()) && Objects.equals(displayId, setting.displayTarget())) {
+                var targets = authorizedTargets(source, setting);
+                if (targets.isPresent()) return targets.get();
+            }
+        }
+        throw new PlatformAccessDeniedException("The current account cannot use this notification source target.");
     }
 
     @Transactional(readOnly = true)
@@ -157,31 +201,62 @@ public class NotificationSourceConfigurationService {
     private List<SourceChoices> choices() {
         return catalog.values().stream().flatMap(source -> {
             var counts = source.counts().stream().filter(target -> authorized(target.permission()))
-                    .map(target -> new Choice(target.id(), target.label(), null)).toList();
+                    .map(target -> new Choice(target.id(), target.label(), null, null, null)).toList();
             var displays = source.displays().stream().filter(target -> authorized(target.permission()))
-                    .map(target -> new Choice(target.id(), target.label(), target.mode())).toList();
+                    .map(this::displayChoice).toList();
             return counts.isEmpty() || displays.isEmpty() ? Stream.empty() :
-                    Stream.of(new SourceChoices(source.key(), counts, displays));
+                    Stream.of(new SourceChoices(source.key(), counts, displays, source.appearance()));
         }).toList();
     }
 
     private boolean allowed(NotificationSourceContribution source, BusinessSettings setting) {
-        return source.counts().stream().anyMatch(target -> target.id().equals(setting.countTarget()) && authorized(target.permission()))
-                && source.displays().stream().anyMatch(target -> target.id().equals(setting.displayTarget()) && authorized(target.permission()));
+        return authorizedTargets(source, setting).isPresent();
+    }
+
+    private Optional<AuthorizedTargets> authorizedTargets(NotificationSourceContribution source, BusinessSettings setting) {
+        var count = source.counts().stream().filter(target -> target.id().equals(setting.countTarget())).findFirst();
+        var display = source.displays().stream().filter(target -> target.id().equals(setting.displayTarget())).findFirst();
+        if (count.isEmpty() || display.isEmpty()) return Optional.empty();
+        return authorizedContext(count.get().permission()).flatMap(countContext ->
+                authorizedContext(display.get().permission()).map(displayContext ->
+                        new AuthorizedTargets(count.get(), countContext, display.get(), displayContext)));
+    }
+
+    private Choice displayChoice(NotificationSourceContribution.DisplayTarget target) {
+        var module = declaredFullEntry(target);
+        return new Choice(target.id(), target.label(), target.mode(), authorizedFullEntry(module),
+                target.list() == null ? null : module != null);
+    }
+
+    private static String declaredFullEntry(NotificationSourceContribution.DisplayTarget target) {
+        return target.list() == null ? null : target.list().fullEntryModuleAlias();
+    }
+
+    private String authorizedFullEntry(String module) {
+        return module != null && authorized(new NotificationSourceContribution.Permission(module, PlatformAction.MENU.code()))
+                ? module : null;
     }
 
     private boolean authorized(NotificationSourceContribution.Permission permission) {
-        if (permission == null) return false;
+        return authorizedContext(permission).isPresent();
+    }
+
+    private Optional<ActionExecutionContext> authorizedContext(NotificationSourceContribution.Permission permission) {
+        if (permission == null) return Optional.empty();
         try {
             var policy = actions.requireExecutionPolicy(permission.moduleAlias(), permission.actionCode());
-            if (policy.level() != PlatformActionLevel.LIST) return false;
-            authorization.requireAuthorized(ActionExecutionContext.ofPolicy(permission.moduleAlias(), policy, Set.of(),
-                    CurrentUserContext.currentUser()));
-            return true;
+            if (policy.level() != PlatformActionLevel.LIST) return Optional.empty();
+            var context = ActionExecutionContext.ofPolicy(permission.moduleAlias(), policy, Set.of(),
+                    CurrentUserContext.currentUser());
+            return Optional.of(context.withAuthorizationResult(authorization.authorize(context)));
         } catch (PlatformAccessDeniedException denied) {
-            return false;
+            return Optional.empty();
         }
     }
+
+    private record AuthorizedTargets(NotificationSourceContribution.CountTarget count, ActionExecutionContext countContext,
+                                     NotificationSourceContribution.DisplayTarget display,
+                                     ActionExecutionContext displayContext) {}
 
     private String manager() {
         String tenantId = effectiveTenant();
@@ -235,11 +310,20 @@ public class NotificationSourceConfigurationService {
                 || Set.copyOf(order).size() != order.size()) throw invalid();
     }
 
-    private static BusinessSettings normalize(BusinessSettings value) {
+    private BusinessSettings normalize(BusinessSettings value) {
         String title = value.title() == null ? null : value.title().trim();
         if (title != null && (title.isBlank() || title.length() > 80 || title.codePoints().anyMatch(Character::isISOControl))
-                || value.icon() != null && !ICONS.contains(value.icon())) throw invalid();
+                || value.icon() != null && !icons.contains(value.icon())) throw invalid();
         return new BusinessSettings(value.enabled(), title, value.icon(), value.countTarget(), value.displayTarget());
+    }
+
+    private static Set<String> readIcons(ObjectMapper json) {
+        try (var resource = NotificationSourceConfigurationService.class.getResourceAsStream("business-icons.json")) {
+            if (resource == null) throw new IllegalStateException("Missing business icon catalog");
+            return Set.copyOf(json.readValue(resource, new TypeReference<Map<String, String>>() {}).keySet());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Could not read the business icon catalog", failure);
+        }
     }
 
     private Settings read(NotificationSourceConfiguration row) {
@@ -275,9 +359,14 @@ public class NotificationSourceConfigurationService {
     public record Save(Integer version, List<String> order, Map<String, BusinessSettings> business) {
         @JsonAnySetter void rejectUnknownField(String name, Object value) { throw invalid(); }
     }
-    public record Effective(List<String> order, Map<String, BusinessSettings> business) {}
+    public record Effective(List<String> order, Map<String, BusinessSettings> business,
+                            Map<String, StandardDescriptor> standard) {}
+    public record StandardDescriptor(NotificationSourceContribution.Appearance appearance, String countLabel,
+                                     String fullEntryModuleAlias) {}
     public record Management(int version, List<String> order, Map<String, BusinessSettings> business,
                              List<SourceChoices> choices) {}
-    public record SourceChoices(String key, List<Choice> counts, List<Choice> displays) {}
-    public record Choice(String id, String label, NotificationSourceContribution.DisplayMode mode) {}
+    public record SourceChoices(String key, List<Choice> counts, List<Choice> displays,
+                                NotificationSourceContribution.Appearance appearance) {}
+    public record Choice(String id, String label, NotificationSourceContribution.DisplayMode mode,
+                         String fullEntryModuleAlias, Boolean fullEntryDeclared) {}
 }
