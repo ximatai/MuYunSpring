@@ -5,21 +5,30 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import net.ximatai.muyun.spring.ability.CrudAbility;
+import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.OptimisticLockException;
 import net.ximatai.muyun.spring.common.exception.AuthenticationRequiredException;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
+import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.dynamic.metadata.ModuleDefinitionException;
+import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
 import net.ximatai.muyun.spring.platform.application.PlatformApplication;
+import net.ximatai.muyun.spring.platform.module.ModuleKind;
 import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,16 +61,24 @@ public class NotificationSourceConfigurationService {
     private final Map<String, NotificationSourceContribution> catalog = new LinkedHashMap<>();
     private final ActionExecutionPolicyService authorization;
     private final PlatformModuleActionService actions;
+    private final PlatformModuleService modules;
+    private final ObjectProvider<CrudAbility<?>> crud;
+    private final DynamicRecordService records;
     private final ObjectMapper json;
     private final Set<String> icons;
 
     public NotificationSourceConfigurationService(NotificationSourceConfigurationDao configurations,
                                                   List<NotificationSourceContribution> contributions,
                                                   ActionExecutionPolicyService authorization, PlatformModuleActionService actions,
+                                                  PlatformModuleService modules, ObjectProvider<CrudAbility<?>> crud,
+                                                  DynamicRecordService records,
                                                   ObjectMapper json) {
         this.configurations = configurations;
         this.authorization = authorization;
         this.actions = actions;
+        this.modules = modules;
+        this.crud = crud;
+        this.records = records;
         this.json = json;
         this.icons = readIcons(json);
         for (var contribution : contributions) {
@@ -107,9 +124,44 @@ public class NotificationSourceConfigurationService {
     @Transactional(readOnly = true)
     public List<NotificationSourceContribution.Item> standardItems(String key, String countId, String displayId) {
         var targets = requireStandardTargets(key, countId, displayId);
+        List<NotificationSourceContribution.Item> items;
         try (var scope = ActionExecutionContextHolder.use(targets.displayContext())) {
-            return targets.display().list().query().apply(targets.displayContext().actionPolicy()).stream().limit(20).toList();
+            items = targets.display().list().query().apply(targets.displayContext().actionPolicy()).stream().limit(20).toList();
         }
+        return items.stream().map(item -> item.target() == null || canOpenRecord(item.target())
+                ? item : new NotificationSourceContribution.Item(item.key(), item.title(), item.description(), item.occurredAt()))
+                .toList();
+    }
+
+    private boolean canOpenRecord(NotificationSourceContribution.RecordTarget target) {
+        var module = modules.resolveVisibleModule(target.moduleAlias());
+        if (module == null || Boolean.FALSE.equals(module.getEnabled()) || authorizedFullEntry(target.moduleAlias()) == null) {
+            return false;
+        }
+        try {
+            var policy = actions.requireExecutionPolicy(target.moduleAlias(), PlatformAction.VIEW.code());
+            if (policy.level() != PlatformActionLevel.RECORD) return false;
+            var context = ActionExecutionContext.ofPolicy(target.moduleAlias(), policy, Set.of(target.recordId()),
+                    CurrentUserContext.currentUser());
+            context = context.withAuthorizationResult(authorization.authorize(context));
+            try (var scope = ActionExecutionContextHolder.use(context)) {
+                var record = module.getModuleKind() == ModuleKind.DYNAMIC
+                        ? records.select(target.moduleAlias(), records.mainEntityAlias(target.moduleAlias()), target.recordId())
+                        : selectStaticRecord(target, policy);
+                return record != null && TenantContext.currentTenantId().filter(id -> id.equals(record.getTenantId())).isPresent();
+            }
+        } catch (PlatformAccessDeniedException | ModuleDefinitionException unavailable) {
+            return false;
+        }
+    }
+
+    private EntityContract selectStaticRecord(NotificationSourceContribution.RecordTarget target, ActionExecutionPolicy policy) {
+        var ability = crud.orderedStream().filter(item -> target.moduleAlias().equals(item.getModuleAlias())).findFirst().orElse(null);
+        if (ability instanceof DataScopeAbility<?> dataScope) {
+            var scope = dataScope.requireRecordScopeResult(policy, Set.of(target.recordId()));
+            return dataScope.withDataScopeTenant(scope, () -> ability.select(target.recordId()));
+        }
+        return ability == null ? null : ability.select(target.recordId());
     }
 
     private AuthorizedTargets requireStandardTargets(String key, String countId, String displayId) {

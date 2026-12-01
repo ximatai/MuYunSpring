@@ -59,6 +59,7 @@ import static net.ximatai.muyun.spring.platform.notification.NotificationSourceC
 import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.DisplayTarget;
 import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Item;
 import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.Permission;
+import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.RecordTarget;
 import static net.ximatai.muyun.spring.platform.notification.NotificationSourceContribution.StandardList;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -75,6 +76,7 @@ class NotificationSourceConfigurationWebIT {
     private static final String BUSINESS = "business.safety_alert";
     private static final String ANNOUNCEMENT = "platform.announcement_board.pending";
     private static final String MAIL = "platform.internal_mail";
+    private static final String RECORD_MODULE = "iam.user";
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
@@ -180,7 +182,7 @@ class NotificationSourceConfigurationWebIT {
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS notification_test_safety_alert (
                     id text PRIMARY KEY, tenant_id text NOT NULL, owner_id text NOT NULL,
-                    title text NOT NULL, urgent boolean NOT NULL, occurred_at timestamptz NOT NULL)
+                    title text NOT NULL, urgent boolean NOT NULL, occurred_at timestamptz NOT NULL, target_id text)
                 """);
         String tenant = tenant();
         var manager = user(tenant);
@@ -191,7 +193,7 @@ class NotificationSourceConfigurationWebIT {
         grant(responder, MODULE, "manage");
         grant(manager, AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT, "menu");
         grant(responder, AnnouncementService.MODULE_ALIAS, AnnouncementService.EDIT);
-        recordAlert(responder, "East gate helmet offline", true);
+        recordAlert(responder, "East gate helmet offline", true, responder.id());
         recordAlert(responder, "West gate helmet low battery", false);
         recordAlert(colleague, "Colleague only", true);
         recordAlert(foreign, "Other tenant only", true);
@@ -223,6 +225,30 @@ class NotificationSourceConfigurationWebIT {
         assertThat(items).hasSize(2);
         assertThat(items.at("/0/title").asText()).isEqualTo("East gate helmet offline");
         assertThat(items.at("/0/occurredAt").asText()).isEqualTo("2026-11-28T01:40:00Z");
+        assertThat(items.at("/0/target").isMissingNode()).isTrue();
+        String viewRole = grant(responder, RECORD_MODULE, "menu");
+        assertThat(body(request(responder, HttpMethod.GET, pending + "/items", null)).at("/0/target")
+                .isMissingNode()).isTrue();
+        try (var ignored = TenantContext.use(tenant)) {
+            roles.grantAction(viewRole, RECORD_MODULE, "view");
+        }
+        items = body(request(responder, HttpMethod.GET, pending + "/items", null));
+        assertThat(items.at("/0/target/moduleAlias").asText()).isEqualTo(RECORD_MODULE);
+        assertThat(items.at("/0/target/recordId").asText()).isEqualTo(responder.id());
+        assertThat(items.at("/1/target").isMissingNode()).isTrue();
+        assertThat(body(request(responder, HttpMethod.GET, "/" + RECORD_MODULE + "/view/" + responder.id(), null))
+                .path("id").asText()).isEqualTo(responder.id());
+        recordAlert(responder, "Wrong tenant target", false, foreign.id());
+        recordAlert(responder, "Missing target", false, id());
+        items = body(request(responder, HttpMethod.GET, pending + "/items", null));
+        assertThat(items).hasSize(4);
+        assertThat(items.toString()).doesNotContain(foreign.id());
+        assertThat(items.findValues("target")).hasSize(1);
+        try (var ignored = TenantContext.use(tenant)) {
+            roles.revokeAction(viewRole, RECORD_MODULE, "view");
+        }
+        assertThat(body(request(responder, HttpMethod.GET, pending + "/items", null)).at("/0/target")
+                .isMissingNode()).isTrue();
         assertThat(items.toString()).doesNotContain("Colleague only", "Other tenant only");
         assertThat(body(request(manager, HttpMethod.GET, pending + "/items", null))).isEmpty();
         assertStatus(request(foreign, HttpMethod.GET, pending + "/items", null), HttpStatus.FORBIDDEN);
@@ -243,8 +269,12 @@ class NotificationSourceConfigurationWebIT {
     }
 
     private void recordAlert(Account owner, String title, boolean urgent) {
-        jdbc.update("insert into notification_test_safety_alert values (?, ?, ?, ?, ?, ?)",
-                id(), owner.tenant(), owner.id(), title, urgent, Timestamp.from(Instant.parse("2026-11-28T01:40:00Z")));
+        recordAlert(owner, title, urgent, null);
+    }
+
+    private void recordAlert(Account owner, String title, boolean urgent, String targetId) {
+        jdbc.update("insert into notification_test_safety_alert values (?, ?, ?, ?, ?, ?, ?)",
+                id(), owner.tenant(), owner.id(), title, urgent, Timestamp.from(Instant.parse("2026-11-28T01:40:00Z")), targetId);
     }
 
     private static String standardPath(String count, String display) {
@@ -302,7 +332,7 @@ class NotificationSourceConfigurationWebIT {
         return new Account(id, tenant);
     }
 
-    private void grant(Account user, String module, String... actions) {
+    private String grant(Account user, String module, String... actions) {
         try (var ignored = TenantContext.use(user.tenant())) {
             var role = new Role();
             role.setTitle("Notification " + user.id().substring(0, 8) + " " + module);
@@ -316,6 +346,7 @@ class NotificationSourceConfigurationWebIT {
             String roleId = roles.insert(role);
             for (String action : actions) roles.grantAction(roleId, module, action);
             roles.grantAccountRoleResult(roleId, user.id(), user.tenant());
+            return roleId;
         }
     }
 
@@ -378,11 +409,14 @@ class NotificationSourceConfigurationWebIT {
         private static List<Item> items(JdbcTemplate jdbc, boolean urgentOnly, ActionExecutionPolicy policy) {
             assertAuthorizedQuery("boardPage", policy);
             return jdbc.query("""
-                    select id, title, occurred_at from notification_test_safety_alert
+                    select id, title, occurred_at, target_id from notification_test_safety_alert
                     where tenant_id = ? and owner_id = ? and (not ? or urgent)
                     order by occurred_at desc, title limit 20
-                    """, (row, n) -> new Item(row.getString(1), row.getString(2), "Inspection",
-                    row.getTimestamp(3).toInstant()), TenantContext.currentTenantId().orElseThrow(),
+                    """, (row, n) -> {
+                String targetId = row.getString("target_id");
+                return new Item(row.getString(1), row.getString(2), "Inspection", row.getTimestamp(3).toInstant(),
+                        targetId == null ? null : new RecordTarget(RECORD_MODULE, targetId));
+            }, TenantContext.currentTenantId().orElseThrow(),
                     CurrentUserContext.currentUser().orElseThrow().userId(), urgentOnly);
         }
 

@@ -6,16 +6,20 @@ import { UiButton } from '@muyun/vue-ui-antdv';
 import { navigateToExternalAuthorization } from './externalLoginReturn';
 import { loadWeLinkScript, WELINK_ORIGIN, WELINK_SCRIPT } from './weLinkQrCode';
 
-const props = defineProps<{ start: ExternalLoginStart }>();
-const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ start: ExternalLoginStart; closeLabel?: string; hideClose?: boolean }>();
+const emit = defineEmits<{ close: []; redirect: [] }>();
 const language = useLanguageContext();
 const id = `welink-${useId()}`;
 const container = ref<HTMLElement>();
+const frameViewport = ref<HTMLElement>();
+const frameWidth = 300;
+const frameScale = ref(1);
 const failed = ref(false);
 const expired = ref(false);
 let active = true;
 let navigated = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let observer: ResizeObserver | undefined;
 
 function receive(event: MessageEvent) {
   const iframe = container.value?.querySelector('iframe');
@@ -46,7 +50,12 @@ function receive(event: MessageEvent) {
     code: event.data,
   }).toString();
   navigated = true;
-  navigateToExternalAuthorization(url.toString());
+  try {
+    navigateToExternalAuthorization(url.toString());
+    emit('redirect');
+  } catch {
+    failed.value = true;
+  }
 }
 
 onMounted(async () => {
@@ -72,6 +81,15 @@ onMounted(async () => {
     timer = setTimeout(() => (expired.value = true), Math.min(remaining, 2147483647));
     const create = await loadWeLinkScript();
     if (!active || expired.value) return;
+    const viewport = frameViewport.value;
+    if (viewport) {
+      const scaleToFit = (width: number) => (frameScale.value = Math.min(1, width / frameWidth));
+      if (viewport.clientWidth) scaleToFit(viewport.clientWidth);
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(([entry]) => scaleToFit(entry.contentRect.width));
+        observer.observe(viewport);
+      }
+    }
     window.addEventListener('message', receive);
     create({
       id,
@@ -82,7 +100,7 @@ onMounted(async () => {
       response_type: 'code',
       self_redirect: 'false',
       lang: language.languageTag.value.startsWith('en') ? 'en' : 'cn',
-      width: 300,
+      width: frameWidth,
       height: 330,
     });
     const iframe = container.value?.querySelector('iframe');
@@ -95,6 +113,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   active = false;
   clearTimeout(timer);
+  observer?.disconnect();
   window.removeEventListener('message', receive);
 });
 </script>
@@ -112,9 +131,13 @@ onBeforeUnmount(() => {
     </p>
     <template v-else>
       <p>{{ language.t('platform.welink.scan', '请使用 WeLink 扫码并在手机上确认授权') }}</p>
-      <div :id="id" ref="container" />
+      <div ref="frameViewport" class="welink-qr-viewport">
+        <div :id="id" ref="container" class="welink-qr-frame" :style="{ zoom: frameScale }" />
+      </div>
     </template>
-    <UiButton @click="emit('close')">{{ language.t('platform.action.cancel', '取消') }}</UiButton>
+    <UiButton v-if="!hideClose" @click="emit('close')">{{
+      closeLabel ?? language.t('platform.action.cancel', '取消')
+    }}</UiButton>
   </section>
 </template>
 
@@ -124,5 +147,17 @@ onBeforeUnmount(() => {
   justify-items: center;
   gap: 12px;
   margin-top: 16px;
+  min-width: 0;
+}
+
+.welink-qr-viewport {
+  display: grid;
+  width: min(100%, 300px);
+  min-width: 0;
+  justify-items: center;
+}
+
+.welink-qr-frame :deep(iframe) {
+  display: block;
 }
 </style>

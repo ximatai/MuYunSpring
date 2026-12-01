@@ -4,16 +4,22 @@ import { expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
   AppError,
+  configureModuleContext,
   providePlatformTimeZoneContext,
+  type HttpClient,
   type HttpRequestOptions,
   type NotificationSectionChangeHandler,
 } from '@muyun/web-core';
-import type { MenuTreeNode } from '@muyun/web-contracts';
+import type { MenuTreeNode, PageDescriptor, WorkbenchStartupState } from '@muyun/web-contracts';
+import AppWorkbenchShell from '@/consumer/AppWorkbenchShell.vue';
+import WorkbenchOutlet from '@/platform-workbench/WorkbenchOutlet.vue';
+import { configureWorkspaceViewContributions } from '@/platform-workbench/workspaceViews';
 import { provideWorkbenchNavigation } from '@/platform-workbench/workbenchNavigation';
 import { UiSidePanelHost } from '@muyun/vue-ui-antdv';
 import NotificationSourceConfigurationView from '@/views/NotificationSourceConfigurationView.vue';
 import type {
   NotificationSection,
+  NotificationSectionItem,
   NotificationSectionPanelProps,
 } from '@/platform-workbench/notificationSections';
 import WorkbenchNotifications from '@/platform-workbench/WorkbenchNotifications.vue';
@@ -23,6 +29,172 @@ import {
   type NotificationSourceSave,
 } from '@/platform-workbench/notificationSourceConfiguration';
 import '@/styles.css';
+
+it('opens an authorized notification record and a registered review tab, and discards stale selections', async () => {
+  const moduleAlias = 'demo.inspection';
+  const source = 'demo.inspection_pending';
+  const workspaceView = 'demo.inspection-review';
+  const route = '/_platform/workspace/inspection-review';
+  const plain = { key: '1', title: 'Inspection north', target: { moduleAlias, recordId: 'north' } };
+  const review = {
+    key: '2',
+    title: 'Inspection south',
+    target: { moduleAlias, recordId: 'south', workspaceView },
+  };
+  const unavailable = {
+    key: '3',
+    title: 'Unknown view',
+    target: { moduleAlias, recordId: 'north', workspaceView: 'missing-review' },
+  };
+  const unsafe = { key: '4', title: 'Summary only', route: '/unregistered' };
+  let rows: NotificationSectionItem[] = [plain, review, unavailable, unsafe];
+  let delayNext = false;
+  let release: (() => void) | undefined;
+  let pendingSignal: AbortSignal | undefined;
+  const openedRecords: string[] = [];
+  const http: HttpClient = {
+    async request<T>({ path, signal }: HttpRequestOptions): Promise<T> {
+      if (path.endsWith('/effective'))
+        return {
+          order: [source],
+          business: { [source]: { enabled: true, countTarget: 'pending', displayTarget: 'latest' } },
+          standard: {
+            [source]: { appearance: { title: 'Inspections', icon: 'safety' }, countLabel: 'Pending' },
+          },
+        } as T;
+      if (path.endsWith('/count')) return { count: rows.length } as T;
+      if (path.endsWith('/items')) {
+        const snapshot = rows;
+        if (delayNext) {
+          delayNext = false;
+          pendingSignal = signal;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return snapshot as T;
+      }
+      if (path.endsWith('/view/north')) {
+        openedRecords.push(path);
+        return { id: 'north', title: 'North record from authorized read' } as T;
+      }
+      if (path.endsWith('/context') || path.endsWith('/view-context'))
+        return {
+          moduleAlias,
+          title: 'Inspections',
+          capabilities: [],
+          abilities: ['crud'],
+          actions: [{ actionCode: 'view', authorized: true }],
+        } as T;
+      return { actions: [] } as T;
+    },
+  };
+  configureModuleContext({ http });
+  const ReviewView = defineComponent({
+    props: { recordId: { type: String, required: true } },
+    setup: (props) => () => h('div', `Reviewing ${props.recordId}`),
+  });
+  configureWorkspaceViewContributions(source, [
+    {
+      type: workspaceView,
+      route,
+      moduleAlias,
+      component: ReviewView,
+      presentations: ['tab'],
+      parse: ({ recordId }) => (typeof recordId === 'string' ? { recordId } : undefined),
+      titleOf: () => 'Review inspection',
+    },
+  ]);
+  const state = ref<WorkbenchStartupState>({
+    session: { currentUser: { userId: 'inspector', tenantId: 'plant', system: false } },
+    menus: [
+      {
+        record: {
+          id: 'inspection-menu',
+          schemeId: 'demo',
+          title: 'Inspections',
+          moduleAlias,
+          entryType: 'module',
+          openMode: 'tab',
+        },
+        children: [],
+      },
+    ],
+    tabs: [],
+  });
+  const location = ref('/');
+  const scopeKey = ref(1);
+  const shell = defineComponent({
+    setup: () => () =>
+      h(
+        AppWorkbenchShell,
+        {
+          startup: state.value,
+          location: location.value,
+          notificationScopeKey: scopeKey.value,
+          notificationConfigurationHttp: http,
+          'onUpdate:startup': (next) => {
+            state.value = next;
+          },
+          onNavigate: (next) => {
+            location.value = next.url;
+          },
+        },
+        {
+          default: ({ pageDescriptor }: { pageDescriptor?: PageDescriptor }) =>
+            h(WorkbenchOutlet, { descriptor: pageDescriptor }),
+        },
+      ),
+  });
+  const notifications = page.getByRole('button', { name: /^消息通知，共/ });
+  const dialog = page.getByRole('dialog', { name: '消息通知' });
+  const wrapper = mount(shell, { attachTo: document.body });
+  try {
+    await notifications.click();
+    await expect.element(dialog.getByText('Unknown view')).toBeVisible();
+    await expect.element(dialog.getByRole('button', { name: 'Unknown view' })).not.toBeInTheDocument();
+    await expect.element(dialog.getByRole('button', { name: 'Summary only' })).not.toBeInTheDocument();
+    await dialog.getByRole('button', { name: plain.title }).click();
+    await expect.element(page.getByText('North record from authorized read', { exact: true })).toBeVisible();
+    expect(openedRecords).toEqual(['/demo.inspection/view/north']);
+    const recordUrl = new URL(location.value, 'http://localhost');
+    expect(recordUrl.pathname).toBe('/demo/inspection');
+    expect(Object.fromEntries(recordUrl.searchParams)).toEqual({ mode: 'detail', recordId: 'north' });
+    await expect.element(dialog).not.toBeInTheDocument();
+
+    await notifications.click();
+    await dialog.getByRole('button', { name: review.title }).click();
+    await expect.element(page.getByText('Reviewing south')).toBeVisible();
+    expect(new URL(location.value, 'http://localhost').pathname).toBe(route);
+    expect(state.value.tabs).toHaveLength(2);
+    const reviewTab = state.value.activeTabKey;
+    await notifications.click();
+    await dialog.getByRole('button', { name: review.title }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(state.value.activeTabKey).toBe(reviewTab);
+    expect(state.value.tabs).toHaveLength(2);
+
+    await notifications.click();
+    rows = [{ key: plain.key, title: plain.title }, review, unavailable, unsafe];
+    await dialog.getByRole('button', { name: plain.title }).click();
+    await expect.element(dialog.getByText(plain.title)).toBeVisible();
+    await expect.element(dialog.getByRole('button', { name: plain.title })).not.toBeInTheDocument();
+    expect(state.value.activeTabKey).toBe(reviewTab);
+
+    delayNext = true;
+    await dialog.getByRole('button', { name: review.title }).click();
+    await expect.poll(() => pendingSignal?.aborted).toBe(false);
+    scopeKey.value += 1;
+    await expect.poll(() => pendingSignal?.aborted).toBe(true);
+    release?.();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(state.value.tabs).toHaveLength(2);
+  } finally {
+    release?.();
+    wrapper.unmount();
+    configureWorkspaceViewContributions(source, []);
+  }
+});
 
 it('previews ordered drafts safely, applies and cancels drawer edits, and keeps a conflicting draft', async () => {
   const mail = 'platform.internal_mail';

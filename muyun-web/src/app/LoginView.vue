@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLanguageContext } from '@muyun/web-core';
 import { LanguageSelector } from '@muyun/platform-workbench';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useLoginFailureFeedback } from './useLoginFailureFeedback';
 import {
   AppError,
@@ -25,10 +25,27 @@ import {
 
 const language = useLanguageContext();
 const qrStart = ref<ExternalLoginStart>();
+const scanTitle = ref<HTMLElement>();
+const passwordForm = ref<HTMLFormElement>();
+let active = true;
+let qrRedirectStarted = false;
+function markQrRedirectStarted() {
+  qrRedirectStarted = true;
+}
+
 function closeQrCode() {
   if (qrStart.value) forgetExternalLogin(qrStart.value.state);
   qrStart.value = undefined;
+  qrRedirectStarted = false;
+  void nextTick(() =>
+    passwordForm.value?.querySelector<HTMLInputElement>('input[autocomplete="username"]')?.focus(),
+  );
 }
+
+onBeforeUnmount(() => {
+  active = false;
+  if (qrStart.value && !qrRedirectStarted) forgetExternalLogin(qrStart.value.state);
+});
 
 defineOptions({ name: 'LoginView' });
 
@@ -102,14 +119,22 @@ onMounted(async () => {
 });
 
 async function startExternalLogin(method: ExternalLoginMethod) {
-  if (!props.externalLoginClient) {
+  if (
+    !props.externalLoginClient ||
+    externalBusy.value ||
+    submitting.value ||
+    props.loading ||
+    qrStart.value ||
+    passwordChangeRequired.value
+  ) {
     return;
   }
   formError.value = undefined;
   externalBusy.value = true;
+  let start: ExternalLoginStart | undefined;
   try {
-    closeQrCode();
-    const start = await props.externalLoginClient.startLogin(method.providerId, tenantId.value);
+    start = await props.externalLoginClient.startLogin(method.providerId, tenantId.value);
+    if (!active) return;
     rememberExternalLogin(start, {
       providerId: method.providerId,
       purpose: 'login',
@@ -118,17 +143,22 @@ async function startExternalLogin(method: ExternalLoginMethod) {
     if (start.qrCode) {
       qrStart.value = start;
       externalBusy.value = false;
+      await nextTick();
+      scanTitle.value?.focus();
     } else {
       navigateToExternalAuthorization(start.authorizationUrl);
     }
   } catch (cause) {
+    if (!active) return;
+    if (start) forgetExternalLogin(start.state);
     formError.value = () => loginErrorMessage(cause);
     externalBusy.value = false;
   }
 }
 
 async function submit() {
-  if (submitting.value || props.loading || loginFeedback.locked.value) return;
+  if (submitting.value || externalBusy.value || qrStart.value || props.loading || loginFeedback.locked.value)
+    return;
   const credentials = { tenantId: tenantId.value, username: username.value, password: password.value };
   loginFeedback.clear();
   formError.value = undefined;
@@ -226,7 +256,7 @@ async function submitPasswordChange() {
 <template>
   <div class="login-language"><LanguageSelector /></div>
   <main class="login-page">
-    <section class="login-panel">
+    <section class="login-panel" :class="{ 'login-panel--scan': qrStart }">
       <header>
         <div class="login-brand">
           <img v-if="tenantBranding?.lightLogo" class="login-logo" :src="tenantBranding.lightLogo" alt="" />
@@ -240,7 +270,11 @@ async function submitPasswordChange() {
 
       <p
         v-if="
-          loginFeedback.message.value || formError || (!passwordChangeRequired && error) || loginContextError
+          !qrStart &&
+          (loginFeedback.message.value ||
+            formError ||
+            (!passwordChangeRequired && error) ||
+            loginContextError)
         "
         class="login-error"
       >
@@ -255,8 +289,24 @@ async function submitPasswordChange() {
         }}</span>
       </p>
 
-      <WeLinkQrCode v-if="qrStart" :key="qrStart.state" :start="qrStart" @close="closeQrCode" />
-      <form v-if="!passwordChangeRequired" class="login-form" @submit.prevent="submit">
+      <div v-if="qrStart">
+        <h2 ref="scanTitle" class="login-scan-title" tabindex="-1">
+          {{ language.t('platform.welink.scan-sign-in', 'WeLink 扫码登录') }}
+        </h2>
+        <WeLinkQrCode
+          :key="qrStart.state"
+          :start="qrStart"
+          :close-label="language.t('platform.welink.back-to-password', '返回账号密码登录')"
+          @close="closeQrCode"
+          @redirect="markQrRedirectStarted"
+        />
+      </div>
+      <form
+        v-else-if="!passwordChangeRequired"
+        ref="passwordForm"
+        class="login-form"
+        @submit.prevent="submit"
+      >
         <label v-if="!tenantLocked">
           <span>{{ language.t('platform.screen.LoginView.tenant-id', '租户 ID') }}</span>
           <UiInput
@@ -288,7 +338,7 @@ async function submitPasswordChange() {
           class="login-submit"
           html-type="submit"
           type="primary"
-          :disabled="!canSubmit || loginFeedback.locked.value"
+          :disabled="!canSubmit || externalBusy || loginFeedback.locked.value"
           :loading="submitting || loading || loginContextLoading"
         >
           {{
@@ -298,7 +348,7 @@ async function submitPasswordChange() {
           }}
         </UiButton>
       </form>
-      <div v-if="!passwordChangeRequired && externalMethods.length > 0" class="login-external">
+      <div v-if="!qrStart && !passwordChangeRequired && externalMethods.length > 0" class="login-external">
         <p class="login-external-divider">
           {{ language.t('platform.screen.LoginView.or-sign-in-with', '或使用以下方式登录') }}
         </p>
@@ -307,7 +357,7 @@ async function submitPasswordChange() {
           :key="method.providerId"
           class="login-submit"
           :loading="externalBusy"
-          :disabled="externalBusy"
+          :disabled="externalBusy || submitting || loading"
           @click="startExternalLogin(method)"
         >
           {{
@@ -376,6 +426,29 @@ async function submitPasswordChange() {
   border-radius: 8px;
   background: var(--muyun-support-surface);
   box-shadow: 0 16px 48px rgb(25 39 52 / 0.12);
+}
+
+.login-panel--scan .login-brand {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.login-scan-title {
+  margin: 4px 0 0;
+  color: var(--muyun-support-text);
+  font-size: 20px;
+  text-align: center;
+}
+
+@media (max-width: 400px) {
+  .login-page:has(.login-panel--scan) {
+    padding: 12px;
+  }
+
+  .login-panel--scan {
+    padding: 16px;
+  }
 }
 
 header p {

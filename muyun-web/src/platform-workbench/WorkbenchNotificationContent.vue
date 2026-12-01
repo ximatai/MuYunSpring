@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onErrorCaptured, ref, shallowRef, toRaw, watch } from 'vue';
+import { computed, onErrorCaptured, onScopeDispose, ref, shallowRef, toRaw, watch } from 'vue';
+import type { PageDescriptor } from '@muyun/web-contracts';
 import { useLanguageContext } from '@muyun/web-core';
 import NotificationEventTime from './NotificationEventTime.vue';
 import { UiButton, UiEmpty, UiError, UiIcon, UiSpin } from '@muyun/vue-ui-antdv';
@@ -15,6 +16,7 @@ const props = defineProps<{
   refreshRevision: number;
   invalidate: () => void;
   openRoute?: (route: string) => void;
+  openPage?: (descriptor: PageDescriptor) => void;
 }>();
 
 const language = useLanguageContext();
@@ -23,6 +25,16 @@ const rows = shallowRef<readonly NotificationSectionItem[]>();
 const failed = ref(false);
 const loading = ref(false);
 const retryRevision = ref(0);
+const opening = shallowRef<AbortController>();
+const rowsWithActions = computed(() =>
+  rows.value?.map((item) => ({
+    item,
+    actionable: item.target
+      ? Boolean(props.openPage && props.section.resolveRecordTarget?.(item.target))
+      : Boolean(item.route && props.openRoute),
+  })),
+);
+onScopeDispose(() => opening.value?.abort());
 onErrorCaptured(() => {
   failed.value = true;
   return false;
@@ -31,6 +43,8 @@ onErrorCaptured(() => {
 watch(
   [() => props.section, () => props.refreshRevision, retryRevision, language.languageTag],
   async ([section], _, onCleanup) => {
+    opening.value?.abort();
+    opening.value = undefined;
     failed.value = false;
     if (!section.loadItems) return;
     const controller = new AbortController();
@@ -48,6 +62,41 @@ watch(
   },
   { immediate: true },
 );
+
+async function openItem(item: NotificationSectionItem) {
+  if (!item.target) {
+    if (item.route) props.openRoute?.(item.route);
+    return;
+  }
+  const { section, refreshRevision, openPage, context } = props;
+  if (!openPage || !section.loadItems || !section.resolveRecordTarget?.(item.target) || opening.value) return;
+  const controller = new AbortController();
+  opening.value = controller;
+  const isCurrent = () =>
+    !controller.signal.aborted && section === props.section && refreshRevision === props.refreshRevision;
+  try {
+    // The original list query rechecks source selection, item visibility and target access.
+    const items = await section.loadItems({ ...context, signal: controller.signal });
+    if (!isCurrent()) return;
+    rows.value = items;
+    const current = items.find(({ key }) => key === item.key)?.target;
+    if (
+      current?.moduleAlias !== item.target.moduleAlias ||
+      current?.recordId !== item.target.recordId ||
+      current?.workspaceView !== item.target.workspaceView
+    )
+      return;
+    const descriptor = section.resolveRecordTarget(current);
+    if (descriptor) openPage(descriptor);
+  } catch {
+    if (isCurrent()) {
+      rows.value = undefined;
+      failed.value = true;
+    }
+  } finally {
+    if (opening.value === controller) opening.value = undefined;
+  }
+}
 </script>
 
 <template>
@@ -70,15 +119,16 @@ watch(
     <UiSpin />
     {{ language.t('platform.workbench.notification.loading', '正在加载') }}
   </div>
-  <ul v-else-if="rows?.length" class="notification-preview-list">
-    <li v-for="item in rows" :key="item.key">
+  <ul v-else-if="rowsWithActions?.length" class="notification-preview-list">
+    <li v-for="{ item, actionable } in rowsWithActions" :key="item.key">
       <component
-        :is="item.route && openRoute ? 'button' : 'div'"
+        :is="actionable ? 'button' : 'div'"
         class="notification-preview-row"
-        :class="{ 'notification-preview-action': item.route && openRoute }"
-        :type="item.route && openRoute ? 'button' : undefined"
-        :aria-label="item.route && openRoute ? item.title : undefined"
-        @click="item.route && openRoute?.(item.route)"
+        :class="{ 'notification-preview-action': actionable }"
+        :type="actionable ? 'button' : undefined"
+        :aria-label="actionable ? item.title : undefined"
+        :aria-disabled="actionable && item.target && opening ? true : undefined"
+        @click="actionable && openItem(item)"
       >
         <span class="notification-preview-copy">
           <strong class="notification-preview-title">{{ item.title }}</strong>
@@ -91,12 +141,7 @@ watch(
             />
           </span>
         </span>
-        <UiIcon
-          v-if="item.route && openRoute"
-          class="notification-preview-chevron"
-          name="right"
-          aria-hidden="true"
-        />
+        <UiIcon v-if="actionable" class="notification-preview-chevron" name="right" aria-hidden="true" />
       </component>
     </li>
   </ul>

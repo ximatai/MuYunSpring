@@ -2,14 +2,22 @@ import { computed, inject, provide, ref, shallowRef, watch, type InjectionKey } 
 import type { MenuRecord, MenuTreeNode, SessionContext, WebActionResultEnvelope } from '@muyun/web-contracts';
 import { actionResultData, normalizeError, platformErrorCodes, type HttpClient } from '@muyun/web-core';
 import type { UiIconName } from '@muyun/vue-ui-antdv';
-import { getMenuNavigationTarget } from './menuNavigation';
+import {
+  getMenuNavigationTarget,
+  pageDescriptorToUrl,
+  resolvePageDescriptor,
+  tryPageDescriptorFromUrl,
+  type PageDescriptorResolveOptions,
+} from './menuNavigation';
 import type {
   NotificationSection,
   NotificationSectionCount,
   NotificationSectionItem,
   NotificationSectionRequest,
+  NotificationRecordTarget,
 } from './notificationSections';
 import { useWorkbenchNavigation } from './workbenchNavigation';
+import { createWorkspaceViewDescriptor, resolveWorkspaceRecordTab } from './workspaceViews';
 
 export const platformNotificationSourceKeys = new Set([
   'platform.internal_mail',
@@ -77,10 +85,20 @@ function notificationSourceClient(http: HttpClient) {
     count: (key: string, count: string, display: string, signal: AbortSignal) =>
       http.request<NotificationSectionCount>({ path: `${standardPath(key, count, display)}/count`, signal }),
     items: (key: string, count: string, display: string, signal: AbortSignal) =>
-      http.request<readonly NotificationSectionItem[]>({
-        path: `${standardPath(key, count, display)}/items`,
-        signal,
-      }),
+      http
+        .request<readonly NotificationSectionItem[]>({
+          path: `${standardPath(key, count, display)}/items`,
+          signal,
+        })
+        .then((items) =>
+          items.map(({ key, title, description, occurredAt, target }) => ({
+            key,
+            title,
+            description,
+            occurredAt,
+            target,
+          })),
+        ),
     effective: (signal: AbortSignal) =>
       http.request<EffectiveNotificationSources>({ path: `${path}/effective`, signal }),
     management: (signal: AbortSignal) => http.request<NotificationSourceManagement>({ path, signal }),
@@ -138,6 +156,7 @@ function createNotificationConfigurationScope(options: {
   http(): HttpClient | undefined;
   sections(): readonly NotificationSection[];
   menus?(): MenuTreeNode[];
+  resolveOptions?(): PageDescriptorResolveOptions;
   session(): SessionContext | undefined;
   sessionScope(): unknown;
   connected?(): boolean;
@@ -182,6 +201,40 @@ function createNotificationConfigurationScope(options: {
       }
     }
     return find(options.menus?.() ?? []);
+  }
+
+  function resolveRecordTarget(target: NotificationRecordTarget) {
+    if (
+      !navigation ||
+      typeof target.moduleAlias !== 'string' ||
+      typeof target.recordId !== 'string' ||
+      !target.recordId.trim() ||
+      !fullEntry(target.moduleAlias)
+    )
+      return undefined;
+    if (target.workspaceView !== undefined) {
+      const entry = resolveWorkspaceRecordTab(target.moduleAlias, target.workspaceView, target.recordId);
+      return entry && createWorkspaceViewDescriptor(entry.view, entry.input);
+    }
+    const resolveOptions = options.resolveOptions?.();
+    const descriptor = resolvePageDescriptor(
+      {
+        menuType: 'module',
+        openMode: 'tab',
+        moduleAlias: target.moduleAlias,
+        pageMode: 'DETAIL',
+        query: { recordId: target.recordId },
+      },
+      resolveOptions,
+    );
+    if (descriptor.pageType !== 'dynamic-module') return undefined;
+    const restored = tryPageDescriptorFromUrl(
+      pageDescriptorToUrl(descriptor, resolveOptions),
+      resolveOptions,
+    );
+    if (restored?.pageType !== 'dynamic-module' || restored.target.moduleAlias !== target.moduleAlias)
+      return undefined;
+    return { ...descriptor, tabPolicy: { ...descriptor.tabPolicy, identity: 'by-params' as const } };
   }
   if (options.connected) {
     watch(options.connected, (connected) => {
@@ -285,6 +338,12 @@ function createNotificationConfigurationScope(options: {
               iconName: icon ?? descriptor.appearance.icon,
               countLabel: () => descriptor.countLabel,
               fullEntryMenu: fullEntry(descriptor.fullEntryModuleAlias),
+              resolveRecordTarget: (target: NotificationRecordTarget) =>
+                scope.value === requestScope &&
+                client.value === requestClient &&
+                effective.value === requestSnapshot
+                  ? resolveRecordTarget(target)
+                  : undefined,
               loadCount: calibrateOnDenial((signal) =>
                 requestClient.count(key, countTarget, displayTarget, signal),
               ),

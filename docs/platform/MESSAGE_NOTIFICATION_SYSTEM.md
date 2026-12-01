@@ -105,6 +105,10 @@
 
 配置启用后，`/effective` 下发标准板块的生效描述。工作台使用同宿主的 `GET /platform.notification_source_configuration/standard/{key}/{count}/{display}/count` 和 `/items`，服务端按当前租户和账号复核启用状态、当前选择和两个目标的动作权限。完整入口可在 `StandardList` 声明模块别名。当前账号同时拥有对应菜单权限且宿主可打开可见的内部菜单时，预览和实际板块显示「查看全部」。
 
+`Item` 可附带 `RecordTarget(moduleAlias, recordId)`，打开该模块的标准记录详情页签。同一记录复用页签，不同记录可同时打开。平台仅为当前租户中存在且当前账号具备菜单权限、`view` 动作权限和记录数据访问权的目标交付 `target`。工作台还要求当前宿主有可用菜单和记录入口。点击时重新读取当前板块并核对目标，详情读取和办理沿用目标模块各自的授权接口。
+
+专用办理页可使用 `RecordTarget(moduleAlias, recordId, workspaceView)`。宿主通过现有工作视图注册接口为同一模块注册支持 `tab` 的视图，`parse` 接受并保留 `recordId`。视图注册决定路由、组件和页签策略，通知仅提供记录身份。办理页仍通过业务查询校验当前状态和办理资格。无目标、视图未注册或目标不可访问时，条目保留摘要。
+
 安全帽告警接入示例。将模块别名、动作码和 `SafetyAlertService` 的读方法替换为项目中已有的实现。
 
 ```java
@@ -131,14 +135,15 @@ class SafetyAlertNotificationConfiguration {
                 List.of(new DisplayTarget("recent", "近期告警", query,
                         new StandardList(policy -> alerts.latestPending(policy, 20).stream()
                                 .map(alert -> new Item(alert.id(), alert.title(),
-                                        alert.summary(), alert.occurredAt()))
+                                        alert.summary(), alert.occurredAt(),
+                                        new RecordTarget(MODULE, alert.id())))
                                 .toList(), MODULE))),
                 new Appearance("安全帽告警", "safety"));
     }
 }
 ```
 
-`StandardList` 的第二个参数填 `null` 即可省略完整入口。告警新增、升级或恢复后，在写入业务事实的同一事务内调用 `sectionChanges.changed(SafetyAlertNotificationConfiguration.SECTION, affectedUserIds)`，使用注入的 `NotificationSectionChanges` 登记受影响的用户。事务提交后平台刷新板块。
+`Item` 的原四参数构造仍适用于仅显示摘要的条目。`StandardList` 的第二个参数填 `null` 即可省略完整入口。告警新增、升级或恢复后，在写入业务事实的同一事务内调用 `sectionChanges.changed(SafetyAlertNotificationConfiguration.SECTION, affectedUserIds)`，使用注入的 `NotificationSectionChanges` 登记受影响的用户。事务提交后平台刷新板块。
 
 自有工作台通过 `AppWorkbenchShell.notificationConfigurationHttp` 传入与当前身份绑定的业务宿主 HTTP 客户端。需要自定义 Vue 交互的业务仍可用四参数 `NotificationSourceContribution` 声明配置目标，并在前端板块的 `configuration` 注册同名处理器。宿主已安装板块与后端标准来源标识相同时，保留宿主板块。既有独立注册的板块继续采用宿主排序和可见性规则。
 

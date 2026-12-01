@@ -22,6 +22,7 @@ import {
   isTabMenuTarget,
   pageDescriptorToUrl,
   registeredBusinessMenuRouteConflicts,
+  moduleDetailRecordId,
   resolvePageDescriptor,
   tabIdentityKeyOf,
   tabKeyOf,
@@ -188,6 +189,18 @@ export function restoreWorkbenchStartupStateFromUrl(
       : tryPageDescriptorFromUrl(url, parseOptions);
   if (!descriptor) {
     return state;
+  }
+  if (descriptor.pageType === 'dynamic-module' && moduleDetailRecordId(descriptor)) {
+    const recordDescriptor = {
+      ...descriptor,
+      tabPolicy: { ...descriptor.tabPolicy, identity: 'by-params' as const },
+    };
+    if (newInstance) {
+      const tab = createDirectTab(withPageInstanceKey(recordDescriptor), parseOptions);
+      return { ...state, tabs: [...(state.tabs ?? []), tab], activeTabKey: tab.key };
+    }
+    const result = openDirectTab(state.tabs ?? [], recordDescriptor, parseOptions);
+    return { ...state, tabs: result.tabs, activeTabKey: result.activeTabKey };
   }
 
   const explicitMenu = descriptor.menuId ? findMenuById(state.menus, descriptor.menuId) : undefined;

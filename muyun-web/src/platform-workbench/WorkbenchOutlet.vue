@@ -23,7 +23,7 @@ import { resolvePageHostComponentName } from './pageHostRegistry';
 import { useWorkbenchNavigation } from './workbenchNavigation';
 import { createWorkspaceViewDescriptor } from './workspaceViews';
 import { syncModulePageWorkspaceViewContributions } from './modulePageWorkspaceViews';
-import { tabKeyOf } from './menuNavigation';
+import { moduleDetailRecordId, tabKeyOf } from './menuNavigation';
 import { registerWorkspaceViewUnsavedState } from './workspaceViewUnsavedState';
 
 const language = useLanguageContext();
@@ -90,13 +90,25 @@ const externalDescriptor = computed(() =>
     ? (props.descriptor as RemoteUrlPageDescriptor | ExternalLinkPageDescriptor)
     : undefined,
 );
+const recordOnly = computed(() => {
+  const recordId = moduleDetailRecordId(dynamicDescriptor.value);
+  return recordId ? { recordId, surface: 'workspace' as const } : undefined;
+});
+function closeRecordTab() {
+  if (dynamicDescriptor.value && recordOnly.value) navigation?.closePage(tabKeyOf(dynamicDescriptor.value));
+}
 </script>
 
 <template>
   <slot>
     <PlatformRouteHost v-if="routeDescriptor" :descriptor="routeDescriptor" />
     <BusinessRouteHost v-else-if="businessRouteDescriptor" :descriptor="businessRouteDescriptor" />
-    <ModulePageHost v-else-if="dynamicDescriptor" :descriptor="dynamicDescriptor" />
+    <ModulePageHost
+      v-else-if="dynamicDescriptor"
+      :descriptor="dynamicDescriptor"
+      :record-only="recordOnly"
+      @record-only-close="closeRecordTab"
+    />
     <ExternalPageHost v-else-if="externalDescriptor" :descriptor="externalDescriptor" />
     <UiEmpty
       v-else

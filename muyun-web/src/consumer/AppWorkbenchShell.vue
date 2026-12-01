@@ -542,6 +542,7 @@ async function restoreLockedTabs() {
       :notification-sections="notificationSections"
       :business-notifications="businessNotifications"
       :notification-configuration-http="notificationConfigurationHttp"
+      :notification-resolve-options="resolveOptions"
       :notification-scope-key="notificationScope"
       :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
       :theme-appearance="themeAppearance"

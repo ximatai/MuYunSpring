@@ -34,15 +34,25 @@ describe('ExternalIdentityBindings', () => {
         messageOrigin: 'official',
       },
     };
-    const client = externalLoginClient({ startBind: vi.fn().mockResolvedValue(start) });
+    const client = externalLoginClient({
+      startBind: vi.fn().mockResolvedValue(start),
+      identities: vi.fn().mockResolvedValue({
+        bindings: [],
+        bindableProviders: [{ providerId: 'welink', title: 'WeLink', providerType: 'welink' }],
+      }),
+    });
     const wrapper = mount(ExternalIdentityBindings, {
-      props: { client, token: 'token-1' },
+      props: { client, token: 'token-1', accountName: 'existing-user' },
       global: {
         stubs: {
+          UiModal: {
+            props: ['title'],
+            template:
+              '<section role="dialog" :aria-label="title"><slot /><slot name="operation" /></section>',
+          },
           WeLinkQrCode: {
             props: ['start'],
-            emits: ['close'],
-            template: '<button class="qr-close" @click="$emit(\'close\')">Close QR</button>',
+            template: '<div class="qr-preview"></div>',
           },
         },
       },
@@ -51,10 +61,15 @@ describe('ExternalIdentityBindings', () => {
     const button = wrapper.findAll('button').find((candidate) => candidate.text().includes('去绑定'));
     await button!.trigger('click');
     await flushPromises();
-    expect(wrapper.find('.qr-close').exists()).toBe(true);
+    const dialog = wrapper.get('[role="dialog"][aria-label="绑定 WeLink"]');
+    expect(dialog.text()).toContain('将绑定到当前登录账号 existing-user');
+    expect(dialog.find('.qr-preview').exists()).toBe(true);
+    expect(wrapper.get('.external-bindings').find('.qr-preview').exists()).toBe(false);
     expect(navigateToExternalAuthorization).not.toHaveBeenCalled();
     expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toContain('private-proof');
-    await wrapper.get('.qr-close').trigger('click');
+    await dialog.get('button').trigger('click');
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(wrapper.get('.external-bindings').text()).toContain('未绑定');
     expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toBeNull();
     wrapper.unmount();
   });

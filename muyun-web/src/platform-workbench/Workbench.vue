@@ -5,6 +5,7 @@ import BusinessNotificationPanel from '../platform-components/BusinessNotificati
 import type { WorkbenchBusinessNotifications } from './workbenchBusinessNotifications';
 import type { NotificationSection } from './notificationSections';
 import { provideNotificationSourceConfiguration } from './notificationSourceConfiguration';
+import type { PageDescriptorResolveOptions } from './menuNavigation';
 import WorkbenchPageTitle from './WorkbenchPageTitle.vue';
 import {
   computed,
@@ -90,6 +91,7 @@ const props = withDefaults(
     notificationSections?: readonly NotificationSection[];
     businessNotifications?: WorkbenchBusinessNotifications;
     notificationConfigurationHttp?: HttpClient;
+    notificationResolveOptions?: PageDescriptorResolveOptions;
     /** Host-owned epoch when the authentication changes without replacing startup.session. */
     notificationScopeKey?: string | number | symbol;
     subscribeNotificationSectionChanges?: (handler: NotificationSectionChangeHandler) => RealtimeSubscription;
@@ -111,6 +113,7 @@ const props = withDefaults(
     realtimeStatus: 'unavailable',
     notificationSections: () => [],
     notificationConfigurationHttp: undefined,
+    notificationResolveOptions: () => ({}),
     notificationScopeKey: undefined,
     subscribeNotificationSectionChanges: undefined,
     themeAppearance: 'light',
@@ -131,6 +134,7 @@ const { displayed: displayedNotificationSections } = provideNotificationSourceCo
   http: () => props.notificationConfigurationHttp,
   sections: () => props.notificationSections,
   menus: () => props.startup?.menus ?? [],
+  resolveOptions: () => props.notificationResolveOptions,
   session: () => props.startup?.session,
   sessionScope: () => props.notificationScopeKey,
   connected: () => props.realtimeStatus === 'connected',

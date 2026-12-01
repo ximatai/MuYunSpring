@@ -40,6 +40,7 @@ export {
   hasCanonicalModuleMenuAt,
   isTabMenuTarget,
   isWindowMenuTarget,
+  moduleDetailRecordId,
   pageDescriptorFromUrl,
   pageDescriptorToUrl,
   pageInstanceKeyOf,
@@ -79,6 +80,7 @@ export type {
 } from './workbenchAccountMenu';
 
 export type {
+  NotificationRecordTarget,
   NotificationSection,
   NotificationSectionContext,
   NotificationSectionCount,

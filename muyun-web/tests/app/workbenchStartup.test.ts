@@ -52,6 +52,24 @@ const currentUser: CurrentUser = {
   system: false,
 };
 
+it('restores record detail URLs into distinct tabs and reuses the addressed record', () => {
+  const state = { session: { currentUser }, menus: [] };
+  const northUrl = '/demo/inspection?mode=detail&recordId=north';
+  const southUrl = '/demo/inspection?mode=detail&recordId=south';
+  const north = restoreWorkbenchStartupStateFromUrl(state, northUrl);
+  const south = restoreWorkbenchStartupStateFromUrl(north, southUrl);
+  const reopened = restoreWorkbenchStartupStateFromUrl(south, northUrl);
+
+  assert.equal(reopened.tabs?.length, 2);
+  assert.notEqual(north.activeTabKey, south.activeTabKey);
+  assert.equal(reopened.activeTabKey, north.activeTabKey);
+  assert.equal(activeTabUrlOf(reopened), northUrl);
+  const independent = restoreWorkbenchStartupStateFromUrl(reopened, northUrl, {}, true);
+  assert.equal(independent.tabs?.length, 3);
+  assert.notEqual(independent.activeTabKey, north.activeTabKey);
+  assert.equal(activeTabUrlOf(independent), northUrl);
+});
+
 const menus: MenuTreeNode[] = [
   {
     record: {

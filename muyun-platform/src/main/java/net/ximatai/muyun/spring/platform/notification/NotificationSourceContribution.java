@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.platform.notification;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.util.PlatformNameRules;
 
@@ -83,6 +84,30 @@ public record NotificationSourceContribution(String key, boolean defaultEnabled,
         }
     }
 
-    public record Item(String key, String title, String description, Instant occurredAt) {}
+    public record Item(String key, String title, String description, Instant occurredAt,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) RecordTarget target) {
+        public Item(String key, String title, String description, Instant occurredAt) {
+            this(key, title, description, occurredAt, null);
+        }
+    }
+
+    /** Opens the module's record detail or a tab view registered by the host for the same module. */
+    public record RecordTarget(String moduleAlias, String recordId,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String workspaceView) {
+        public RecordTarget(String moduleAlias, String recordId) {
+            this(moduleAlias, recordId, null);
+        }
+
+        public RecordTarget {
+            PlatformNameRules.requireModuleAlias(moduleAlias);
+            if (recordId == null || recordId.isBlank() || !recordId.equals(recordId.strip())
+                    || recordId.codePoints().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException("Notification record target requires a valid record ID");
+            }
+            if (workspaceView != null && !workspaceView.matches("[A-Za-z][A-Za-z0-9_.-]{0,127}")) {
+                throw new IllegalArgumentException("Invalid notification workspace view type");
+            }
+        }
+    }
     public enum DisplayMode { LIST, COMPONENT }
 }

@@ -139,3 +139,12 @@ export function dismissWorkspaceViewDescriptor(
 export function resolveWorkspaceView(descriptor: BusinessRoutePageDescriptor) {
   return workspaceViewRegistry.resolve(descriptor);
 }
+
+export function resolveWorkspaceRecordTab(moduleAlias: string, type: string, recordId: string) {
+  const view = workspaceViewRegistry.definitions.find(
+    (entry) =>
+      entry.type === type && entry.moduleAlias === moduleAlias && entry.presentations.includes('tab'),
+  );
+  const input = view?.parse({ workspaceView: type, workspacePresentation: 'tab', recordId });
+  return view && input && 'recordId' in input && input.recordId === recordId ? { view, input } : undefined;
+}

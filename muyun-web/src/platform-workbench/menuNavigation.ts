@@ -10,8 +10,20 @@ import type {
   RoutePageTarget,
   RouteQueryPrimitive,
   RouteQueryValue,
+  StandardModulePageDescriptor,
 } from '@muyun/web-contracts';
 import { resolveWorkspaceView } from './workspaceViews';
+
+export function moduleDetailRecordId(descriptor: StandardModulePageDescriptor | undefined) {
+  const id = descriptor?.params?.recordId;
+  return descriptor?.target.pageMode === 'DETAIL' &&
+    !descriptor.menuId &&
+    typeof id === 'string' &&
+    id.trim() === id &&
+    id
+    ? id
+    : undefined;
+}
 
 export function hasEnabledModuleMenu(menus: MenuTreeNode[], moduleAlias: string): boolean {
   return menus.some(

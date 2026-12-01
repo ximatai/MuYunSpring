@@ -1451,6 +1451,7 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
           :notification-sections="notificationSections"
           :business-notifications="workbenchBusinessNotifications"
           :notification-configuration-http="notificationConfigurationHttp"
+          :notification-resolve-options="platformAdminRouteResolveOptions"
           :notification-scope-key="notificationScope"
           :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
           :theme-appearance="activeThemeSkin.theme.appearance"

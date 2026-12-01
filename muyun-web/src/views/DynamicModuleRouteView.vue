@@ -3,9 +3,12 @@ import { computed } from 'vue';
 import { usePageDescriptor, usePageRoute } from '../app/pageRouteContext';
 import type { MenuPageMode, ModulePageDescriptor } from '@muyun/web-contracts';
 import { ModulePageHost } from '@muyun/dynamic-page-runtime';
+import { moduleDetailRecordId, tabKeyOf } from '../platform-workbench/menuNavigation';
+import { useWorkbenchNavigation } from '../platform-workbench/workbenchNavigation';
 
 const route = usePageRoute();
 const restoredDescriptor = usePageDescriptor();
+const navigation = useWorkbenchNavigation();
 const moduleAlias = computed(() => {
   const fromMeta = route.value.meta.moduleAlias;
   if (typeof fromMeta === 'string') return fromMeta;
@@ -53,8 +56,17 @@ const moduleRuntimeKey = computed(
   () =>
     `${descriptor.value.target.moduleAlias}:${descriptor.value.menuId ?? ''}:${route.value.path}:${JSON.stringify(route.value.query)}`,
 );
+const recordOnly = computed(() => {
+  const recordId = moduleDetailRecordId(descriptor.value);
+  return recordId ? { recordId, surface: 'workspace' as const } : undefined;
+});
 </script>
 
 <template>
-  <ModulePageHost :key="moduleRuntimeKey" :descriptor="descriptor" />
+  <ModulePageHost
+    :key="moduleRuntimeKey"
+    :descriptor="descriptor"
+    :record-only="recordOnly"
+    @record-only-close="recordOnly && navigation?.closePage(tabKeyOf(descriptor))"
+  />
 </template>

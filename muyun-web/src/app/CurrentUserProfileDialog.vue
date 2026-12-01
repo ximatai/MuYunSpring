@@ -241,8 +241,10 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
       </section>
       <ExternalIdentityBindings
         v-if="externalLoginClient && authToken && open"
+        :key="authToken"
         :client="externalLoginClient"
         :token="authToken"
+        :account-name="profile?.username"
       />
     </template>
     <p v-if="error" class="profile-error">{{ error }}</p>

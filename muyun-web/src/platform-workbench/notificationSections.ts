@@ -1,5 +1,5 @@
 import type { Component } from 'vue';
-import type { CurrentUser, MenuRecord, MenuTreeNode } from '@muyun/web-contracts';
+import type { CurrentUser, MenuRecord, MenuTreeNode, PageDescriptor } from '@muyun/web-contracts';
 import type { LanguageContext } from '@muyun/web-core';
 import type { UiIconName } from '@muyun/vue-ui-antdv';
 
@@ -30,6 +30,13 @@ export interface NotificationSectionItem {
   /** Authoritative event timestamp. Omit when the source does not supply one. */
   occurredAt?: string;
   route?: string;
+  target?: NotificationRecordTarget;
+}
+
+export interface NotificationRecordTarget {
+  moduleAlias: string;
+  recordId: string;
+  workspaceView?: string;
 }
 
 export interface NotificationSectionPanelProps {
@@ -53,6 +60,8 @@ export type NotificationSection = {
   route?: string;
   /** Optional full-page destination using the workbench's current visible menu. */
   fullEntryMenu?: MenuRecord;
+  /** Resolves a server-declared record only against the host's current navigation catalog. */
+  resolveRecordTarget?: (target: NotificationRecordTarget) => PageDescriptor | undefined;
   /** Optional settings targets also declared by this host on its own backend. */
   configuration?: {
     counts: Readonly<

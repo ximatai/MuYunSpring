@@ -2,8 +2,8 @@
 import { AppError, normalizeError, useLanguageContext, userFacingErrorMessage } from '@muyun/web-core';
 import type { ExternalLoginClient } from '@muyun/web-core';
 import type { ExternalIdentityView, ExternalLoginMethod, OwnExternalIdentities } from '@muyun/web-contracts';
-import { UiButton, confirmAction } from '@muyun/vue-ui-antdv';
-import { onMounted, ref } from 'vue';
+import { UiButton, UiModal, confirmAction } from '@muyun/vue-ui-antdv';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import WeLinkQrCode from './WeLinkQrCode.vue';
 import type { ExternalLoginStart } from '@muyun/web-contracts';
 import {
@@ -17,14 +17,29 @@ defineOptions({ name: 'ExternalIdentityBindings' });
 const props = defineProps<{
   client: ExternalLoginClient;
   token: string;
+  accountName?: string;
 }>();
 
 const language = useLanguageContext();
-const qrStart = ref<ExternalLoginStart>();
-function closeQrCode() {
-  if (qrStart.value) forgetExternalLogin(qrStart.value.state);
-  qrStart.value = undefined;
+const qrBinding = ref<{ start: ExternalLoginStart; providerTitle: string }>();
+let active = true;
+let bindTrigger: HTMLElement | undefined;
+let qrRedirectStarted = false;
+function markQrRedirectStarted() {
+  qrRedirectStarted = true;
 }
+function closeQrCode() {
+  if (qrBinding.value) forgetExternalLogin(qrBinding.value.start.state);
+  qrBinding.value = undefined;
+  qrRedirectStarted = false;
+  const trigger = bindTrigger;
+  bindTrigger = undefined;
+  if (active && trigger) void nextTick(() => trigger.focus());
+}
+onBeforeUnmount(() => {
+  active = false;
+  if (!qrRedirectStarted) closeQrCode();
+});
 const identities = ref<OwnExternalIdentities>();
 /** Federation disabled on the server: the section stays hidden instead of showing an error. */
 const unavailable = ref(false);
@@ -46,15 +61,18 @@ async function load() {
   }
 }
 
-async function bind(method: ExternalLoginMethod) {
+async function bind(method: ExternalLoginMethod, event: MouseEvent) {
+  if (busy.value || qrBinding.value) return;
+  const trigger = event.currentTarget;
   busy.value = true;
   error.value = undefined;
   try {
-    closeQrCode();
     const start = await props.client.startBind(method.providerId, props.token);
+    if (!active) return;
     rememberExternalLogin(start, { providerId: method.providerId, purpose: 'bind' });
     if (start.qrCode) {
-      qrStart.value = start;
+      bindTrigger = trigger instanceof HTMLElement ? trigger : undefined;
+      qrBinding.value = { start, providerTitle: method.title };
       busy.value = false;
     } else {
       navigateToExternalAuthorization(start.authorizationUrl);
@@ -99,7 +117,6 @@ async function unbind(binding: ExternalIdentityView) {
     v-if="!unavailable && (identities?.bindings.length || identities?.bindableProviders.length || error)"
     class="external-bindings"
   >
-    <WeLinkQrCode v-if="qrStart" :key="qrStart.state" :start="qrStart" @close="closeQrCode" />
     <h3>{{ language.t('platform.screen.ExternalIdentityBindings.title', '外部账号绑定') }}</h3>
     <p v-if="error" class="external-bindings-error">{{ error() }}</p>
     <ul v-if="identities" class="external-bindings-list">
@@ -115,12 +132,35 @@ async function unbind(binding: ExternalIdentityView) {
         <span class="external-bindings-account muted">
           {{ language.t('platform.screen.ExternalIdentityBindings.not-bound', '未绑定') }}
         </span>
-        <UiButton size="small" :loading="busy" @click="bind(method)">
+        <UiButton size="small" :loading="busy" :disabled="Boolean(qrBinding)" @click="bind(method, $event)">
           {{ language.t('platform.screen.ExternalIdentityBindings.bind', '去绑定') }}
         </UiButton>
       </li>
     </ul>
   </section>
+  <UiModal
+    v-if="qrBinding"
+    open
+    :title="
+      language.t('platform.screen.ExternalIdentityBindings.bind-with-provider', '绑定 {provider}', {
+        provider: qrBinding.providerTitle,
+      })
+    "
+    scroll-content
+    @cancel="closeQrCode"
+  >
+    <p v-if="accountName" class="external-bindings-target">
+      {{
+        language.t('platform.screen.ExternalIdentityBindings.bind-target', '将绑定到当前登录账号 {account}', {
+          account: accountName,
+        })
+      }}
+    </p>
+    <WeLinkQrCode :start="qrBinding.start" hide-close @redirect="markQrRedirectStarted" />
+    <template #operation>
+      <UiButton @click="closeQrCode">{{ language.t('platform.action.cancel', '取消') }}</UiButton>
+    </template>
+  </UiModal>
 </template>
 
 <style scoped>
@@ -140,6 +180,13 @@ async function unbind(binding: ExternalIdentityView) {
   margin: 0;
   color: var(--muyun-danger-soft-text);
   font-size: 13px;
+}
+
+.external-bindings-target {
+  margin: 0;
+  color: var(--muyun-support-text-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 .external-bindings-list {

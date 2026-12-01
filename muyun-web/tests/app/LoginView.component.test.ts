@@ -337,57 +337,112 @@ describe('LoginView', () => {
     window.sessionStorage.clear();
   });
 
-  it('presents a QR transaction locally and discards its browser proof on close', async () => {
-    vi.mocked(navigateToExternalAuthorization).mockClear();
-    const start = {
-      transactionId: 'qr-tx',
-      state: 'qr-state',
-      browserProof: 'private-proof',
-      authorizationUrl: 'https://login.welink.huaweicloud.com/sso/oauth2/sns_authorize',
-      expiresAt: new Date(Date.now() + 180000).toISOString(),
-      qrCode: {
-        providerType: 'welink',
-        scriptUrl: 'official',
-        authorizationUrl: 'official',
-        clientId: 'client',
-        redirectUri: 'callback',
+  it.each(['cancel', 'leave', 'redirect'])(
+    'presents a QR transaction and handles proof on %s',
+    async (exit) => {
+      vi.mocked(navigateToExternalAuthorization).mockClear();
+      const start = {
+        transactionId: 'qr-tx',
         state: 'qr-state',
-        scope: 'snsapi_login',
-        messageOrigin: 'official',
-      },
-    };
+        browserProof: 'private-proof',
+        authorizationUrl: 'https://login.welink.huaweicloud.com/sso/oauth2/sns_authorize',
+        expiresAt: new Date(Date.now() + 180000).toISOString(),
+        qrCode: {
+          providerType: 'welink',
+          scriptUrl: 'official',
+          authorizationUrl: 'official',
+          clientId: 'client',
+          redirectUri: 'callback',
+          state: 'qr-state',
+          scope: 'snsapi_login',
+          messageOrigin: 'official',
+        },
+      };
+      window.history.replaceState({}, '', '/?tenant=tenant-a');
+      const client = externalLoginClient({ startLogin: vi.fn().mockResolvedValue(start) });
+      const wrapper = mount(LoginView, {
+        props: {
+          authClient: authClient(),
+          loginContextClient: loginContextClient(undefined, [
+            { providerId: 'welink', title: 'WeLink', providerType: 'welink' },
+          ]),
+          externalLoginClient: client,
+        },
+        attachTo: document.body,
+        global: {
+          stubs: {
+            WeLinkQrCode: {
+            name: 'WeLinkQrCode',
+              props: ['start'],
+              emits: ['close', 'redirect'],
+              template: '<button class="qr-close" @click="$emit(\'close\')">Close QR</button>',
+            },
+          },
+        },
+      });
+      await flushPromises();
+      const button = wrapper
+        .findAll('button')
+        .find((candidate) => candidate.text().includes('使用 WeLink 登录'));
+      await button!.trigger('click');
+      await flushPromises();
+      expect(wrapper.find('.qr-close').exists()).toBe(true);
+      expect(wrapper.text()).toContain('WeLink 扫码登录');
+      expect(document.activeElement).toBe(wrapper.get('.login-scan-title').element);
+      expect(wrapper.find('input[autocomplete="username"]').exists()).toBe(false);
+      expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('或使用以下方式登录');
+      expect(navigateToExternalAuthorization).not.toHaveBeenCalled();
+      expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toContain('private-proof');
+      if (exit !== 'cancel') {
+        if (exit === 'redirect') wrapper.findComponent({ name: 'WeLinkQrCode' }).vm.$emit('redirect');
+        wrapper.unmount();
+        const proof = window.sessionStorage.getItem('muyun.externalLogin.pending');
+        if (exit === 'redirect') expect(proof).toContain('private-proof');
+        else expect(proof).toBeNull();
+        return;
+      }
+      await wrapper.get('.qr-close').trigger('click');
+      expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toBeNull();
+      expect(wrapper.find('input[autocomplete="username"]').exists()).toBe(true);
+      expect(document.activeElement).toBe(wrapper.get('input[autocomplete="username"]').element);
+      expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(true);
+      wrapper.unmount();
+    },
+  );
+
+  it('ignores an external authorization start that resolves after leaving the login page', async () => {
     window.history.replaceState({}, '', '/?tenant=tenant-a');
-    const client = externalLoginClient({ startLogin: vi.fn().mockResolvedValue(start) });
+    vi.mocked(navigateToExternalAuthorization).mockClear();
+    const client = externalLoginClient();
+    const start = await client.startLogin('external', 'tenant-a');
+    let complete: (() => void) | undefined;
+    client.startLogin = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          complete = () => resolve(start);
+        }),
+    );
     const wrapper = mount(LoginView, {
       props: {
         authClient: authClient(),
         loginContextClient: loginContextClient(undefined, [
-          { providerId: 'welink', title: 'WeLink', providerType: 'welink' },
+          { providerId: 'external', title: 'External', providerType: 'welink' },
         ]),
         externalLoginClient: client,
       },
-      global: {
-        stubs: {
-          WeLinkQrCode: {
-            props: ['start'],
-            emits: ['close'],
-            template: '<button class="qr-close" @click="$emit(\'close\')">Close QR</button>',
-          },
-        },
-      },
     });
     await flushPromises();
-    const button = wrapper
+    await wrapper
       .findAll('button')
-      .find((candidate) => candidate.text().includes('使用 WeLink 登录'));
-    await button!.trigger('click');
-    await flushPromises();
-    expect(wrapper.find('.qr-close').exists()).toBe(true);
-    expect(navigateToExternalAuthorization).not.toHaveBeenCalled();
-    expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toContain('private-proof');
-    await wrapper.get('.qr-close').trigger('click');
-    expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toBeNull();
+      .find((candidate) => candidate.text().includes('External'))!
+      .trigger('click');
+    expect(client.startLogin).toHaveBeenCalledOnce();
     wrapper.unmount();
+    complete?.();
+    await flushPromises();
+    expect(navigateToExternalAuthorization).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toBeNull();
   });
 
   it('offers the tenant external sign-in methods and keeps the browser proof out of the address', async () => {

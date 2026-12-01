@@ -468,6 +468,7 @@ if (panelNavigator) provideWorkbenchNavigation(panelNavigator);
               :refresh-revision="selected.panelRevision"
               :invalidate="invalidateSelected"
               :open-route="canOpenRoute ? openPanelRoute : undefined"
+              :open-page="panelNavigator?.openPage"
             />
           </div>
         </div>
