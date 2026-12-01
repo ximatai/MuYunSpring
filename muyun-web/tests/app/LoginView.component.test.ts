@@ -372,7 +372,7 @@ describe('LoginView', () => {
         global: {
           stubs: {
             WeLinkQrCode: {
-            name: 'WeLinkQrCode',
+              name: 'WeLinkQrCode',
               props: ['start'],
               emits: ['close', 'redirect'],
               template: '<button class="qr-close" @click="$emit(\'close\')">Close QR</button>',
