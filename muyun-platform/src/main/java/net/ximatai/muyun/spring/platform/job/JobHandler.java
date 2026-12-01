@@ -10,6 +10,8 @@ public interface JobHandler {
     default void stateChanged(JobRun run) { }
     /** Mirror operator pause/resume into topic presentation in the same transaction. */
     default void planStateChanged(JobPlan plan) { }
+    /** Checks the topic's current authorization for a managed schedule under its business lock. */
+    default boolean managedScheduleCurrent(JobPlan plan, java.util.Map<String, Object> parameters) { return true; }
     /** Additional topic authority beyond the owning scope's administrator, checked as the real operator. */
     default void requirePlanChange(JobPlan plan) { }
     /** Frozen initiators to include in final-failure reminders; no permission snapshots. */

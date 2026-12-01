@@ -18,6 +18,7 @@ import {
   tenantIdentityPolicyPageEnhancement,
   joinApplicationPageEnhancement,
   directorySyncRunPageEnhancement,
+  externalIdentityReclaimPageEnhancement,
 } from './federationPageEnhancements';
 
 configureWorkspaceViewContributions('platform-admin-runtime', workspaceViewContributions);
@@ -39,6 +40,7 @@ configureModulePageEnhancementContributions('platform-admin-runtime', [
   tenantIdentityPolicyPageEnhancement,
   joinApplicationPageEnhancement,
   directorySyncRunPageEnhancement,
+  externalIdentityReclaimPageEnhancement,
 ]);
 
 export {

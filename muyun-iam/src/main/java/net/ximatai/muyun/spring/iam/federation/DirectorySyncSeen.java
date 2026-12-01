@@ -28,4 +28,6 @@ public class DirectorySyncSeen extends StandardEntity {
     private String primaryDepartmentId;
     @Column(name = "department_ids", type = ColumnType.TEXT, comment = "Observed external department memberships")
     private String departmentIds;
+    @Column(name = "initialization_outcome", type = ColumnType.VARCHAR, length = 16, comment = "Reviewed account outcome")
+    private String initializationOutcome;
 }

@@ -169,13 +169,20 @@ final class DirectorySyncWriter {
         return person.withMemberships(person.departmentIds().isEmpty() ? null : person.departmentIds().getFirst(), person.departmentIds());
     }
 
-    /** Returns false on an identity conflict; preview performs exactly these ownership checks without mutations. */
-    boolean person(
+    enum PersonOutcome { CREATED, REUSED, CONFLICT, SKIPPED }
+
+    /** Classifies the account outcome at the same point as the fenced person write. */
+    PersonOutcome person(
             DirectorySyncRun run,
             DirectorySyncScope scope,
             IdentityProviderDescriptor provider,
             ExternalDirectoryProtocol.Person person, String primarySource) {
-        return person(run, scope, provider, person, primarySource, null);
+        return person(run, scope, provider, person, primarySource, null, null);
+    }
+
+    PersonOutcome applyInitialization(DirectorySyncRun run, DirectorySyncScope scope, IdentityProviderDescriptor provider,
+            ExternalDirectoryProtocol.Person person, String primarySource, PersonOutcome reviewed) {
+        return person(run, scope, provider, person, primarySource, null, reviewed);
     }
 
     /** On-demand admission uses the same IAM aggregate writer with already verified memberships. */
@@ -190,18 +197,19 @@ final class DirectorySyncWriter {
                 || !Objects.equals(scope.getPolicyId(), policy.getId())
                 || !Objects.equals(scope.getProviderId(), provider.id()))
             throw new IllegalStateException("Active provisioning scope unavailable");
-        if (!person(null, scope, provider, person, primarySource, memberships))
+        if (person(null, scope, provider, person, primarySource, memberships, null) != PersonOutcome.CREATED)
             throw new IllegalStateException("Provisioning conflict");
         return identities.findByExternalIdentity(provider.identityNamespace(), provider.externalEnterpriseId(), person.id()).orElseThrow();
     }
 
-    private boolean person(DirectorySyncRun run, DirectorySyncScope scope, IdentityProviderDescriptor provider,
-            ExternalDirectoryProtocol.Person person, String primarySource, List<DirectoryDepartmentMapping> admitted) {
+    private PersonOutcome person(DirectorySyncRun run, DirectorySyncScope scope, IdentityProviderDescriptor provider,
+            ExternalDirectoryProtocol.Person person, String primarySource, List<DirectoryDepartmentMapping> admitted,
+            PersonOutcome reviewed) {
         String tenantId = run == null ? TenantContext.currentTenantId().orElseThrow() : run.getTenantId();
         String runId = run == null ? null : run.getId();
         String mode = run == null ? "SYNC" : run.getMode();
         // An unknown observation proves presence, but authorizes no IAM or employment mutation.
-        if ("unknown".equals(person.status())) return true;
+        if ("unknown".equals(person.status())) return PersonOutcome.SKIPPED;
         var binding =
                 identities
                         .findByExternalIdentity(
@@ -209,23 +217,42 @@ final class DirectorySyncWriter {
                                 provider.externalEnterpriseId(),
                                 person.id())
                         .orElse(null);
-        if (run == null && binding != null) return false;
+        if (reviewed != null && (reviewed == PersonOutcome.CREATED) != (binding == null))
+            return PersonOutcome.CONFLICT;
+        if (run == null && binding != null) return PersonOutcome.CONFLICT;
         if (binding == null && admitted == null && !applications.query(Criteria.of()
                 .eq("tenantId", tenantId).eq("providerId", provider.id())
                 .eq("externalEnterpriseId", provider.externalEnterpriseId()).eq("externalUserId", person.id())
-                .in("status", List.of("pending", "rejected")), new PageRequest(0, 1)).isEmpty()) return true;
-        if (binding == null && identities.isAutoRebindBlocked(provider.id(), person.id())) return false;
+                .in("status", List.of("pending", "rejected")), new PageRequest(0, 1)).isEmpty()) return PersonOutcome.SKIPPED;
+        if (binding == null && identities.isAutoRebindBlocked(provider.id(), person.id())) return PersonOutcome.CONFLICT;
         if (binding != null
                 && (binding.getBindingSource() != ExternalIdentityBindingSource.DIRECTORY_SYNC
-                        || !scope.getProviderId().equals(binding.getProviderId()))) return false;
+                        || !scope.getProviderId().equals(binding.getProviderId()))) return PersonOutcome.CONFLICT;
         if (binding != null && !"active".equals(person.status())) {
-            if (!"SYNC".equals(mode)) return true;
+            if (!"SYNC".equals(mode)) return PersonOutcome.SKIPPED;
             binding.setSourceStatus(person.status());
             binding.setSourceCheckedAt(Instant.now());
             binding.setLastSyncRunId(runId);
             identities.update(binding);
             lifecycle.invalidate(binding, person.status(), runId);
-            return true;
+            return PersonOutcome.SKIPPED;
+        }
+        String username = username(scope, person);
+        if (!"SYNC".equals(mode)) {
+            // Observations include the proposed organization even before local departments exist.
+            var primary = store.departments.query(Criteria.of().eq("tenantId", tenantId)
+                    .eq("runId", runId).eq("externalDepartmentId", person.primaryDepartmentId()),
+                    new PageRequest(0, 1));
+            if (primary.isEmpty()) return PersonOutcome.CONFLICT;
+            if (binding == null)
+                return accountAvailable(scope, person, username, primary.getFirst().getOrganizationId())
+                        ? PersonOutcome.CREATED : PersonOutcome.CONFLICT;
+            var accountLink = employeeAccounts.accountOfUser(binding.getUserId());
+            if (accountLink == null || accounts.selectActiveRaw(binding.getUserId()) == null)
+                return PersonOutcome.CONFLICT;
+            var retainedEmployee = employees.selectActiveRaw(accountLink.getEmployeeId());
+            return retainedEmployee == null || manualPrimaryConflict(retainedEmployee.getId())
+                    ? PersonOutcome.CONFLICT : PersonOutcome.REUSED;
         }
         var memberships = new ArrayList<DirectoryDepartmentMapping>();
         for (String id : admitted == null ? new LinkedHashSet<>(person.departmentIds()) : Set.<String>of()) {
@@ -244,28 +271,7 @@ final class DirectorySyncWriter {
             memberships.clear();
             memberships.addAll(admitted);
         }
-        String username = username(scope, person);
-        if (!"SYNC".equals(mode)) {
-            if (binding != null) {
-                var accountLink = employeeAccounts.accountOfUser(binding.getUserId());
-                if (accountLink == null || accounts.selectActiveRaw(binding.getUserId()) == null)
-                    return false;
-                var retainedEmployee = employees.selectActiveRaw(accountLink.getEmployeeId());
-                if (retainedEmployee == null || manualPrimaryConflict(retainedEmployee.getId())) return false;
-                var main =
-                        memberships.stream()
-                                .filter(
-                                        m ->
-                                                m.getExternalDepartmentId()
-                                                        .equals(person.primaryDepartmentId()))
-                                .findFirst()
-                                .orElse(memberships.isEmpty() ? null : memberships.getFirst());
-                // A primary department move is an ordinary source update, not an identity conflict.
-                return main != null || "SCOPE_PREVIEW".equals(mode);
-            }
-            return usernameAvailable(username);
-        }
-        if (memberships.isEmpty()) return false;
+        if (memberships.isEmpty()) return PersonOutcome.CONFLICT;
         var primary =
                 memberships.stream()
                         .filter(
@@ -275,15 +281,10 @@ final class DirectorySyncWriter {
                         .findFirst()
                         .orElse(memberships.getFirst());
         Employee employee;
-        if (binding == null) {
-            if (!usernameAvailable(username)
-                    || !employees
-                            .listRaw(
-                                    Criteria.of()
-                                            .eq("organizationId", primary.getOrganizationId())
-                                            .eq("employeeNo", employeeNo(scope, person)),
-                                    new PageRequest(0, 1))
-                            .isEmpty()) return false;
+        boolean creating = binding == null;
+        if (creating) {
+            if (!accountAvailable(scope, person, username, primary.getOrganizationId()))
+                return PersonOutcome.CONFLICT;
             employee = new Employee();
             employee.setTitle(person.title());
             employee.setEmployeeNo(employeeNo(scope, person));
@@ -317,13 +318,13 @@ final class DirectorySyncWriter {
         } else {
             var accountLink = employeeAccounts.accountOfUser(binding.getUserId());
             if (accountLink == null || accounts.selectActiveRaw(binding.getUserId()) == null)
-                return false;
+                return PersonOutcome.CONFLICT;
             // Match aggregate writes: lock the employee row before its child partition.
             store.database.query("select id from iam_employee where tenant_id=? and id=? for update",
                     tenantId, accountLink.getEmployeeId());
             positions.lockParentMutation(accountLink.getEmployeeId());
             employee = employees.selectActiveRaw(accountLink.getEmployeeId());
-            if (employee == null || manualPrimaryConflict(employee.getId())) return false;
+            if (employee == null || manualPrimaryConflict(employee.getId())) return PersonOutcome.CONFLICT;
             // Retire old primaries before moving the employee and creating the new primary.
             employee.setOrganizationId(primary.getOrganizationId());
             employee.setDepartmentId(primary.getDepartmentId());
@@ -343,7 +344,7 @@ final class DirectorySyncWriter {
         }
         if (!"active".equals(person.status())) {
             lifecycle.invalidate(binding, person.status(), runId);
-            return true;
+            return creating ? PersonOutcome.CREATED : PersonOutcome.REUSED;
         }
         // Only source-owned positions participate. Local enablement is never restored.
         var retainedPositions = positions.listRaw(Criteria.of().eq("employeeId", employee.getId())
@@ -416,7 +417,14 @@ final class DirectorySyncWriter {
                 roles.ensureDirectoryEmploymentRole(scope.getRoleId(), position.getId(), provider.id());
             }
         }
-        return true;
+        return creating ? PersonOutcome.CREATED : PersonOutcome.REUSED;
+    }
+
+    private boolean accountAvailable(DirectorySyncScope scope, ExternalDirectoryProtocol.Person person,
+            String username, String organizationId) {
+        return usernameAvailable(username) && employees.listRaw(
+                Criteria.of().eq("organizationId", organizationId).eq("employeeNo", employeeNo(scope, person)),
+                new PageRequest(0, 1)).isEmpty();
     }
 
     /** One stable keyset page per fenced transaction. The cursor commits with source retirement. */

@@ -64,9 +64,30 @@ public final class JobService {
             int page = 1;
             while (true) {
                 var plans = store.plans.query(Criteria.of(), PageRequest.of(page++, 200), Sort.asc("id"));
-                for (var candidate : plans) if (!Objects.equals(candidate.getAvailable(), registry.contains(candidate.getJobType())))
-                    tx(() -> { var row = store.plan(candidate.getId());
-                        if (row != null) { row.setAvailable(registry.contains(row.getJobType())); store.save(row); } return null; });
+                for (var candidate : plans) {
+                    boolean available = registry.contains(candidate.getJobType());
+                    if (!Objects.equals(candidate.getAvailable(), available)
+                            || available && candidate.getManagedBy() != null && Boolean.TRUE.equals(candidate.getEnabled())
+                            || !Boolean.TRUE.equals(candidate.getEnabled()) && candidate.getNextFireAt() != null)
+                        tx(() -> {
+                            lockManagedSchedule(candidate);
+                            var row = store.plan(candidate.getId());
+                            if (row != null) {
+                                boolean changed = !Objects.equals(row.getAvailable(), available);
+                                row.setAvailable(available);
+                                if (available && Boolean.TRUE.equals(row.getEnabled()) && !managedScheduleCurrent(row)) {
+                                    disableSchedule(row);
+                                    changed = true;
+                                }
+                                if (!Boolean.TRUE.equals(row.getEnabled()) && row.getNextFireAt() != null) {
+                                    row.setNextFireAt(null);
+                                    changed = true;
+                                }
+                                if (changed) store.save(row);
+                            }
+                            return null;
+                        });
+                }
                 if (plans.size() < 200) break;
             }
             return null;
@@ -126,13 +147,17 @@ public final class JobService {
                 row.setObjectKey(request.getObjectKey()); row.setPlanKey(key); row.setManagedBy(owner); schedule.apply(row);
                 initialize(row, input == null ? Map.of() : input, now);
                 if (trusted && request.getIdentityMode() != null) row.setIdentityMode(request.getIdentityMode());
-                row.setEnabled(!Boolean.FALSE.equals(request.getEnabled())); store.insert(row);
+                row.setEnabled(!Boolean.FALSE.equals(request.getEnabled()));
+                if (!row.getEnabled()) row.setNextFireAt(null);
+                store.insert(row);
             } else {
                 boolean changed = !schedule.equals(JobSchedule.of(row)); schedule.apply(row);
-                if (changed) row.setNextFireAt(schedule.first(now));
                 String parameters = input == null ? row.getParametersJson() : encodeParameters(input);
                 boolean enabled = request.getEnabled() == null ? row.getEnabled() : request.getEnabled();
-                if (changed || !parameters.equals(row.getParametersJson()) || !Objects.equals(enabled, row.getEnabled()))
+                if (!enabled) row.setNextFireAt(null);
+                else if (changed || !Boolean.TRUE.equals(row.getEnabled())) row.setNextFireAt(schedule.first(now));
+                if (changed || input != null && !parameters(parameters).equals(parameters(row.getParametersJson()))
+                        || !Objects.equals(enabled, row.getEnabled()))
                     row.setConfigRevision(row.getConfigRevision() + 1);
                 if (trusted && request.getIdentityMode() != null) row.setIdentityMode(request.getIdentityMode());
                 row.setAvailable(true); row.setEnabled(enabled); row.setParametersJson(parameters); store.save(row);
@@ -143,6 +168,22 @@ public final class JobService {
     private void initialize(JobPlan row, Map<String, Object> input, Instant now) {
         row.setIdentityMode("SYSTEM"); row.setParametersJson(encodeParameters(input)); row.setEnabled(true); row.setAvailable(true);
         row.setConsecutiveFailures(0); row.setSkippedCount(0L); row.setConfigRevision(1); row.setNextFireAt(JobSchedule.of(row).first(now));
+    }
+
+    private void lockManagedSchedule(JobPlan plan) {
+        if (plan.getManagedBy() != null && registry.contains(plan.getJobType()))
+            registry.handler(plan.getJobType()).lockBusiness(parameters(plan.getParametersJson()));
+    }
+
+    private boolean managedScheduleCurrent(JobPlan plan) {
+        return plan.getManagedBy() == null || registry.handler(plan.getJobType())
+                .managedScheduleCurrent(plan, parameters(plan.getParametersJson()));
+    }
+
+    private static void disableSchedule(JobPlan plan) {
+        if (Boolean.TRUE.equals(plan.getEnabled())) plan.setConfigRevision(plan.getConfigRevision() + 1);
+        plan.setEnabled(false);
+        plan.setNextFireAt(null);
     }
 
     /** Enqueue joins the caller's transaction; deduplication keys must include the topic input revision. */
@@ -176,12 +217,18 @@ public final class JobService {
             for (var candidate : store.plans.query(Criteria.of().eq("enabled", true).in("jobType", codes)
                     .lte("nextFireAt", store.now()), PageRequest.of(1, 1000), Sort.asc("nextFireAt"))) {
                 tx(() -> {
+                    lockManagedSchedule(candidate);
                     var plan = store.plan(candidate.getId());
                     if (plan == null || !Boolean.TRUE.equals(plan.getEnabled())) return null;
                     boolean available = registry.contains(plan.getJobType());
                     if (!Objects.equals(plan.getAvailable(), available)) { plan.setAvailable(available); store.save(plan); }
                     Instant now = store.now();
                     if (!available || plan.getNextFireAt() == null || plan.getNextFireAt().isAfter(now)) return null;
+                    if (!managedScheduleCurrent(plan)) {
+                        disableSchedule(plan);
+                        store.save(plan);
+                        return null;
+                    }
                     if (!store.open("planId", plan.getId()).isEmpty()) {
                         plan.setSkippedCount(plan.getSkippedCount() + 1);
                     } else {
@@ -219,9 +266,12 @@ public final class JobService {
             try (var actor = operator.isPresent() ? CurrentUserContext.use(operator.get()) : CurrentUserContext.without()) {
                 registry.handler(row.getJobType()).requirePlanChange(row);
             }
-            if (!Objects.equals(row.getEnabled(), enabled)) row.setConfigRevision(row.getConfigRevision() + 1);
-            row.setEnabled(enabled);
-            if (enabled) row.setNextFireAt(JobSchedule.of(row).first(store.now())); store.save(row);
+            if (enabled) {
+                if (!Boolean.TRUE.equals(row.getEnabled())) row.setConfigRevision(row.getConfigRevision() + 1);
+                row.setEnabled(true);
+                row.setNextFireAt(JobSchedule.of(row).first(store.now()));
+            } else disableSchedule(row);
+            store.save(row);
             registry.handler(row.getJobType()).planStateChanged(row); return null;
         }));
     }
@@ -373,6 +423,11 @@ public final class JobService {
     boolean cancelled(String id, String token) {
         return system(() -> tx(() -> Boolean.TRUE.equals(store.leased(id, token).getCancelRequested())));
     }
+    boolean isEnabledPlanRevision(String id, String tenantId, Integer revision) {
+        var plan = store.plan(id);
+        return plan != null && Objects.equals(tenantId, plan.getTenantId()) && Boolean.TRUE.equals(plan.getEnabled())
+                && revision != null && revision.equals(plan.getConfigRevision());
+    }
     void progress(String id, String token, int value) {
         if (value < 0 || value > 100) throw new IllegalArgumentException("Progress must be between 0 and 100");
         system(() -> tx(() -> { var row = store.leased(id, token); row.setProgress(value); store.save(row); return null; }));
@@ -404,7 +459,8 @@ public final class JobService {
             if (plan != null) {
                 failures = "FAILED".equals(status) ? plan.getConsecutiveFailures() + 1 : 0;
                 plan.setConsecutiveFailures(failures); plan.setLastStatus(status);
-                if ("FIXED_DELAY".equals(plan.getScheduleKind())) plan.setNextFireAt(JobSchedule.of(plan).next(now));
+                if (Boolean.TRUE.equals(plan.getEnabled()) && "FIXED_DELAY".equals(plan.getScheduleKind()))
+                    plan.setNextFireAt(JobSchedule.of(plan).next(now));
                 store.save(plan);
             }
         }

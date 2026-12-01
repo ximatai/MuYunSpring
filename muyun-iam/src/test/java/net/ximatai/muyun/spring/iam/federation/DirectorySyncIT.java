@@ -78,6 +78,8 @@ class DirectorySyncIT {
     @Autowired IdentityProviderDao providerRows;
     @Autowired TenantIdentityPolicyDao policyRows;
     @Autowired ExternalIdentityDao identityRows;
+    @Autowired ExternalIdentityReclaimBatchDao reclaimBatches;
+    @Autowired ExternalIdentityReclaimItemDao reclaimItems;
     @Autowired DirectoryRebindBlockDao rebindBlocks;
     @Autowired ExternalLoginTransactionDao loginTransactions;
     @Autowired DepartmentDao departmentRows;
@@ -95,6 +97,7 @@ class DirectorySyncIT {
     private final AtomicInteger departmentReads = new AtomicInteger();
     private volatile Runnable peopleHook = () -> {};
     private volatile boolean outsideScopePage;
+    private volatile String liveInitializationFixture;
     private volatile Runnable departmentHook = () -> {};
     private JobService jobs;
     private TenantIdentityPolicyService policies;
@@ -105,18 +108,23 @@ class DirectorySyncIT {
     private DirectorySyncJob handler;
     private DirectorySyncWriter writer;
     private ExternalIdentityService identities;
+    private ExternalIdentityReclaimService missingReferenceProtection;
     private ExternalDirectoryProtocol protocol;
+    private ActiveTenantVerifier tenantVerifier;
 
     @BeforeEach
     void setup() {
         alerts.clear();
         departmentReads.set(0);
+        liveInitializationFixture = null;
         peopleHook = () -> {};
         departmentHook = () -> {};
         global(
                 () -> {
                     for (String table :
                             List.of(
+                                    "iam_external_identity_reclaim_item",
+                                    "iam_external_identity_reclaim_batch",
                                     "iam_directory_sync_seen",
                                     "iam_directory_sync_department",
                                     "iam_directory_department_mapping",
@@ -169,13 +177,20 @@ class DirectorySyncIT {
                         assertThat(TransactionScopeSupport.isTransactionActive()).isFalse();
                     }
 
+                    private IdentityProviderDescriptor directoryOf(IdentityProviderDescriptor provider) {
+                        String current = liveInitializationFixture;
+                        return current == null ? provider : new IdentityProviderDescriptor(provider.id(),
+                                provider.providerType(), provider.externalEnterpriseId(), provider.identityNamespace(),
+                                provider.clientId(), provider.clientSecret(), Map.of("directory", current));
+                    }
+
                     public String providerType() {
                         return "mock";
                     }
 
                     public Department department(IdentityProviderDescriptor p, String id) {
                         outside();
-                        return mockDirectory.department(p, id);
+                        return mockDirectory.department(directoryOf(p), id);
                     }
 
                     public Page<Department> departments(
@@ -184,14 +199,14 @@ class DirectorySyncIT {
                         departmentReads.incrementAndGet();
                         departmentHook.run();
                         if (outsideScopePage) return new Page<>(List.of(mockDirectory.department(p, "b")), null);
-                        return mockDirectory.departments(p, root, cursor, limit);
+                        return mockDirectory.departments(directoryOf(p), root, cursor, limit);
                     }
 
                     public Page<Person> departmentPeople(
                             IdentityProviderDescriptor p, String id, String cursor, int limit) {
                         outside();
                         peopleHook.run();
-                        return mockDirectory.departmentPeople(p, id, cursor, limit);
+                        return mockDirectory.departmentPeople(directoryOf(p), id, cursor, limit);
                     }
 
                     public boolean supportsPersonLookup(IdentityProviderDescriptor p) {
@@ -277,6 +292,14 @@ class DirectorySyncIT {
                 .when(jobFacade)
                 .deleteManaged(anyString(), anyString(), anyString());
         beans.registerSingleton("jobFacade", jobFacade);
+        var trustedOperators = mock(TrustedExecutionIdentityResolver.class);
+        when(trustedOperators.capture(ExternalIdentityService.MODULE_ALIAS, ExternalIdentityReclaimService.RECLAIM))
+                .thenReturn(Optional.of(new TrustedExecutionIdentityResolver.Reference("platform-admin", null,
+                        Instant.parse("2020-01-01T00:00:00Z"), null)));
+        missingReferenceProtection = new ExternalIdentityReclaimService(identities, accounts, employeeAccounts,
+                providers, mock(ExternalLoginService.class), reclaimBatches, reclaimItems, store,
+                beans.getBeanProvider(JobService.class), trustedOperators, context -> {}, List.of(), true,
+                transactions, Clock.systemUTC());
         var config =
                 new DirectorySyncConfiguration(
                         store,
@@ -285,7 +308,8 @@ class DirectorySyncIT {
                         organizations,
                         jobPositionService,
                         roles,
-                        beans.getBeanProvider(JobService.class));
+                        beans.getBeanProvider(JobService.class),
+                        jobRuns);
         writer =
                 spy(new DirectorySyncWriter(
                         store,
@@ -298,7 +322,8 @@ class DirectorySyncIT {
                         roles,
                         config,
                         lifecycle, org.mockito.Mockito.mock(JoinApplicationDao.class)));
-        handler = new DirectorySyncJob(store, providers, config, writer);
+        tenantVerifier = mock(ActiveTenantVerifier.class);
+        handler = new DirectorySyncJob(store, providers, config, writer, tenantVerifier);
         beans.registerSingleton("access", (JobManagementAccess) t -> {});
         beans.registerSingleton(
                 "recipients",
@@ -322,7 +347,7 @@ class DirectorySyncIT {
                                 List.of(
                                         handler,
                                         new ExternalLoginTransactionRetentionJob(db),
-                                        new DirectorySyncRetentionJob(db, store))),
+                                        new DirectorySyncRetentionJob(db, store, Clock.systemUTC()))),
                         beans.getBeanProvider(JobFailureRecipientResolver.class),
                         beans.getBeanProvider(BusinessNotificationDelivery.class),
                         beans.getBeanProvider(JobManagementAccess.class),
@@ -1036,6 +1061,10 @@ class DirectorySyncIT {
         });
         execute();
         assertThat(jobRuns.findById(id).getResultCode()).isEqualTo("DIRECTORY_COMPLETED");
+        var run = syncRuns.query(Criteria.of().eq("jobRunId", id), new PageRequest(0, 1)).getFirst();
+        var statistics = DirectorySyncStore.decode(run.getStatistics(), DirectorySyncJob.Statistics.class);
+        assertThat(statistics.accountsCreated).isEqualTo(2L);
+        assertThat(statistics.accountsReused).isZero();
         tenant("tenant-a", () -> {
             assertThat(employeeRows.query(Criteria.of(), new PageRequest(0, 10))).hasSize(2);
             assertThat(accountRows.query(Criteria.of(), new PageRequest(0, 10))).hasSize(2);
@@ -1181,7 +1210,10 @@ class DirectorySyncIT {
                     policies.update(policy);
                     return null;
                 });
-        assertThat(jobPlans.findById(planId)).isNull();
+        assertThat(jobPlans.findById(planId)).satisfies(plan -> {
+            assertThat(plan.getEnabled()).isFalse();
+            assertThat(plan.getNextFireAt()).isNull();
+        });
         tenant(
                 "tenant-a",
                 () -> {
@@ -1190,6 +1222,16 @@ class DirectorySyncIT {
                     return null;
                 });
         assertThat(jobPlans.findById(policy.getSyncPlanId())).isNotNull();
+        tenant("tenant-a", () -> {
+            policies.disable(policy.getId());
+            assertThatThrownBy(() -> policies.synchronize(policy.getId(), true))
+                    .hasMessage("Directory policy unavailable");
+            return null;
+        });
+        assertThat(jobPlans.findById(planId)).satisfies(plan -> {
+            assertThat(plan.getEnabled()).isFalse();
+            assertThat(plan.getNextFireAt()).isNull();
+        });
         tenant(
                 "tenant-a",
                 () -> {
@@ -1226,6 +1268,140 @@ class DirectorySyncIT {
         assertThat(jobRuns.findById(run).getResultCode()).isEqualTo("LOGIN_TRANSACTIONS_CLEANED");
         assertThat(global(() -> loginTransactions.query(Criteria.of(), new PageRequest(0, 100))))
                 .hasSize(2);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void startupReconcilesLegacyPlanBeforeFederationResumes(boolean disabledPolicy) {
+        String planId = policy.getSyncPlanId();
+        global(() -> {
+            db.execute(disabledPolicy
+                    ? "update iam_tenant_identity_policy set enabled=false where id=?"
+                    : "update iam_tenant_identity_policy set sync_enabled=false where id=?", policy.getId());
+            db.execute("update platform_job_plan set available=false where id=?", planId);
+            return null;
+        });
+        makeScheduleDue();
+
+        jobs.registerDefaults();
+        jobs.scan();
+
+        assertThat(jobPlans.findById(planId)).satisfies(plan -> {
+            assertThat(plan.getAvailable()).isTrue();
+            assertThat(plan.getEnabled()).isFalse();
+            assertThat(plan.getNextFireAt()).isNull();
+        });
+        assertThat(jobRuns.query(Criteria.of().eq("jobType", DirectorySyncJob.TYPE), new PageRequest(0, 10)))
+                .isEmpty();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void delayedScheduleCannotRunAfterSwitchOffEvenIfReenabled(boolean reenabled) {
+        String scheduled = enqueueSchedule();
+        global(() -> {
+            db.execute("update platform_job_run set available_at=clock_timestamp()+interval '1 hour' where id=?", scheduled);
+            return null;
+        });
+        tenant("tenant-a", () -> {
+            policy.setSyncEnabled(false);
+            policies.update(policy);
+            if (reenabled) {
+                policy.setSyncEnabled(true);
+                policies.update(policy);
+            }
+            return null;
+        });
+        assertThat(jobs.runOne(DirectorySyncJob.CHANNEL, "node")).isFalse();
+        global(() -> {
+            db.execute("update platform_job_run set available_at=clock_timestamp()-interval '1 second' where id=?", scheduled);
+            return null;
+        });
+        execute();
+
+        assertThat(jobRuns.findById(scheduled).getResultCode()).isEqualTo("DIRECTORY_SCHEDULE_CHANGED");
+        assertThat(departmentReads).hasValue(0);
+        assertThat(syncRuns.query(Criteria.of().eq("jobRunId", scheduled), new PageRequest(0, 1))).isEmpty();
+        if (!reenabled) {
+            String preview = enqueue(true);
+            execute();
+            assertThat(jobRuns.findById(preview).getStatus()).isEqualTo("SUCCEEDED");
+            String sync = enqueue(false);
+            execute();
+            assertThat(jobRuns.findById(sync).getStatus()).isEqualTo("SUCCEEDED");
+        }
+    }
+
+    @Test
+    void scheduledRunRejectsOldScopeAndManualRunRechecksActiveTenantBeforeReading() {
+        String current = enqueueSchedule();
+        execute();
+        assertThat(jobRuns.findById(current).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(departmentReads.getAndSet(0)).isPositive();
+
+        String scheduled = enqueueSchedule();
+        tenant("tenant-a", () -> {
+            policy.setSyncRoleId(null);
+            policies.update(policy);
+            return null;
+        });
+        execute();
+        assertThat(jobRuns.findById(scheduled).getResultCode()).isEqualTo("DIRECTORY_SCOPE_CHANGED");
+
+        String manual = enqueue(false);
+        doThrow(new net.ximatai.muyun.spring.common.exception.PlatformException("Tenant is inactive"))
+                .when(tenantVerifier).verifyActiveTenant("tenant-a");
+        execute();
+        assertThat(jobRuns.findById(manual).getResultCode()).isEqualTo("DIRECTORY_TENANT_UNAVAILABLE");
+        assertThat(departmentReads).hasValue(0);
+    }
+
+    @Test
+    void previewsAndRepeatedSynchronizationDistinguishCreatedFromReusedAccounts() throws Exception {
+        setPeople(java.util.stream.IntStream.rangeClosed(1, 44)
+                .mapToObj(i -> new ExternalDirectoryProtocol.Person(
+                        "person-" + i, "Person " + i, "external-" + i, "a1", List.of("a1", "b"),
+                        "active", null, null))
+                .toList(), List.of());
+        assertAccountOutcomes(true, 44, 0);
+        assertThat(tenant("tenant-a", () -> accountRows.query(Criteria.of(), new PageRequest(0, 100)))).isEmpty();
+        assertAccountOutcomes(false, 44, 0);
+        assertAccountOutcomes(true, 0, 44);
+        assertAccountOutcomes(false, 0, 44);
+        assertThat(tenant("tenant-a", () -> accountRows.query(Criteria.of(), new PageRequest(0, 100)))).hasSize(44);
+    }
+
+    private void assertAccountOutcomes(boolean preview, long created, long reused) throws Exception {
+        String id = enqueue(preview);
+        execute();
+        var job = jobRuns.findById(id);
+        assertThat(job.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(DirectorySyncStore.JSON.readTree(job.getStatisticsJson()).path(preview ? "expectedAccountsCreated" : "accountsCreated").asLong(-1))
+                .isEqualTo(created);
+        assertThat(DirectorySyncStore.JSON.readTree(job.getStatisticsJson()).path(preview ? "expectedAccountsReused" : "accountsReused").asLong(-1))
+                .isEqualTo(reused);
+        var fact = syncRuns.query(Criteria.of().eq("jobRunId", id), new PageRequest(0, 1)).getFirst();
+        var counts = DirectorySyncStore.decode(fact.getStatistics(), DirectorySyncJob.Statistics.class);
+        assertThat(counts.people).isEqualTo(44);
+        assertThat(counts.accountsCreated).isEqualTo(created);
+        assertThat(counts.accountsReused).isEqualTo(reused);
+        assertThat(counts.conflicts).isZero();
+    }
+
+    private void makeScheduleDue() {
+        global(() -> {
+            db.execute("update platform_job_plan set next_fire_at=clock_timestamp()-interval '1 second' where id=?",
+                    policy.getSyncPlanId());
+            return null;
+        });
+    }
+
+    private String enqueueSchedule() {
+        makeScheduleDue();
+        jobs.scan();
+        return jobRuns.query(Criteria.of().eq("planId", policy.getSyncPlanId())
+                        .eq("triggerType", "SCHEDULE").eq("status", "PENDING"),
+                new PageRequest(0, 1)).getFirst().getId();
     }
 
     @Test
@@ -1393,6 +1569,64 @@ class DirectorySyncIT {
                                         .getId());
         assertThat(jobs.runOne("default", "topic-retention")).isTrue();
         return id;
+    }
+
+    @Test
+    void retentionPhysicallyDeletesOnlyExpiredUnconfirmedReclaimPreviewsWithinBatchLimit() {
+        var now = Instant.now();
+        String auditJob = cleanTopic();
+        var active = global(() -> seedReclaimPreview(now.plusSeconds(600), null, null));
+        var confirmed = global(() -> seedReclaimPreview(now.minusSeconds(120), now.minusSeconds(180), auditJob));
+        var expired = global(() -> java.util.stream.IntStream.range(0, 11)
+                .mapToObj(i -> seedReclaimPreview(now.minusSeconds(60 - i), null, null)).toList());
+        var first = cleanTopic();
+        assertThat(jobRuns.findById(first).getResultCode()).isEqualTo("BATCH_LIMIT_REACHED");
+        for (String id : expired.subList(0, 10)) assertReclaimPreviewRows(id, 0);
+        assertReclaimPreviewRows(expired.getLast(), 1);
+        assertReclaimPreviewRows(active, 1);
+        assertReclaimPreviewRows(confirmed, 1);
+
+        assertThat(jobRuns.findById(cleanTopic()).getResultCode()).isEqualTo("DIRECTORY_FACTS_CLEANED");
+        assertReclaimPreviewRows(expired.getLast(), 0);
+        assertReclaimPreviewRows(active, 1);
+        assertReclaimPreviewRows(confirmed, 1);
+        assertThat(jobRuns.findById(auditJob)).isNotNull();
+    }
+
+    private String seedReclaimPreview(Instant expiry, Instant confirmation, String jobId) {
+        var batch = new ExternalIdentityReclaimBatch();
+        batch.setTenantId("tenant-a");
+        batch.setProviderId("mock");
+        batch.setOperatorId("retention-test-operator");
+        batch.setOperatorCreatedAt(expiry.minusSeconds(1800));
+        batch.setReason("Synthetic reclaim retention");
+        batch.setExpiresAt(expiry);
+        batch.setConfirmedAt(confirmation);
+        batch.setJobRunId(jobId);
+        DirectorySyncStore.insert(reclaimBatches, batch);
+
+        var item = new ExternalIdentityReclaimItem();
+        item.setTenantId(batch.getTenantId());
+        item.setBatchId(batch.getId());
+        item.setBindingId("retention-test-binding");
+        item.setBindingVersion(1);
+        item.setBindingCreatedAt(batch.getOperatorCreatedAt());
+        item.setUserId("retention-test-account");
+        item.setReviewDecision("PROTECTED");
+        item.setReviewReason("BUSINESS_REFERENCE");
+        item.setAbandonmentApproved(false);
+        DirectorySyncStore.insert(reclaimItems, item);
+        return batch.getId();
+    }
+
+    private void assertReclaimPreviewRows(String id, int count) {
+        global(() -> {
+            assertThat(db.query("select id from iam_external_identity_reclaim_batch where id = ?", id))
+                    .hasSize(count);
+            assertThat(db.query("select id from iam_external_identity_reclaim_item where batch_id = ?", id))
+                    .hasSize(count);
+            return null;
+        });
     }
 
     @Test
@@ -1850,6 +2084,217 @@ class DirectorySyncIT {
         }
         execute();
         assertThat(jobRuns.findById(waiting).getStatus()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void initializationApprovesOneSiblingScopeAndCreatesExactlyTheReviewedAccounts() {
+        liveInitializationFixture = initializationFixture(44, 1, "a", List.of());
+        var request = initializationTargets("tenant-init", "a");
+        var other = initializationTargets("tenant-other", "b");
+        String policyId = initializeAsAdmin(() -> {
+            assertThat(policies.initializationState("tenant-init", provider.getId()).departments()).isEmpty();
+            assertThatThrownBy(() -> policies.stageInitialization("tenant-init", request))
+                    .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException.class);
+            policies.grantInitializationRoots("tenant-init", provider.getId(), List.of("a"));
+            policies.grantInitializationRoots("tenant-other", provider.getId(), List.of("b"));
+            tenant("tenant-init", () -> {
+                var direct = policies.list(Criteria.of().eq("providerId", provider.getId()), new PageRequest(0, 1)).getFirst();
+                direct.setSyncRoots(DirectorySyncStore.encode(List.of(
+                        new DirectorySyncConfiguration.Root("a", request.organizationId()))));
+                direct.setSyncPositionId(request.positionId());
+                direct.setSyncRoleId(request.roleId());
+                assertThatThrownBy(() -> policies.update(direct)).isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("first approved scope");
+                return null;
+            });
+            assertThat(policies.initializationState("tenant-init", provider.getId()).departments())
+                    .extracting(DirectorySyncConfiguration.InitializationOption::id).containsExactly("a");
+            assertThat(policies.initializationTargets("tenant-init", "organization", null, null, 1, 20).records())
+                    .extracting(DirectorySyncConfiguration.InitializationOption::id).containsExactly(request.organizationId());
+            assertThat(policies.initializationTargets("tenant-init", "role", request.organizationId(), null, 1, 20).records())
+                    .extracting(DirectorySyncConfiguration.InitializationOption::id).containsExactly(request.roleId());
+            assertThatThrownBy(() -> policies.stageInitialization("tenant-init", other))
+                    .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException.class);
+            var foreignTarget = new TenantIdentityPolicyService.InitializationRequest(provider.getId(), "a",
+                    other.organizationId(), other.positionId(), other.roleId());
+            assertThatThrownBy(() -> policies.stageInitialization("tenant-init", foreignTarget))
+                    .isInstanceOf(RuntimeException.class);
+            return policies.stageInitialization("tenant-init", request);
+        });
+        var scopeId = policyRows.findById(policyId).getPendingSyncScopeId();
+        assertThat(policyRows.findById(policyId).getSyncScopeId()).isNull();
+        tenant("tenant-init", () -> {
+            assertThatThrownBy(() -> policies.synchronize(policyId, false)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policies.synchronize(policyId, true))
+                    .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException.class);
+            return null;
+        });
+        initializeAsAdmin(() -> {
+            assertThatThrownBy(() -> policies.confirmScope(policyId, scopeId, "made-up"))
+                    .isInstanceOf(IllegalArgumentException.class);
+            return null;
+        });
+        String previewJob = initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        assertThat(jobRuns.findById(previewJob).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(initializationStatistics(previewJob).get("expectedAccountsCreated")).isEqualTo(44);
+        assertInitializationCounts("tenant-init", 0, 0);
+        var previewId = scopes.findById(scopeId).getReportRunId();
+        assertThat(previewId).isNotNull();
+        tenant("tenant-other", () -> {
+            assertThatThrownBy(() -> policies.confirmScope(policyId, scopeId, previewId))
+                    .isInstanceOf(IllegalArgumentException.class);
+            return null;
+        });
+        // Changes in the other sibling are irrelevant to the approved observations.
+        liveInitializationFixture = initializationFixture(44, 2, "a", List.of());
+        var formal = initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, previewId));
+        assertThat(initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, previewId))).isEqualTo(formal);
+        execute();
+        assertThat(jobRuns.findById(formal).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(initializationStatistics(formal).get("accountsCreated")).isEqualTo(44);
+        assertInitializationCounts("tenant-init", 44, 2);
+        assertInitializationCounts("tenant-other", 0, 0);
+        assertInitializationCounts("tenant-a", 0, 0);
+        assertThat(policyRows.findById(policyId)).satisfies(initialized -> {
+            assertThat(initialized.getSyncScopeId()).isEqualTo(scopeId);
+            assertThat(initialized.getPendingSyncScopeId()).isNull();
+            assertThat(initialized.getLoginEnabled()).isFalse();
+            assertThat(initialized.getBindingEnabled()).isFalse();
+            assertThat(initialized.getProvisioningMode()).isEqualTo(ProvisioningMode.DISABLED);
+            assertThat(initialized.getSyncEnabled()).isFalse();
+        });
+        var repeated = tenant("tenant-init", () -> policies.synchronize(policyId, false));
+        execute();
+        assertThat(initializationStatistics(repeated).get("accountsCreated")).isEqualTo(0);
+        assertThat(initializationStatistics(repeated).get("accountsReused")).isEqualTo(44);
+    }
+
+    @Test
+    void initializationRejectsIncompleteExpiredChangedAndCancelledProposalsBeforeIamWrites() {
+        liveInitializationFixture = initializationFixture(1, 1, "a", List.of("people:a1:0"));
+        var request = initializationTargets("tenant-init", "a");
+        String policyId = initializeAsAdmin(() -> {
+            policies.grantInitializationRoots("tenant-init", provider.getId(), List.of("a"));
+            return policies.stageInitialization("tenant-init", request);
+        });
+        String scopeId = policyRows.findById(policyId).getPendingSyncScopeId();
+        var incomplete = initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        assertThat(jobRuns.findById(incomplete).getStatus()).isEqualTo("PARTIAL");
+        assertThat(scopes.findById(scopeId).getReportRunId()).isNull();
+        assertInitializationCounts("tenant-init", 0, 0);
+        liveInitializationFixture = initializationFixture(1, 1, "a", List.of());
+        initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        var stale = scopes.findById(scopeId).getReportRunId();
+        global(() -> db.execute("update iam_directory_sync_run set updated_at=now()-interval '31 minutes' where id=?", stale));
+        assertThatThrownBy(() -> initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, stale)))
+                .isInstanceOf(IllegalArgumentException.class);
+        initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        var current = scopes.findById(scopeId).getReportRunId();
+        assertThatThrownBy(() -> initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, stale)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var changedPeople = initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, current));
+        liveInitializationFixture = initializationFixture(2, 1, "a", List.of());
+        execute();
+        assertThat(jobRuns.findById(changedPeople).getResultCode()).isEqualTo("DIRECTORY_INITIALIZATION_OBSERVATIONS_CHANGED");
+        assertInitializationCounts("tenant-init", 0, 0);
+
+        initializeAsAdmin(() -> policies.stageInitialization("tenant-init", request));
+        var newScopeId = policyRows.findById(policyId).getPendingSyncScopeId();
+        initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        var newPreviewId = scopes.findById(newScopeId).getReportRunId();
+        var changedMapping = initializeAsAdmin(() -> policies.confirmScope(policyId, newScopeId, newPreviewId));
+        liveInitializationFixture = initializationFixture(2, 1, "b", List.of());
+        execute();
+        assertThat(jobRuns.findById(changedMapping).getResultCode()).isEqualTo("DIRECTORY_INITIALIZATION_OBSERVATIONS_CHANGED");
+        assertInitializationCounts("tenant-init", 0, 0);
+        initializeAsAdmin(() -> {
+            policies.cancelInitialization("tenant-init", policyId, newScopeId);
+            assertThatThrownBy(() -> policies.confirmScope(policyId, newScopeId, newPreviewId))
+                    .isInstanceOf(IllegalArgumentException.class);
+            return null;
+        });
+        assertThat(policyRows.findById(policyId).getSyncScopeId()).isNull();
+        assertThat(policyRows.findById(policyId).getPendingSyncScopeId()).isNull();
+    }
+
+    private TenantIdentityPolicyService.InitializationRequest initializationTargets(String tenantId, String root) {
+        return tenant(tenantId, () -> {
+            var organization = new Organization();
+            organization.setTitle("Pilot organization");
+            organization.setCode("pilot");
+            DirectorySyncStore.insert(organizationRows, organization);
+            var position = new Position();
+            position.setTitle("Pilot position");
+            position.setCode("pilot");
+            position.setCategoryId("category");
+            DirectorySyncStore.insert(jobPositionRows, position);
+            var role = new Role();
+            role.setTitle("Pilot member");
+            role.setOwnerScopeId(tenantId);
+            role.setOwnerScopeKey("tenant:" + tenantId);
+            DirectorySyncStore.insert(roleRows, role);
+            return new TenantIdentityPolicyService.InitializationRequest(provider.getId(), root,
+                    organization.getId(), position.getId(), role.getId());
+        });
+    }
+
+    private static String initializationFixture(int selectedPeople, int otherPeople, String branch, List<String> failures) {
+        var departments = List.of(new ExternalDirectoryProtocol.Department("company", null, "Enterprise"),
+                new ExternalDirectoryProtocol.Department("a", "company", "Unit A"),
+                new ExternalDirectoryProtocol.Department("b", "company", "Unit B"),
+                new ExternalDirectoryProtocol.Department("a1", branch, "Pilot department"));
+        var people = new ArrayList<ExternalDirectoryProtocol.Person>();
+        for (int i = 0; i < selectedPeople; i++)
+            people.add(new ExternalDirectoryProtocol.Person("selected-" + i, "Selected " + i, "S" + i,
+                    "a1", List.of("a1"), "active", null, null));
+        for (int i = 0; i < otherPeople; i++)
+            people.add(new ExternalDirectoryProtocol.Person("other-" + i, "Other " + i, "O" + i,
+                    "b", List.of("b"), "active", null, null));
+        return DirectorySyncStore.encode(new MockExternalDirectoryProtocol.Data(departments, people, failures));
+    }
+
+    private Map<?, ?> initializationStatistics(String jobId) {
+        return DirectorySyncStore.decode(jobRuns.findById(jobId).getStatisticsJson(), Map.class);
+    }
+
+    private void assertInitializationCounts(String tenantId, int accounts, int departments) {
+        tenant(tenantId, () -> {
+            assertThat(identityRows.query(Criteria.of().eq("tenantId", tenantId), new PageRequest(0, 100))).hasSize(accounts);
+            assertThat(accountRows.query(Criteria.of().eq("tenantId", tenantId), new PageRequest(0, 100))).hasSize(accounts);
+            assertThat(departmentRows.query(Criteria.of().eq("tenantId", tenantId), new PageRequest(0, 100))).hasSize(departments);
+            return null;
+        });
+    }
+
+    private static <T> T initializeAsAdmin(Supplier<T> action) {
+        try (var user = CurrentUserContext.use(CurrentUser.systemUser("platform-admin", "admin"));
+             var scope = TenantContext.system("test initialization")) {
+            return action.get();
+        }
+    }
+
+    @Test
+    void reclaimRequiredHostProtectionWithoutContributionKeepsTheBinding() {
+        enqueue(false);
+        execute();
+        initializeAsAdmin(() -> tenant("tenant-a", () -> {
+            var binding = identities.list(Criteria.of(), new PageRequest(0, 1)).getFirst();
+            var review = missingReferenceProtection.preview(new ExternalIdentityReclaimService.PreviewRequest(
+                    binding.getProviderId(), List.of(new ExternalIdentityReclaimService.Selection(
+                        binding.getId(), binding.getVersion())), "Synthetic reclaim authorization"));
+            assertThat(review.rows()).singleElement().satisfies(row -> {
+                assertThat(row.decision()).isEqualTo("PROTECTED");
+                assertThat(row.reason()).isEqualTo("REFERENCE_CHECK_UNAVAILABLE");
+            });
+            assertThat(reclaimBatches.findById(review.id())).isNotNull();
+            assertThat(identities.selectActiveRaw(binding.getId())).isNotNull();
+            return null;
+        }));
     }
 
     private String enqueue(boolean preview) {

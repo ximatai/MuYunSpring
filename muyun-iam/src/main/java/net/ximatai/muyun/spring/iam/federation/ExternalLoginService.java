@@ -335,6 +335,20 @@ public class ExternalLoginService implements TenantLoginMethodContributor {
         }
     }
 
+    /** Local evidence only. A stale source is not a dependable alternative sign-in path. */
+    boolean isAvailableForSignIn(ExternalIdentity binding, Instant now) {
+        if (!sourceAllowsLogin(binding)) return false;
+        var provider = providers.findUsable(binding.getProviderId()).orElse(null);
+        if (provider == null || providers.protocolOf(provider) == null) return false;
+        var policy = policies.enabledPolicy(binding.getTenantId(), binding.getProviderId()).orElse(null);
+        if (policy == null || !Boolean.TRUE.equals(policy.getLoginEnabled())) return false;
+        var descriptor = providers.descriptorOf(provider);
+        return Objects.equals(descriptor.identityNamespace(), binding.getIdentityNamespace())
+                && (descriptor.externalEnterpriseId() == null
+                    || Objects.equals(descriptor.externalEnterpriseId(), binding.getExternalEnterpriseId()))
+                && !sourceExpired(binding, policy, descriptor, now);
+    }
+
     private boolean canSignIn(String tenant, String providerId) {
         return providers.findUsable(providerId).filter(provider -> providers.protocolOf(provider) != null).isPresent() && policies.enabledPolicy(tenant, providerId)
                 .map(policy -> Boolean.TRUE.equals(policy.getLoginEnabled()))

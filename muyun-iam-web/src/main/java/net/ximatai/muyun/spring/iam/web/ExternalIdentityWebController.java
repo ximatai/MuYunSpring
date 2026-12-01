@@ -3,6 +3,14 @@ package net.ximatai.muyun.spring.iam.web;
 import net.ximatai.muyun.spring.iam.federation.ConditionalOnExternalIdentityFederation;
 import net.ximatai.muyun.spring.iam.federation.ExternalIdentity;
 import net.ximatai.muyun.spring.iam.federation.ExternalIdentityService;
+import net.ximatai.muyun.spring.iam.federation.ExternalIdentityReclaimService;
+import net.ximatai.muyun.spring.common.platform.CustomActionEndpoint;
+import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestBody;
 import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
 import net.ximatai.muyun.spring.platform.web.CrudWeb;
 import net.ximatai.muyun.spring.platform.web.ModuleUiDefinition;
@@ -26,6 +34,44 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/iam.external_identity")
 public class ExternalIdentityWebController extends StaticModuleWebControllerAdapter<ExternalIdentityService>
         implements CrudWeb<ExternalIdentity, ExternalIdentityService>, StaticModuleUiContributor {
+    private final ExternalIdentityReclaimService reclaim;
+
+    public ExternalIdentityWebController(ExternalIdentityReclaimService reclaim) {
+        this.reclaim = reclaim;
+    }
+
+    @GetMapping("/reclaim/candidates")
+    @CustomActionEndpoint(value = "reclaimCandidates", title = "Reclaim candidates", level = PlatformActionLevel.LIST)
+    public ExternalIdentityReclaimService.Candidates reclaimCandidates(
+            @RequestParam(required = false) String providerId,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int size) {
+        return webScope(() -> reclaim.candidates(providerId, page, size));
+    }
+
+    @PostMapping("/reclaim/preview")
+    @CustomActionEndpoint(value = ExternalIdentityReclaimService.RECLAIM, title = "Review bulk reclaim", level = PlatformActionLevel.LIST)
+    public ExternalIdentityReclaimService.Review reclaimPreview(@RequestBody ExternalIdentityReclaimService.PreviewRequest request) {
+        return webScope(() -> reclaim.preview(request));
+    }
+
+    @GetMapping("/reclaim/{id}")
+    @CustomActionEndpoint(value = "reclaimResult", title = "Reclaim review and results", level = PlatformActionLevel.LIST)
+    public ExternalIdentityReclaimService.Review reclaimResult(@PathVariable String id) {
+        return webScope(() -> reclaim.review(id));
+    }
+
+    @PostMapping("/reclaim/{id}/confirm")
+    @CustomActionEndpoint(value = ExternalIdentityReclaimService.CONFIRM, title = "Confirm bulk reclaim", level = PlatformActionLevel.LIST)
+    public String confirmReclaim(@PathVariable String id, @RequestBody(required = false) ExternalIdentityReclaimService.Confirmation request) {
+        return webScope(() -> reclaim.confirm(id, request, false));
+    }
+
+    @PostMapping("/reclaim/{id}/confirmWithAbandonment")
+    @CustomActionEndpoint(value = ExternalIdentityReclaimService.ABANDON, title = "Confirm reclaim with login abandonment", level = PlatformActionLevel.LIST)
+    public String confirmReclaimWithAbandonment(@PathVariable String id, @RequestBody ExternalIdentityReclaimService.Confirmation request) {
+        return webScope(() -> reclaim.confirm(id, request, true));
+    }
+
     @Override
     public ModuleUiDefinition moduleUiDefinition() {
         return ModuleUiDefinition.builder(ExternalIdentityService.MODULE_ALIAS)

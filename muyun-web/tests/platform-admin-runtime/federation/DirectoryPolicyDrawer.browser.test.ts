@@ -167,7 +167,7 @@ it('opens the reviewed preview, confirms once and delegates retry to the standar
             counts: { departments: 1, people: 7, positions: 0, grants: 0 },
           },
         } as never;
-      if (path === '/iam.tenant_identity_policy/policy/confirmScope') return { data: 'sync-job' } as never;
+      if (path === '/iam.tenant_identity_policy/policy/confirmScope') return 'sync-job' as never;
       if (path === '/platform.module/iam.directory_sync_run/view-context')
         return runtime('iam.directory_sync_run') as never;
       if (path === '/platform.module/platform.job_run/view-context')
@@ -186,11 +186,14 @@ it('opens the reviewed preview, confirms once and delegates retry to the standar
       if (path === '/iam.directory_sync_run/view/topic-run')
         return {
           id: 'topic-run',
+          mode: 'SCOPE_PREVIEW',
           status: 'SUCCEEDED',
           jobRunId: 'preview-job',
           statistics: JSON.stringify({
             organizations: 1,
             people: 7,
+            accountsCreated: 0,
+            accountsReused: 7,
             duplicates: 0,
             conflicts: 0,
             failedPages: 0,
@@ -209,8 +212,10 @@ it('opens the reviewed preview, confirms once and delegates retry to the standar
     await expect.element(page.getByRole('button', { name: '查看预览运行', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '查看预览运行', exact: true }).click();
     await expect.element(page.getByText('已读取人员', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('预计复用账号', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '关闭', exact: true }).last().click();
     await page.getByRole('button', { name: '确认范围变更并同步', exact: true }).click();
+    await expect.element(page.getByRole('status').filter({ hasText: '请求已受理' })).toBeVisible();
     await expect.element(page.getByText('sync-job', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '查看作业运行', exact: true }).click();
     await expect

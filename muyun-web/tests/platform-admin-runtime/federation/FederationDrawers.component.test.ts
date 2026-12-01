@@ -6,7 +6,7 @@ import DirectoryPolicyDrawer from '@/platform-admin-runtime/federation/Directory
 import JoinApplicationReviewDrawer from '@/platform-admin-runtime/federation/JoinApplicationReviewDrawer.vue';
 import DirectorySyncSummary from '@/platform-admin-runtime/federation/DirectorySyncSummary.vue';
 import { presentPlatformError } from '@muyun/platform-components';
-import { createLanguageContext } from '@muyun/web-core';
+import { createHttpClient, createLanguageContext } from '@muyun/web-core';
 import {
   joinApplicationPageEnhancement,
   tenantIdentityPolicyPageEnhancement,
@@ -87,12 +87,13 @@ describe('directory scope confirmation', () => {
     });
     await host.wrapper.findComponent({ name: 'UiButton' }).vm.$emit('click');
     expect(host.openRecord).toHaveBeenCalledWith('iam.directory_sync_run', 'topic-run');
-    host.request.mockResolvedValueOnce({ data: 'queued-job' });
+    host.request.mockResolvedValueOnce('queued-job');
     await host.operation()!.actions[0]!.run();
     await flushPromises();
     expect(host.request).toHaveBeenLastCalledWith({
       method: 'POST',
       path: '/iam.tenant_identity_policy/policy%2F1/confirmScope',
+      headers: { Accept: 'text/plain' },
       body: { scopeId: 'candidate', runId: 'topic-run' },
     });
     expect(host.operation()).toBeUndefined();
@@ -140,7 +141,81 @@ describe('directory scope confirmation', () => {
     expect(preview.request).toHaveBeenLastCalledWith({
       method: 'POST',
       path: '/iam.tenant_identity_policy/policy%2F1/preview',
+      headers: { Accept: 'text/plain' },
     });
+    expect(preview.wrapper.get('[role="status"]').text()).toContain('请求已受理');
+    expect(preview.wrapper.text()).toContain('preview-job');
+    expect(preview.operation()).toBeUndefined();
+  });
+
+  it.each(['preview', 'synchronize'] as const)(
+    'consumes the %s plain HTTP receipt and guards repeated submissions',
+    async (action) => {
+      let complete!: (response: Response) => void;
+      const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const host = policy(action);
+      host.request.mockImplementation(createHttpClient().request);
+      try {
+        await flushPromises();
+        const submit = host.operation()!.actions[0]!.run;
+        const first = submit();
+        await submit();
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Accept')).toBe('text/plain');
+        complete(new Response('directory-job-42', { headers: { 'Content-Type': 'text/plain' } }));
+        await first;
+        await flushPromises();
+        expect(host.wrapper.get('[role="status"]').text()).toContain('请求已受理');
+        expect(host.operation()).toBeUndefined();
+        await submit();
+        expect(fetch).toHaveBeenCalledOnce();
+        await host.wrapper.findComponent({ name: 'UiButton' }).vm.$emit('click');
+        expect(host.openRecord).toHaveBeenCalledWith('platform.job_run', 'directory-job-42');
+      } finally {
+        fetch.mockRestore();
+      }
+    },
+  );
+
+  it('shows submission failures and blocks replay of an unconfirmed receipt', async () => {
+    const host = policy('synchronize');
+    await flushPromises();
+    host.request.mockRejectedValueOnce(new Error('denied'));
+    await host.operation()!.actions[0]!.run();
+    expect(host.wrapper.get('[role="alert"]').text()).toContain('提交作业失败');
+    expect(host.operation()!.actions[0]!.disabled).toBe(false);
+    host.request.mockResolvedValueOnce({ data: { jobRunId: 'invalid-receipt' } });
+    await host.operation()!.actions[0]!.run();
+    expect(host.wrapper.get('[role="alert"]').text()).toContain('未收到作业编号');
+    expect(host.operation()!.actions[0]!.disabled).toBe(true);
+    await host.operation()!.actions[0]!.run();
+    expect(host.request).toHaveBeenCalledTimes(2);
+    expect(host.value.refreshList).not.toHaveBeenCalled();
+  });
+
+  it('ignores a receipt delivered after the drawer moves to a different tenant context', async () => {
+    const original = policy('preview');
+    await flushPromises();
+    let complete!: (value: unknown) => void;
+    original.request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const submitting = original.operation()!.actions[0]!.run();
+    const next = context();
+    await original.wrapper.setProps({ context: next.value });
+    await flushPromises();
+    complete('old-tenant-job');
+    await submitting;
+    expect(original.wrapper.text()).not.toContain('old-tenant-job');
+    expect(original.value.refreshList).not.toHaveBeenCalled();
+    expect(next.value.refreshList).not.toHaveBeenCalled();
+    expect(next.operation()!.actions[0]!.disabled).toBe(false);
   });
 });
 
@@ -187,6 +262,7 @@ it('renders safe statistics and keeps job IDs separate from directory run IDs', 
   });
   const rows = wrapper.findComponent({ name: 'UiDataTable' }).props('rows');
   expect(rows.find((row: { key: string }) => row.key === 'people').count).toBe(0);
+  expect(rows.find((row: { key: string }) => row.key === 'accountsCreated').count).toBe('—');
   expect(rows.find((row: { key: string }) => row.key === 'conflicts').count).toBe('—');
   expect(wrapper.text()).toContain('people:dept:0');
   await wrapper.findComponent({ name: 'UiButton' }).vm.$emit('click');
@@ -195,6 +271,30 @@ it('renders safe statistics and keeps job IDs separate from directory run IDs', 
     context: { ...host.value, refreshKey: 1, record: { statistics: 'invalid' } } as never,
   });
   expect(wrapper.text()).toContain('统计暂不可用');
+});
+
+it.each([
+  ['PREVIEW', '预计新增账号', '预计复用账号', '预计数据冲突'],
+  ['SCOPE_PREVIEW', '预计新增账号', '预计复用账号', '预计数据冲突'],
+  ['SYNC', '实际新增账号', '实际复用账号', '数据冲突'],
+])('renders named account outcomes and zero creations for %s', (mode, created, reused, conflicts) => {
+  const host = context();
+  const wrapper = shallowMount(DirectorySyncSummary, {
+    props: {
+      context: {
+        ...host.value,
+        refreshKey: 0,
+        record: { mode, statistics: { people: 44, accountsCreated: 0, accountsReused: 44, conflicts: 1 } },
+      } as never,
+    },
+  });
+  expect(wrapper.findComponent({ name: 'UiDataTable' }).props('rows')).toEqual(
+    expect.arrayContaining([
+      { key: 'accountsCreated', label: created, count: 0 },
+      { key: 'accountsReused', label: reused, count: 44 },
+      { key: 'conflicts', label: conflicts, count: 1 },
+    ]),
+  );
 });
 
 it.each(['FAILED', 'PARTIAL', 'RUNNING'])(

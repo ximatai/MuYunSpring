@@ -16,6 +16,9 @@ import net.ximatai.muyun.spring.platform.web.StaticModuleUiContributor;
 import net.ximatai.muyun.spring.platform.web.StaticModuleWebControllerAdapter;
 
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.GetMapping;
+import java.util.List;
+import net.ximatai.muyun.spring.iam.federation.DirectorySyncConfiguration;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -64,6 +67,51 @@ public class TenantIdentityPolicyWebController
     @CustomActionEndpoint(value = "confirmScope", title = "确认范围变更", level = PlatformActionLevel.RECORD)
     public String confirmScope(@PathVariable String id, @RequestBody ScopeConfirmation request) {
         return webScope(() -> service().confirmScope(id, request.scopeId(), request.runId()));
+    }
+
+    @GetMapping("/initialization/{tenantId}/providers")
+    @CustomActionEndpoint(value = "initializationProviders", title = "Directory initialization providers", level = PlatformActionLevel.LIST)
+    public List<DirectorySyncConfiguration.InitializationOption> initializationProviders(@PathVariable String tenantId) {
+        return service().initializationProviders(tenantId);
+    }
+
+    public record InitializationSource(String providerId) {}
+    public record InitializationGrant(String providerId, List<String> departmentIds) {}
+    public record InitializationTargets(String target, String organizationId, String keyword, int page, int size) {}
+    public record InitializationCancellation(String policyId, String scopeId) {}
+
+    @PostMapping("/initialization/{tenantId}/state")
+    @CustomActionEndpoint(value = "initializationState", title = "Directory initialization proposal", level = PlatformActionLevel.LIST)
+    public TenantIdentityPolicyService.InitializationState initializationState(@PathVariable String tenantId,
+            @RequestBody InitializationSource request) {
+        return service().initializationState(tenantId, request.providerId());
+    }
+
+    @PostMapping("/initialization/{tenantId}/grant")
+    @CustomActionEndpoint(value = "grantInitializationRoots", title = "Approve directory roots", level = PlatformActionLevel.LIST)
+    public void grantInitializationRoots(@PathVariable String tenantId, @RequestBody InitializationGrant request) {
+        service().grantInitializationRoots(tenantId, request.providerId(), request.departmentIds());
+    }
+
+    @PostMapping("/initialization/{tenantId}/targets")
+    @CustomActionEndpoint(value = "initializationTargets", title = "Directory initialization targets", level = PlatformActionLevel.LIST)
+    public DirectorySyncConfiguration.InitializationOptions initializationTargets(@PathVariable String tenantId,
+            @RequestBody InitializationTargets request) {
+        return service().initializationTargets(tenantId, request.target(), request.organizationId(),
+                request.keyword(), request.page(), request.size());
+    }
+
+    @PostMapping("/initialization/{tenantId}/stage")
+    @CustomActionEndpoint(value = "stageInitialization", title = "Stage directory initialization", level = PlatformActionLevel.LIST)
+    public String stageInitialization(@PathVariable String tenantId,
+            @RequestBody TenantIdentityPolicyService.InitializationRequest request) {
+        return service().stageInitialization(tenantId, request);
+    }
+
+    @PostMapping("/initialization/{tenantId}/cancel")
+    @CustomActionEndpoint(value = "cancelInitialization", title = "Discard directory initialization proposal", level = PlatformActionLevel.LIST)
+    public void cancelInitialization(@PathVariable String tenantId, @RequestBody InitializationCancellation request) {
+        service().cancelInitialization(tenantId, request.policyId(), request.scopeId());
     }
 
     @Override

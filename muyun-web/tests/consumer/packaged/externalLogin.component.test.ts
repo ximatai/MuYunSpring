@@ -158,8 +158,10 @@ it('assembles a custom shell with public login, callback handoff and personal bi
       .trigger('click');
     await flushPromises();
     expect(requests.find(({ path }) => path.endsWith('/welink/login'))).toBeDefined();
-    expect(wrapper.findComponent({ name: 'WeLinkQrCode' }).exists()).toBe(true);
-    // Simulate provider navigation and a fresh host mount: no private storage contract is copied.
+    const qr = wrapper.findComponent({ name: 'WeLinkQrCode' });
+    expect(qr.exists()).toBe(true);
+    // The QR widget reports navigation before the provider returns to a fresh host mount.
+    qr.vm.$emit('redirect');
     wrapper.unmount();
     await router.replace('/?state=login-state&code=provider-code');
     wrapper = mount(Shell);

@@ -1,6 +1,9 @@
 package net.ximatai.muyun.spring.iam.federation;
 
 import net.ximatai.muyun.database.core.orm.*;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
+import net.ximatai.muyun.spring.common.exception.PlatformException;
+import net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier;
 import net.ximatai.muyun.spring.platform.job.*;
 
 import org.springframework.stereotype.Component;
@@ -18,20 +21,24 @@ public class DirectorySyncJob implements JobHandler {
     public static final String TYPE = "iam.directory-sync";
     public static final String CHANNEL = "directory-sync";
     private static final int PAGE_SIZE = 100;
+    private static final int INITIALIZATION_OBSERVATION_LIMIT = 50000;
     private final DirectorySyncStore store;
     private final IdentityProviderService providers;
     private final DirectorySyncConfiguration configuration;
     private final DirectorySyncWriter writer;
+    private final ActiveTenantVerifier tenants;
 
     public DirectorySyncJob(
             DirectorySyncStore store,
             IdentityProviderService providers,
             DirectorySyncConfiguration configuration,
-            DirectorySyncWriter writer) {
+            DirectorySyncWriter writer,
+            ActiveTenantVerifier tenants) {
         this.store = Objects.requireNonNull(store, "store");
         this.providers = Objects.requireNonNull(providers, "providers");
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.writer = Objects.requireNonNull(writer, "writer");
+        this.tenants = Objects.requireNonNull(tenants, "tenants");
     }
 
     public JobDefinition definition() {
@@ -64,11 +71,24 @@ public class DirectorySyncJob implements JobHandler {
         store.planStateChanged(plan);
     }
 
+    @Override
+    public boolean managedScheduleCurrent(JobPlan plan, Map<String, Object> parameters) {
+        return configuration.managedScheduleCurrent(plan, parameters);
+    }
+
+    @Override
+    public void requirePlanChange(JobPlan plan) {
+        if (configuration.scheduleOwner(plan) == null)
+            throw new PlatformAccessDeniedException("Directory schedule policy unavailable");
+    }
+
     public void stateChanged(JobRun run) {
         store.stateChanged(run);
     }
 
     public Map<String, Object> retryParameters(Map<String, Object> original, String originalRunId) {
+        if (original.containsKey("initializationPreviewId") || Boolean.TRUE.equals(original.get("initializationPreview")))
+            throw new JobFailure("DIRECTORY_INITIALIZATION_REQUIRES_FRESH_PREVIEW", false);
         var copy = new LinkedHashMap<>(original);
         var rows =
                 store.runs.query(
@@ -96,19 +116,48 @@ public class DirectorySyncJob implements JobHandler {
         public String bindingRow;
         public String bindingPositionRow;
         public String processingBindingRow;
+        public int initializationDepartmentOrder;
     }
 
     public static class Statistics {
         public long organizations, people, duplicates, conflicts, failedPages, unknownStatus;
+        // Null means the run started before account outcomes were recorded.
+        public Long accountsCreated, accountsReused;
         public List<String> failures = new ArrayList<>();
+
+        static Statistics start() {
+            var stats = new Statistics();
+            stats.accountsCreated = 0L;
+            stats.accountsReused = 0L;
+            return stats;
+        }
+
+        void record(DirectorySyncWriter.PersonOutcome outcome) {
+            switch (outcome) {
+                case CREATED -> { if (accountsCreated != null) accountsCreated++; }
+                case REUSED -> { if (accountsReused != null) accountsReused++; }
+                case CONFLICT -> conflicts++;
+                case SKIPPED -> { }
+            }
+        }
+
+        Map<String, Long> summary(boolean preview) {
+            var result = new LinkedHashMap<String, Long>();
+            result.put("organizations", organizations);
+            result.put("people", people);
+            result.put("duplicates", duplicates);
+            result.put("unknownStatus", unknownStatus);
+            result.put("conflicts", conflicts);
+            result.put("failedPages", failedPages);
+            if (accountsCreated != null) result.put(preview ? "expectedAccountsCreated" : "accountsCreated", accountsCreated);
+            if (accountsReused != null) result.put(preview ? "expectedAccountsReused" : "accountsReused", accountsReused);
+            return result;
+        }
     }
 
     public JobResult execute(JobContext context) {
-        var scope = store.scopes.findById((String) context.parameters().get("scopeId"));
-        if (scope == null
-                || !Objects.equals(scope.getTenantId(), context.tenantId())
-                || !scope.getPolicyId().equals(context.parameters().get("policyId")))
-            throw new JobFailure("DIRECTORY_SCOPE_UNAVAILABLE", false);
+        var scope = context.transaction(
+                () -> lockBusiness(context.parameters()), () -> requireCurrentScope(context));
         var provider =
                 providers.descriptorOf(
                         providers
@@ -121,10 +170,21 @@ public class DirectorySyncJob implements JobHandler {
             throw new JobFailure("DIRECTORY_ENTERPRISE_REQUIRED", false);
         var protocol = configuration.protocol(provider);
         var roots = DirectorySyncConfiguration.roots(scope.getRoots());
+        String approvedPreviewId = (String) context.parameters().get("initializationPreviewId");
+        boolean applyingInitialization = approvedPreviewId != null;
+        boolean previewingInitialization = scope.getInitializationGrant() != null
+                && "SCOPE_PREVIEW".equals(context.parameters().get("mode"));
+        boolean initializing = applyingInitialization || previewingInitialization;
+        if (initializing) {
+            directoryInitializationTargets(scope, roots.getFirst());
+            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, roots.getFirst().externalDepartmentId());
+        }
         DirectorySyncRun initial =
                 context.transaction(
                         () -> lockBusiness(context.parameters()),
                         () -> {
+                            requireCurrentScope(context);
+                            providers.requireDirectoryAuthority(context.tenantId(), provider);
                             var rows =
                                     store.runs.query(
                                             Criteria.of()
@@ -139,7 +199,8 @@ public class DirectorySyncJob implements JobHandler {
                                         || Boolean.TRUE.equals(retained.getRetentionStarted())
                                         || !Objects.equals(
                                                 retained.getTenantId(), context.tenantId())
-                                        || !scope.getId().equals(retained.getScopeId()))
+                                        || !scope.getId().equals(retained.getScopeId())
+                                        || !Objects.equals(retained.getMode(), context.parameters().get("mode")))
                                     throw new JobFailure("DIRECTORY_CONTINUATION_INVALID", false);
                                 retained.setJobRunId(context.runId());
                                 retained.setStatus("RUNNING");
@@ -155,7 +216,7 @@ public class DirectorySyncJob implements JobHandler {
                             row.setMode((String) context.parameters().get("mode"));
                             row.setStatus("RUNNING");
                             row.setCursor(DirectorySyncStore.encode(new Cursor()));
-                            row.setStatistics(DirectorySyncStore.encode(new Statistics()));
+                            row.setStatistics(DirectorySyncStore.encode(Statistics.start()));
                             row.setCompleted(false);
                             DirectorySyncStore.insert(store.runs, row);
                             return row;
@@ -174,20 +235,24 @@ public class DirectorySyncJob implements JobHandler {
                         stats.failedPages > 0 || stats.conflicts > 0
                                 ? "DIRECTORY_PARTIAL"
                                 : stats.unknownStatus > 0 ? "DIRECTORY_UNKNOWN_STATUS" : "DIRECTORY_COMPLETED",
-                        Map.of(
-                                "organizations",
-                                stats.organizations,
-                                "people",
-                                stats.people,
-                                "duplicates",
-                                stats.duplicates,
-                                "unknownStatus",
-                                stats.unknownStatus,
-                                "conflicts",
-                                stats.conflicts,
-                                "failedPages",
-                                stats.failedPages),
+                        stats.summary(!"SYNC".equals(run.getMode())),
                         stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0);
+            }
+            if ("WRITING_INITIAL_DEPARTMENTS".equals(cursor.phase)) {
+                var query = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
+                        .gt("initializationOrder", cursor.initializationDepartmentOrder);
+                var batch = store.departments.query(query, new PageRequest(0, PAGE_SIZE), Sort.asc("initializationOrder"));
+                commit(context, run, cursor, stats, () -> {
+                    providers.requireDirectoryAuthority(context.tenantId(), provider);
+                    directoryInitializationTargets(scope, roots.getFirst());
+                    if (batch.isEmpty()) cursor.phase = "WRITING_PEOPLE";
+                    for (var row : batch) {
+                        var observation = DirectorySyncStore.decode(row.getInitializationObservation(), ExternalDirectoryProtocol.Department.class);
+                        writer.department(run, scope, roots.getFirst(), observation);
+                        cursor.initializationDepartmentOrder = row.getInitializationOrder();
+                    }
+                });
+                continue;
             }
             if ("WRITING_PEOPLE".equals(cursor.phase)) {
                 var query = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId());
@@ -196,8 +261,15 @@ public class DirectorySyncJob implements JobHandler {
                 if (batch.isEmpty()) {
                     run.setCompleted(stats.failedPages == 0 && stats.conflicts == 0);
                     cursor.phase = Boolean.TRUE.equals(run.getCompleted()) && "SYNC".equals(run.getMode())
-                            ? "FINALIZING" : "FINISHED";
-                    commit(context, run, cursor, stats, () -> configuration.completeScopePreview(run));
+                            && !applyingInitialization ? "FINALIZING" : "FINISHED";
+                    commit(context, run, cursor, stats, () -> {
+                        if (applyingInitialization && Boolean.TRUE.equals(run.getCompleted())) {
+                            providers.requireDirectoryAuthority(context.tenantId(), provider);
+                            directoryInitializationTargets(scope, roots.getFirst());
+                            configuration.completeInitialization(scope);
+                        }
+                        configuration.completeScopePreview(run);
+                    });
                 } else {
                     // One person is the atomic IAM aggregate; the durable keyset cursor fences replay.
                     var seen = batch.getFirst();
@@ -206,17 +278,27 @@ public class DirectorySyncJob implements JobHandler {
                             providers.requireDirectoryAuthority(context.tenantId(), provider);
                             var person = DirectorySyncStore.decode(seen.getPerson(), ExternalDirectoryProtocol.Person.class)
                                     .withMemberships(seen.getPrimaryDepartmentId(),
-                                            List.of(DirectorySyncStore.decode(seen.getDepartmentIds(), String[].class)));
+                                            observedMemberships(seen, initializing));
                             var resolved = writer.resolvePrimary(run, provider, person);
                             seen.setPrimaryDepartmentId(resolved.primaryDepartmentId());
                             seen.setPrimaryDepartmentSource(person.primaryDepartmentId() != null
                                     && person.primaryDepartmentId().equals(resolved.primaryDepartmentId()) ? "vendor" : "inferred");
-                            DirectorySyncStore.save(store.seen, seen);
                             // Partial membership collection cannot authorize active placement changes.
-                            // Confirmed inactive observations still revoke the source and its sessions.
-                            if ((!cursor.incompleteObservations || !"active".equals(person.status()))
-                                    && !writer.person(run, scope, provider, resolved, seen.getPrimaryDepartmentSource()))
-                                stats.conflicts++;
+                            // Confirmed inactive observations still revoke the source and its sessions in ordinary sync.
+                            if (applyingInitialization) {
+                                directoryInitializationTargets(scope, roots.getFirst());
+                                var reviewed = reviewedInitializationOutcome(run, approvedPreviewId, seen.getExternalUserId());
+                                if (reviewed != DirectorySyncWriter.PersonOutcome.SKIPPED)
+                                    stats.record(writer.applyInitialization(run, scope, provider, resolved,
+                                            seen.getPrimaryDepartmentSource(), reviewed));
+                            } else if (!cursor.incompleteObservations || !"active".equals(person.status())) {
+                                var outcome = previewingInitialization && !"active".equals(person.status())
+                                        ? DirectorySyncWriter.PersonOutcome.SKIPPED
+                                        : writer.person(run, scope, provider, resolved, seen.getPrimaryDepartmentSource());
+                                if (previewingInitialization) seen.setInitializationOutcome(outcome.name());
+                                stats.record(outcome);
+                            }
+                            DirectorySyncStore.save(store.seen, seen);
                             cursor.personRow = seen.getId();
                         });
                     } catch (JobFailure failure) {
@@ -319,8 +401,14 @@ public class DirectorySyncJob implements JobHandler {
                                     seen.setExternalDepartmentId(department.id());
                                     seen.setRootId(root.externalDepartmentId());
                                     seen.setOrganizationId(root.organizationId());
+                                    if (initializing) {
+                                        if (stats.organizations >= INITIALIZATION_OBSERVATION_LIMIT)
+                                            throw new JobFailure("DIRECTORY_INITIALIZATION_LIMIT", false);
+                                        seen.setInitializationObservation(DirectorySyncStore.encode(department));
+                                        seen.setInitializationOrder(Math.toIntExact(stats.organizations + 1));
+                                    }
                                     DirectorySyncStore.insert(store.departments, seen);
-                                    if (!"SYNC".equals(run.getMode())) {
+                                    if (initializing || !"SYNC".equals(run.getMode())) {
                                         if (writer.departmentConflict(run, scope, root, department))
                                             stats.conflicts++;
                                     } else writer.department(run, scope, root, department);
@@ -359,7 +447,15 @@ public class DirectorySyncJob implements JobHandler {
                     if (next.isEmpty()) {
                         cursor.phase = "WRITING_PEOPLE";
                         cursor.incompleteObservations = stats.failedPages > 0;
-                        commit(context, run, cursor, stats, () -> {});
+                        if (initializing) {
+                            // External requests run outside the transaction. Recheck the configured grant in commit.
+                            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider,
+                                    roots.getFirst().externalDepartmentId());
+                        }
+                        commit(context, run, cursor, stats, () -> {
+                            if (initializing) finishInitializationObservations(context, run, cursor, stats,
+                                    scope, provider, approvedPreviewId, roots.getFirst());
+                        });
                         continue;
                     }
                     cursor.departmentRow = next.getFirst().getId();
@@ -422,6 +518,8 @@ public class DirectorySyncJob implements JobHandler {
                                             throw new IllegalArgumentException("DIRECTORY_INCONSISTENT_PERSON");
                                         currentStats.duplicates++;
                                     } else {
+                                        if (initializing && currentStats.people >= INITIALIZATION_OBSERVATION_LIMIT)
+                                            throw new JobFailure("DIRECTORY_INITIALIZATION_LIMIT", false);
                                         seen.setTenantId(currentRun.getTenantId());
                                         seen.setRunId(currentRun.getId());
                                         seen.setExternalUserId(person.id());
@@ -458,6 +556,52 @@ public class DirectorySyncJob implements JobHandler {
                 }
             }
         }
+    }
+
+    private void finishInitializationObservations(JobContext context, DirectorySyncRun run, Cursor cursor,
+            Statistics stats, DirectorySyncScope scope, IdentityProviderDescriptor provider, String approvedPreviewId,
+            DirectorySyncConfiguration.Root root) {
+        providers.requireDirectoryAuthority(context.tenantId(), provider);
+        directoryInitializationTargets(scope, root);
+        if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0) {
+            cursor.phase = "FINISHED";
+            return;
+        }
+        var selectedRoot = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
+                .eq("externalDepartmentId", root.externalDepartmentId());
+        if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
+            throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
+        String fingerprint = store.initializationFingerprint(run);
+        if (approvedPreviewId == null) {
+            run.setObservationFingerprint(fingerprint);
+            return;
+        }
+        var approved = store.runs.findById(approvedPreviewId);
+        if (approved == null || Boolean.TRUE.equals(approved.getRetentionStarted())
+                || !run.getTenantId().equals(approved.getTenantId()) || !scope.getId().equals(approved.getScopeId())
+                || !provider.authorityFingerprint().equals(approved.getAuthorityFingerprint())
+                || !fingerprint.equals(approved.getObservationFingerprint()))
+            throw new JobFailure("DIRECTORY_INITIALIZATION_OBSERVATIONS_CHANGED", false);
+        run.setObservationFingerprint(fingerprint);
+        cursor.phase = "WRITING_INITIAL_DEPARTMENTS";
+    }
+
+    private static List<String> observedMemberships(DirectorySyncSeen seen, boolean initializing) {
+        var ids = List.of(DirectorySyncStore.decode(seen.getDepartmentIds(), String[].class));
+        return initializing ? ids.stream().sorted().toList() : ids;
+    }
+
+    private DirectorySyncWriter.PersonOutcome reviewedInitializationOutcome(
+            DirectorySyncRun run, String approvedPreviewId, String externalUserId) {
+        var rows = store.seen.query(Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", approvedPreviewId)
+                .eq("externalUserId", externalUserId), new PageRequest(0, 1));
+        if (rows.isEmpty() || rows.getFirst().getInitializationOutcome() == null)
+            throw new JobFailure("DIRECTORY_INITIALIZATION_OBSERVATIONS_CHANGED", false);
+        return DirectorySyncWriter.PersonOutcome.valueOf(rows.getFirst().getInitializationOutcome());
+    }
+
+    private void directoryInitializationTargets(DirectorySyncScope scope, DirectorySyncConfiguration.Root root) {
+        configuration.validateInitializationTargets(scope.getTenantId(), root, scope.getPositionId(), scope.getRoleId());
     }
 
     private static <T> T read(Supplier<T> request) {
@@ -498,9 +642,7 @@ public class DirectorySyncJob implements JobHandler {
         context.transaction(
                 () -> lockBusiness(context.parameters()),
                 () -> {
-                    if ("SYNC".equals(run.getMode())) {
-                        configuration.requireActiveScope(store.scopes.findById(run.getScopeId()));
-                    }
+                    requireCurrentScope(context);
                     writes.run();
                     run.setCursor(DirectorySyncStore.encode(cursor));
                     run.setStatistics(DirectorySyncStore.encode(stats));
@@ -508,5 +650,15 @@ public class DirectorySyncJob implements JobHandler {
                     DirectorySyncStore.save(store.runs, run);
                     return null;
                 });
+    }
+
+    private DirectorySyncScope requireCurrentScope(JobContext context) {
+        if (context.tenantId() == null) throw new JobFailure("DIRECTORY_TENANT_UNAVAILABLE", false);
+        try {
+            tenants.verifyActiveTenant(context.tenantId());
+        } catch (PlatformException unavailable) {
+            throw new JobFailure("DIRECTORY_TENANT_UNAVAILABLE", false);
+        }
+        return configuration.requireCurrentScope(context);
     }
 }

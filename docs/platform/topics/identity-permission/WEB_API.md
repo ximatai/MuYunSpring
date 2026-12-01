@@ -39,14 +39,43 @@
 
 管理模块：`/iam.identity_provider`（平台超级管理员维护身份源，标准 CRUD 与启停）、`/iam.tenant_identity_policy`（租户维护外部登录方式，开户策略当前只接受 `disabled`）、`/iam.external_identity`（绑定查询与标准删除；解绑同时撤销本租户账号会话，并阻止来源自动重绑）。
 
-通讯录动作沿用当前租户、模块动作权限与数据范围；预览和正式同步返回平台作业运行 ID：
+通讯录动作沿用当前租户、模块动作权限与数据范围。预览、正式同步与范围确认的成功响应正文直接返回字符串作业运行 ID。管理页使用 `Accept: text/plain` 获取该 ID，在平台作业运行中查看状态和结果。
 
 | 方法 | URL | 功能 |
 | --- | --- | --- |
 | `POST` | `/iam.tenant_identity_policy/{id}/preview` | 后台预览；有待确认范围时生成范围变更影响报告，不写 IAM 业务数据。 |
 | `POST` | `/iam.tenant_identity_policy/{id}/synchronize` | 按生效范围立即同步，待确认方案不替换生效范围。 |
 | `POST` | `/iam.tenant_identity_policy/{id}/scopeImpact` | 查看待确认报告，返回 `scopeId/baseScopeId/runId/counts`；计数含部门、人员、将回收任岗及派生授权。 |
-| `POST` | `/iam.tenant_identity_policy/{id}/confirmScope` | 请求 `{scopeId, runId}`，确认所审成功报告并原子切换范围及计划，立即入队正式同步，返回作业运行 ID。 |
+| `POST` | `/iam.tenant_identity_policy/{id}/confirmScope` | 请求 `{scopeId, runId}`，确认所审成功报告并原子切换范围及计划，立即入队正式同步。 |
+
+### 租户首次初始化
+
+以下请求使用 `/iam.tenant_identity_policy/initialization/{tenantId}`，仅平台管理员可操作。
+
+| 方法 | 路径后缀 | 用途 |
+| ---- | -------- | ---- |
+| `GET` | `/providers` | 读取已启用且支持通讯录的身份源。 |
+| `POST` | `/state` | 传入 `providerId`，读取该租户的授权部门根、待审范围与作业编号。 |
+| `POST` | `/grant` | 传入 `providerId` 与已核实的 `departmentIds` 数组，显式保存该租户的授权根。 |
+| `POST` | `/targets` | 按 `target`、分页和关键词查询当前租户的机构、岗位或普通任职角色。 |
+| `POST` | `/stage` | 传入 `providerId`、`departmentId`、`organizationId`、`positionId`、`roleId`，创建待审范围并返回策略 ID。 |
+| `POST` | `/cancel` | 以 `policyId`、`scopeId` 丢弃待审方案。若正式作业仍在执行，先在作业管理中取消。 |
+
+待审方案复用策略的 `preview`、`scopeImpact` 和 `confirmScope`。平台管理员从租户详情调用时带上 `X-MuYun-Tenant-Id`，服务端按该租户读取策略。初始化报告的 `statistics` 含预计新增和复用数。`preview` 与 `confirmScope` 返回裸作业编号，客户端可发送 `Accept: text/plain` 并打开 `platform.job_run` 查看结果。
+
+### 外部身份绑定批量回收
+
+以下请求使用 `/iam.external_identity/reclaim` 和当前业务租户。需要显式业务租户的管理请求使用标准 `X-MuYun-Tenant-Id`。
+
+| 方法 | 路径后缀 | 用途 |
+| ---- | -------- | ---- |
+| `GET` | `/candidates` | 返回当前租户的绑定来源和操作人最近批次。指定 `providerId` 后按 `page` 和 `size` 返回该来源的绑定及版本。 |
+| `POST` | `/preview` | 提交 `providerId`、`reason` 和显式 `bindings: [{id, version}]` 创建审查记录。 |
+| `GET` | `/{id}` | 原操作人读取审查记录、保护原因、确认作业和逐条结果。 |
+| `POST` | `/{id}/confirm` | 确认一般回收项。在有效期内接受一次，原样重放复用作业。 |
+| `POST` | `/{id}/confirmWithAbandonment` | 具有额外权限的操作人传入 `abandonBindingIds`，显式确认预览中允许例外的绑定。 |
+
+预览与确认分别使用模块的 `reclaim` 与 `confirmReclaim`，同时校验记录删除权限。例外另需 `confirmReclaimWithAbandonment`。候选和结果操作对应 `reclaimCandidates` 与 `reclaimResult`。确认接口可用 `Accept: text/plain` 接收裸作业编号。
 
 ## 通用管理接口
 

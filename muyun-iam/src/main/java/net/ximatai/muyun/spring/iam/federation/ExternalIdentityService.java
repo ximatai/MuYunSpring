@@ -29,7 +29,7 @@ import java.util.function.Supplier;
  */
 @Service
 @ConditionalOnExternalIdentityFederation
-@DisablePlatformOperations({PlatformAction.CREATE, PlatformAction.UPDATE})
+@DisablePlatformOperations({PlatformAction.CREATE, PlatformAction.UPDATE, PlatformAction.BATCH_DELETE})
 public class ExternalIdentityService extends TenantActiveScopedService<ExternalIdentity> implements
         QueryAbility<ExternalIdentity> {
     public static final String MODULE_ALIAS = "iam.external_identity";

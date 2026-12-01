@@ -648,7 +648,8 @@ public class UserAccountService extends TenantActiveScopedService<UserAccount> i
         return loginLocked(user, at) ? null : user;
     }
 
-    boolean hasLocalPassword(UserAccount user) {
+    /** Reports configured password credentials; the caller still determines account and admission availability. */
+    public boolean hasLocalPassword(UserAccount user) {
         return user != null && effectivePasswordStatus(user) != PasswordStatus.NONE
                 && user.getPasswordHash() != null && !user.getPasswordHash().isBlank();
     }

@@ -13,12 +13,30 @@ const language = useLanguageContext();
 const recordBrowser = ref<InstanceType<typeof ModuleReferenceRecordDetailBrowser>>();
 const statistics = computed(() => jsonObject(props.context.record.statistics));
 const failures = computed(() => diagnosticPages(props.context.record.failedPages));
+const preview = computed(() => ['PREVIEW', 'SCOPE_PREVIEW'].includes(String(props.context.record.mode)));
 const rows = computed(() =>
   [
     ['organizations', language.t('platform.federation.organizations', '已读取部门')],
     ['people', language.t('platform.federation.people', '已读取人员')],
+    [
+      'accountsCreated',
+      preview.value
+        ? language.t('platform.federation.expected-accounts-created', '预计新增账号')
+        : language.t('platform.federation.accounts-created', '实际新增账号'),
+    ],
+    [
+      'accountsReused',
+      preview.value
+        ? language.t('platform.federation.expected-accounts-reused', '预计复用账号')
+        : language.t('platform.federation.accounts-reused', '实际复用账号'),
+    ],
     ['duplicates', language.t('platform.federation.duplicates', '重复观测')],
-    ['conflicts', language.t('platform.federation.conflicts', '数据冲突')],
+    [
+      'conflicts',
+      preview.value
+        ? language.t('platform.federation.expected-conflicts', '预计数据冲突')
+        : language.t('platform.federation.conflicts', '数据冲突'),
+    ],
     ['failedPages', language.t('platform.federation.failed-pages', '失败页')],
     ['unknownStatus', language.t('platform.federation.unknown-status', '来源状态未知')],
   ].map(([key, label]) => ({ key, label, count: statistic(statistics.value?.[key!]) ?? '—' })),
@@ -61,7 +79,7 @@ const rows = computed(() =>
       {{
         language.t(
           'platform.federation.statistics-hint',
-          '统计反映目录读取和处理情况，不等同于新增账号数。失败页或冲突需要处理，来源状态未知的人员不会自动开户。',
+          '账号数按人员处理结果单独统计。请处理失败页和数据冲突。来源状态未知的人员跳过开户。',
         )
       }}
     </p>

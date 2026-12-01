@@ -1,6 +1,12 @@
+import { defineComponent, h, type PropType } from 'vue';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
-import type { ModulePageEnhancement, ModulePageFormContributionState } from '@muyun/dynamic-page-runtime';
+import type {
+  ModulePageDrawerContext,
+  ModulePageEnhancement,
+  ModulePageFormContributionState,
+} from '@muyun/dynamic-page-runtime';
 import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSection.vue';
+import TenantIdentityInitializationDrawer from './tenant/TenantIdentityInitializationDrawer.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
 
 /**
@@ -46,6 +52,29 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
   },
   detail: {
     actions: [
+      {
+        key: 'tenant-initialize-external-identity',
+        title: '初始化外部身份',
+        titleKey: 'platform.federation.initialization-title',
+        state: (record, context) => ({
+          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
+        }),
+        run({ openDrawer, openPage }) {
+          openDrawer({
+            title: '初始化外部身份',
+            titleKey: 'platform.federation.initialization-title',
+            dismissal: 'explicit',
+            width: 'wide',
+            component: defineComponent({
+              props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
+              setup:
+                ({ context }) =>
+                () =>
+                  h(TenantIdentityInitializationDrawer, { context, openPage }),
+            }),
+          });
+        },
+      },
       {
         key: 'tenant-configure-applications',
         title: '配置应用',

@@ -57,4 +57,6 @@ public class DirectorySyncRun extends StandardEntity {
     private Boolean completed;
     @Column(name = "retention_started", type = ColumnType.BOOLEAN, comment = "Topic facts are being removed")
     private Boolean retentionStarted = false;
+    @Column(name = "observation_fingerprint", type = ColumnType.VARCHAR, length = 64, comment = "Initialization observation fingerprint")
+    private String observationFingerprint;
 }

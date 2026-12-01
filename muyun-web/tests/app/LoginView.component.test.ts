@@ -419,7 +419,7 @@ describe('LoginView', () => {
     let complete: (() => void) | undefined;
     client.startLogin = vi.fn(
       () =>
-        new Promise((resolve) => {
+        new Promise<typeof start>((resolve) => {
           complete = () => resolve(start);
         }),
     );

@@ -25,6 +25,10 @@ public class DirectorySyncScope extends StandardEntity {
     private String impactReport;
     @Column(name = "report_run_id", type = ColumnType.VARCHAR, length = 32, comment = "Completed scope preview run")
     private String reportRunId;
+    @Column(name = "initialization_grant", type = ColumnType.TEXT, comment = "Approved directory authority and roots for initialization")
+    private String initializationGrant;
+    @Column(name = "initialization_job_id", type = ColumnType.VARCHAR, length = 32, comment = "Confirmed initialization job")
+    private String initializationJobId;
     @Column(name = "role_id", type = ColumnType.VARCHAR, length = 32, comment = "roleId")
     private String roleId;
 }

@@ -1,5 +1,9 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.iam.federation.ExternalIdentityReclaimService;
+
+import static org.mockito.Mockito.mock;
+
 import net.ximatai.muyun.spring.dynamic.metadata.StaticEntityDefinitionCompiler;
 import net.ximatai.muyun.spring.iam.federation.*;
 import net.ximatai.muyun.spring.platform.module.StaticModuleActionDefinition;
@@ -56,7 +60,7 @@ class FederationPagePresentationTest {
 
     @Test
     void administrativeUnbindUsesTheStandardTypedConfirmation() {
-        var ui = new ExternalIdentityWebController().moduleUiDefinition();
+        var ui = new ExternalIdentityWebController(mock(ExternalIdentityReclaimService.class)).moduleUiDefinition();
         assertThat(ui.pageActions()).singleElement().satisfies(action -> {
             assertThat(action.actionCode()).isEqualTo("delete");
             assertThat(action.title()).isEqualTo("解除绑定");
@@ -102,7 +106,7 @@ class FederationPagePresentationTest {
     }
     @Test
     void relatedDetailsUseBusinessGroupsAndKeepDiagnosticsFullWidth() {
-        var bindings = (FlatManagementPageDefinition) new ExternalIdentityWebController().moduleUiDefinition().page();
+        var bindings = (FlatManagementPageDefinition) new ExternalIdentityWebController(mock(ExternalIdentityReclaimService.class)).moduleUiDefinition().page();
         assertThat(bindings.detail().display().formGroups()).extracting(FormGroupDefinition::groupCode)
                 .containsExactly("identity", "binding", "source");
         assertThat(bindings.detail().display().fields()).extracting(field -> field.fieldRef().fieldName())

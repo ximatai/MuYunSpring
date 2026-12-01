@@ -57,6 +57,39 @@ final class DirectorySyncStore {
 
     TenantIdentityPolicy policy(String id) { return policies.findById(id); }
 
+    /** Stable hash of the selected subtree and its in-scope observations before local placement inference. */
+    String initializationFingerprint(DirectorySyncRun run) {
+        var result = database.query("""
+                with department as (
+                    select external_department_id as id, initialization_observation::jsonb as observation
+                    from iam_directory_sync_department
+                    where tenant_id = ? and run_id = ? and deleted = false
+                ), people as (
+                    select s.external_user_id as id,
+                        jsonb_build_array(s.person::jsonb, p.id,
+                            (select jsonb_agg(d.id order by d.id)
+                             from jsonb_array_elements_text(s.department_ids::jsonb) as membership(id)
+                             join department d on d.id = membership.id)) as observation
+                    from iam_directory_sync_seen s
+                    left join department p on p.id = s.primary_department_id
+                    where s.tenant_id = ? and s.run_id = ? and s.deleted = false
+                ), facts as (
+                    select 'department' as kind, id, observation from department
+                    union all
+                    select 'person', id, observation from people
+                )
+                select encode(sha256(convert_to(coalesce(string_agg(
+                    encode(sha256(convert_to(jsonb_build_array(kind, id, observation)::text, 'UTF8')), 'hex'),
+                    '' order by kind, id), ''), 'UTF8')), 'hex') as fingerprint
+                from facts
+                """, run.getTenantId(), run.getId(), run.getTenantId(), run.getId());
+        return (String) result.getFirst().get("fingerprint");
+    }
+
+    void savePolicy(TenantIdentityPolicy policy) {
+        save(policies, policy);
+    }
+
     void stateChanged(JobRun job) {
         var rows =
                 runs.query(

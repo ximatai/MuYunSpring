@@ -1,6 +1,7 @@
 import { defineComponent, h, type Component, type PropType } from 'vue';
 import type { ModulePageDrawerContext, ModulePageEnhancement } from '@muyun/dynamic-page-runtime';
 import DirectoryPolicyDrawer from './federation/DirectoryPolicyDrawer.vue';
+import ExternalIdentityReclaimDrawer from './federation/ExternalIdentityReclaimDrawer.vue';
 import JoinApplicationReviewDrawer from './federation/JoinApplicationReviewDrawer.vue';
 import DirectorySyncSummary from './federation/DirectorySyncSummary.vue';
 
@@ -10,6 +11,29 @@ function actionSurface(component: Component, action: string) {
     setup: (props) => () => h(component, { context: props.context as ModulePageDrawerContext, action }),
   });
 }
+
+export const externalIdentityReclaimPageEnhancement: ModulePageEnhancement = {
+  id: 'iam-external-identity-reclaim',
+  target: { moduleAlias: 'iam.external_identity' },
+  list: {
+    actions: [
+      {
+        key: 'reclaim-external-identities',
+        actionCode: 'reclaim',
+        title: '批量回收绑定',
+        titleKey: 'platform.federation.reclaim-title',
+        run: ({ openDrawer }) =>
+          openDrawer({
+            title: '批量回收绑定',
+            titleKey: 'platform.federation.reclaim-title',
+            width: 'wide',
+            dismissal: 'explicit',
+            component: ExternalIdentityReclaimDrawer,
+          }),
+      },
+    ],
+  },
+};
 
 export const tenantIdentityPolicyPageEnhancement: ModulePageEnhancement = {
   id: 'iam-directory-policy-operations',

@@ -56,6 +56,11 @@ public class TenantIdentityPolicy extends StandardEnabledSortableEntity {
             comment = "JSON external department subtree ids allowed to provision; empty denies")
     private String admissionRoots;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "initialization_grant", type = ColumnType.TEXT,
+            comment = "Administrator-approved directory roots and provider authority")
+    private String initializationGrant;
+
     @Column(name = "sync_roots", type = ColumnType.TEXT, comment = "JSON root to organization mappings")
     private String syncRoots;
     @Column(name = "sync_scope_confirmed", type = ColumnType.BOOLEAN, comment = "Explicit whole enterprise or empty scope confirmation")

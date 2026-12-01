@@ -22,4 +22,8 @@ public class DirectorySyncDepartment extends StandardEntity {
     private String rootId;
     @Column(name = "organization_id", type = ColumnType.VARCHAR, length = 32, nullable = false, comment = "organizationId")
     private String organizationId;
+    @Column(name = "initialization_observation", type = ColumnType.TEXT, comment = "Department snapshot for initialization")
+    private String initializationObservation;
+    @Column(name = "initialization_order", type = ColumnType.INT, comment = "Parent-first initialization order")
+    private Integer initializationOrder;
 }

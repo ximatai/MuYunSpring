@@ -16,7 +16,11 @@ import net.ximatai.muyun.spring.platform.job.JobService;
 
 import org.springframework.stereotype.Service;
 
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -82,11 +86,11 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
     }
     @Override public int update(TenantIdentityPolicy policy) {
         var retained = selectActiveRaw(policy.getId());
-        if (retained == null
-                || !Objects.equals(retained.getSyncRoots(), policy.getSyncRoots())
-                || !Objects.equals(retained.getProviderId(), policy.getProviderId())
-                || !Objects.equals(
-                        retained.getSyncScopeConfirmed(), policy.getSyncScopeConfirmed()))
+        if (!directory.requiresInitialization(policy, retained)
+                && (retained == null
+                    || !Objects.equals(retained.getSyncRoots(), policy.getSyncRoots())
+                    || !Objects.equals(retained.getProviderId(), policy.getProviderId())
+                    || !Objects.equals(retained.getSyncScopeConfirmed(), policy.getSyncScopeConfirmed())))
             directory.prepare(policy);
         return super.update(policy);
     }
@@ -94,6 +98,156 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
         var policy = selectActiveRaw(id);
         if (policy != null) directory.deletePlan(policy);
     }
+    public record InitializationState(String policyId, boolean initialized,
+                                      List<DirectorySyncConfiguration.InitializationOption> departments,
+                                      String scopeId, String jobId,
+                                      DirectorySyncConfiguration.InitializationSelection selection) {}
+    public record InitializationRequest(String providerId, String departmentId, String organizationId,
+                                        String positionId, String roleId) {}
+
+    public List<DirectorySyncConfiguration.InitializationOption> initializationProviders(String tenantId) {
+        return inInitializationTenant(tenantId, () -> {
+            try (var ignored = TenantContext.system("list initialization identity providers")) {
+                return directory.initializationProviders();
+            }
+        });
+    }
+
+    public InitializationState initializationState(String tenantId, String providerId) {
+        return inInitializationTenant(tenantId, () -> {
+            var provider = directory.initializationProvider(providerId);
+            var policy = initializationPolicy(tenantId, provider.id());
+            if (policy == null) return new InitializationState(null, false, List.of(), null, null, null);
+            if (policy.getSyncScopeId() != null)
+                return new InitializationState(policy.getId(), true, List.of(), null,
+                        directory.initializationReceipt(policy), null);
+            if (!Boolean.TRUE.equals(policy.getEnabled()))
+                throw new IllegalArgumentException("Directory initialization policy is disabled");
+            var grant = policy.getInitializationGrant();
+            var departments = directory.initializationDepartments(grant, provider);
+            return inMutationTransaction(() -> {
+                lockInitialization(tenantId, provider.id());
+                var current = initializationPolicy(tenantId, provider.id());
+                if (current == null || !Boolean.TRUE.equals(current.getEnabled())
+                        || !Objects.equals(grant, current.getInitializationGrant()) || current.getSyncScopeId() != null)
+                    throw new IllegalArgumentException("Directory initialization configuration changed");
+                identityProviderService.requireDirectoryAuthority(tenantId, provider);
+                var draft = directory.pendingInitialization(current);
+                return new InitializationState(current.getId(), false, departments,
+                        draft == null ? null : draft.getId(), draft == null ? null : draft.getInitializationJobId(),
+                        draft == null ? null : directory.initializationSelection(draft, departments));
+            });
+        });
+    }
+
+    /** Explicit system administrator approval. Ordinary policy CRUD cannot change this grant. */
+    public void grantInitializationRoots(String tenantId, String providerId, List<String> departmentIds) {
+        inInitializationTenant(tenantId, () -> {
+            var provider = directory.initializationProvider(providerId);
+            var prepared = directory.prepareInitializationGrant(provider, departmentIds);
+            var grant = prepared.roots().isEmpty() ? null : DirectorySyncStore.encode(prepared);
+            return inMutationTransaction(() -> {
+                lockInitialization(tenantId, provider.id());
+                var policy = initializationPolicy(tenantId, provider.id());
+                if (policy == null) {
+                    if (grant == null) return null;
+                    policy = new TenantIdentityPolicy();
+                    policy.setProviderId(provider.id());
+                    policy.setTenantId(tenantId);
+                    policy.setLoginEnabled(false);
+                    policy.setBindingEnabled(false);
+                    insert(policy);
+                }
+                identityProviderService.requireDirectoryAuthority(tenantId, provider);
+                if (Objects.equals(grant, policy.getInitializationGrant())) return null;
+                requireAvailableInitialization(policy);
+                if (directory.initializationInProgress(directory.pendingInitialization(policy)))
+                    throw new IllegalArgumentException("Directory initialization is already running");
+                policy.setInitializationGrant(grant);
+                policy.setPendingSyncScopeId(null);
+                directory.saveInitializationPolicy(policy);
+                return null;
+            });
+        });
+    }
+
+    public String stageInitialization(String tenantId, InitializationRequest request) {
+        return inInitializationTenant(tenantId, () -> {
+            if (request == null || request.departmentId() == null || request.organizationId() == null
+                    || request.positionId() == null || request.roleId() == null)
+                throw new IllegalArgumentException("Initialization department, organization, position and role are required");
+            var provider = directory.initializationProvider(request.providerId());
+            var current = initializationPolicy(tenantId, provider.id());
+            String grant = current == null ? null : current.getInitializationGrant();
+            directory.requireGrantedRoot(grant, provider, request.departmentId());
+            return inMutationTransaction(() -> {
+                lockInitialization(tenantId, provider.id());
+                var policy = initializationPolicy(tenantId, provider.id());
+                requireAvailableInitialization(policy);
+                if (!Objects.equals(grant, policy.getInitializationGrant()))
+                    throw new IllegalArgumentException("Directory initialization authorization changed");
+                identityProviderService.requireDirectoryAuthority(tenantId, provider);
+                var root = new DirectorySyncConfiguration.Root(request.departmentId(), request.organizationId());
+                directory.validateInitializationTargets(tenantId, root, request.positionId(), request.roleId());
+                directory.stageInitialization(policy, root, request.positionId(), request.roleId());
+                return policy.getId();
+            });
+        });
+    }
+
+    public DirectorySyncConfiguration.InitializationOptions initializationTargets(
+            String tenantId, String target, String organizationId, String keyword, int page, int size) {
+        return inInitializationTenant(tenantId,
+                () -> directory.initializationTargets(tenantId, target, organizationId, keyword, page, size));
+    }
+
+    public void cancelInitialization(String tenantId, String policyId, String scopeId) {
+        inInitializationTenant(tenantId, () -> inMutationTransaction(() -> {
+            var policy = selectActiveRaw(policyId);
+            if (policy == null) throw new IllegalArgumentException("Directory initialization unavailable");
+            lockInitialization(tenantId, policy.getProviderId());
+            policy = selectActiveRaw(policyId);
+            requireAvailableInitialization(policy);
+            var draft = directory.pendingInitialization(policy);
+            if (draft == null || !Objects.equals(draft.getId(), scopeId))
+                throw new IllegalArgumentException("Directory initialization proposal changed");
+            if (directory.initializationInProgress(draft))
+                throw new IllegalArgumentException("Cancel the initialization job before discarding the proposal");
+            policy.setPendingSyncScopeId(null);
+            directory.saveInitializationPolicy(policy);
+            return null;
+        }));
+    }
+
+    private <T> T inInitializationTenant(String tenantId, Supplier<T> action) {
+        requireInitializationAdministrator();
+        if (TenantContext.currentTenantId().filter(contextTenant -> !contextTenant.equals(tenantId)).isPresent())
+            throw new PlatformAccessDeniedException("Initialization request does not match the target tenant");
+        verifyActiveTenant(tenantId);
+        try (var ignored = TenantContext.use(tenantId)) {
+            return action.get();
+        }
+    }
+
+    private static void requireInitializationAdministrator() {
+        if (!CurrentUserContext.isSystem())
+            throw new PlatformAccessDeniedException("Directory initialization requires a platform administrator");
+    }
+
+    private TenantIdentityPolicy initializationPolicy(String tenantId, String providerId) {
+        return findOne(Criteria.of().eq("tenantId", tenantId).eq("providerId", providerId));
+    }
+
+    private void lockInitialization(String tenantId, String providerId) {
+        directory.lock(tenantId, providerId);
+    }
+
+    private void requireAvailableInitialization(TenantIdentityPolicy policy) {
+        if (policy == null || !Boolean.TRUE.equals(policy.getEnabled()) || policy.getSyncScopeId() != null
+                || policy.getPendingSyncScopeId() != null && directory.pendingInitialization(policy) == null)
+            throw new IllegalArgumentException("Directory initialization unavailable for this policy");
+    }
+
     /** Shared trusted entry for both operator actions; jobs always run as tenant SYSTEM. */
     public String synchronize(String id, boolean preview) {
         return inMutationTransaction(() -> {
@@ -102,12 +256,18 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
             directory.lock(policy);
             policy = selectActiveRaw(id);
             if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())) throw new IllegalArgumentException("Directory policy unavailable");
-            if (preview) directory.startScopePreview(policy);
+            if (preview) {
+                if (directory.pendingInitialization(policy) != null) requireInitializationAdministrator();
+                directory.startScopePreview(policy);
+            } else if (policy.getSyncScopeId() == null) {
+                throw new IllegalArgumentException("No active directory scope");
+            }
             String mode = preview ? (policy.getPendingSyncScopeId() == null ? "PREVIEW" : "SCOPE_PREVIEW") : "SYNC";
             String scope = "SCOPE_PREVIEW".equals(mode) ? policy.getPendingSyncScopeId() : policy.getSyncScopeId();
             String deduplicationKey = policy.getId() + ":" + mode + ":" + scope;
-            return jobs.enqueue(DirectorySyncJob.TYPE, policy.getTenantId(),
-                    DirectorySyncConfiguration.input(policy, mode), deduplicationKey).getId();
+            var input = new LinkedHashMap<>(DirectorySyncConfiguration.input(policy, mode));
+            if (preview && directory.pendingInitialization(policy) != null) input.put("initializationPreview", true);
+            return jobs.enqueue(DirectorySyncJob.TYPE, policy.getTenantId(), input, deduplicationKey).getId();
         });
     }
 
@@ -115,6 +275,7 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
     public Map<String, Object> scopeImpact(String id) {
         var policy = select(id);
         if (policy == null) throw new IllegalArgumentException("Directory policy unavailable");
+        if (directory.pendingInitialization(policy) != null) requireInitializationAdministrator();
         return directory.impactReport(policy);
     }
 
@@ -128,6 +289,30 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
             directory.lock(policy);
             policy = selectActiveRaw(id);
             if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())) throw new IllegalArgumentException("Directory policy unavailable");
+            var initialization = directory.initializationForConfirmation(policy, scopeId);
+            if (initialization != null) {
+                requireInitializationAdministrator();
+                if (!Objects.equals(reportRunId, initialization.getReportRunId()) || reportRunId == null)
+                    throw new IllegalArgumentException("Directory initialization preview changed");
+                if (initialization.getInitializationJobId() != null) return initialization.getInitializationJobId();
+                var report = directory.initializationPreview(policy, initialization, reportRunId);
+                var provider = directory.initializationProvider(policy.getProviderId());
+                identityProviderService.requireDirectoryAuthority(policy.getTenantId(), provider);
+                if (!Objects.equals(report.getAuthorityFingerprint(), provider.authorityFingerprint()))
+                    throw new IllegalArgumentException("Directory provider changed after preview");
+                verifyActiveTenant(policy.getTenantId());
+                try (var ignored = TenantContext.use(policy.getTenantId())) {
+                    directory.validateInitializationTargets(policy.getTenantId(),
+                            DirectorySyncConfiguration.roots(initialization.getRoots()).getFirst(),
+                            initialization.getPositionId(), initialization.getRoleId());
+                }
+                var input = new LinkedHashMap<>(DirectorySyncConfiguration.input(policy, "SYNC", scopeId));
+                input.put("initializationPreviewId", reportRunId);
+                String jobId = jobs.enqueue(DirectorySyncJob.TYPE, policy.getTenantId(), input,
+                        policy.getId() + ":INITIALIZATION:" + scopeId).getId();
+                directory.rememberInitializationJob(initialization, jobId);
+                return jobId;
+            }
             directory.confirmScope(policy, scopeId, reportRunId);
             DirectorySyncStore.save((TenantIdentityPolicyDao) getDao(), policy);
             // Confirmation authorizes applying the proposal, including an empty scope with no plan.
