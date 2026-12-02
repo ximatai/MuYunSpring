@@ -22,7 +22,8 @@ class FederationPagePresentationTest {
                 .entities(List.of(new StaticEntityDefinitionCompiler().compile("policy", "Policy", TenantIdentityPolicy.class)))
                 .actions(List.of(StaticModuleActionDefinition.recordAction("preview", "预览通讯录"),
                         StaticModuleActionDefinition.recordAction("synchronize", "立即同步")))
-                .uiDefinition(new TenantIdentityPolicyWebController().moduleUiDefinition()).build();
+                .uiDefinition(new TenantIdentityPolicyWebController(mock(DirectoryOrganizationImportService.class))
+                        .moduleUiDefinition()).build();
         var editor = ModuleUiDescriptorCompiler.compile(definition).page().detail().editor();
         assertThat(editor.formGroups()).extracting(ResolvedFormGroupDescriptor::groupCode)
                 .containsExactly("sign_in", "admission", "directory", "schedule");

@@ -73,6 +73,7 @@ class DirectorySyncIT {
     @Autowired DirectorySyncRunDao syncRuns;
     @Autowired DirectorySyncScopeDao scopes;
     @Autowired DirectoryDepartmentMappingDao mappings;
+    @Autowired DirectoryOrganizationImportMappingDao organizationImports;
     @Autowired DirectorySyncSeenDao seen;
     @Autowired DirectorySyncDepartmentDao observedDepartments;
     @Autowired IdentityProviderDao providerRows;
@@ -128,6 +129,7 @@ class DirectorySyncIT {
                                     "iam_directory_sync_seen",
                                     "iam_directory_sync_department",
                                     "iam_directory_department_mapping",
+                                    "iam_directory_organization_import_mapping",
                                     "iam_directory_sync_run",
                                     "iam_directory_sync_scope",
                                     "platform_job_run",
@@ -309,7 +311,8 @@ class DirectorySyncIT {
                         jobPositionService,
                         roles,
                         beans.getBeanProvider(JobService.class),
-                        jobRuns);
+                        jobRuns,
+                        new DirectoryImportedPlacements(organizationImports, organizations, departments));
         writer =
                 spy(new DirectorySyncWriter(
                         store,
@@ -321,7 +324,7 @@ class DirectorySyncIT {
                         identities,
                         roles,
                         config,
-                        lifecycle, org.mockito.Mockito.mock(JoinApplicationDao.class)));
+                        lifecycle, org.mockito.Mockito.mock(JoinApplicationDao.class), organizationImports));
         tenantVerifier = mock(ActiveTenantVerifier.class);
         handler = new DirectorySyncJob(store, providers, config, writer, tenantVerifier);
         beans.registerSingleton("access", (JobManagementAccess) t -> {});
@@ -408,6 +411,29 @@ class DirectorySyncIT {
         policy.setSyncEnabled(true);
         policies.insert(policy);
         return policy;
+    }
+
+    @Test
+    void directoryJobStopsBeforeTakingOverAnImportedNode() {
+        tenant("tenant-a", () -> {
+            var binding = new DirectoryOrganizationImportMapping();
+            binding.setTenantId("tenant-a");
+            binding.setProviderId(provider.getId());
+            binding.setExternalDepartmentId("a");
+            binding.setTargetType("ORGANIZATION");
+            binding.setTargetId(DirectorySyncConfiguration.roots(policy.getSyncRoots()).getFirst().organizationId());
+            DirectorySyncStore.insert(organizationImports, binding);
+            return null;
+        });
+        String job = enqueue(false);
+        execute();
+        assertThat(jobRuns.findById(job).getStatus()).isEqualTo("FAILED");
+        assertThat(jobRuns.findById(job).getResultCode()).isEqualTo("DIRECTORY_ORGANIZATION_IMPORT_OVERLAP");
+        tenant("tenant-a", () -> {
+            assertThat(mappings.query(Criteria.of(), new PageRequest(0, 10))).isEmpty();
+            assertThat(employeeRows.query(Criteria.of(), new PageRequest(0, 10))).isEmpty();
+            return null;
+        });
     }
 
     @Test

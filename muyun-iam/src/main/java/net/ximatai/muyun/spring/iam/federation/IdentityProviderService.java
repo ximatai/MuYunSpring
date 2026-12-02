@@ -266,6 +266,16 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
     void requireDirectoryAuthority(String tenantId, IdentityProviderDescriptor expected) {
         if (!admissionLocks.configuration(tenantId, expected.id()))
             throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);
+        requireCurrentAuthority(expected);
+    }
+
+    void requireDirectoryProviderAuthority(IdentityProviderDescriptor expected) {
+        if (!admissionLocks.provider(expected.id()))
+            throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);
+        requireCurrentAuthority(expected);
+    }
+
+    private void requireCurrentAuthority(IdentityProviderDescriptor expected) {
         var current = findUsable(expected.id()).map(this::descriptorOf).orElse(null);
         if (!expected.sameAuthority(current))
             throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);

@@ -15,6 +15,7 @@ import net.ximatai.muyun.spring.iam.department.*;
 import net.ximatai.muyun.spring.iam.employee.*;
 import net.ximatai.muyun.spring.iam.role.RoleService;
 import net.ximatai.muyun.spring.iam.user.*;
+import net.ximatai.muyun.spring.platform.job.JobFailure;
 
 import org.springframework.stereotype.Component;
 
@@ -39,6 +40,7 @@ final class DirectorySyncWriter {
     private final DirectorySyncConfiguration configuration;
     private final DirectorySourceLifecycle lifecycle;
     private final JoinApplicationDao applications;
+    private final DirectoryOrganizationImportMappingDao organizationImports;
 
     DirectorySyncWriter(
             DirectorySyncStore store,
@@ -50,7 +52,8 @@ final class DirectorySyncWriter {
             ExternalIdentityService identities,
             RoleService roles,
             DirectorySyncConfiguration configuration,
-            DirectorySourceLifecycle lifecycle, JoinApplicationDao applications) {
+            DirectorySourceLifecycle lifecycle, JoinApplicationDao applications,
+            DirectoryOrganizationImportMappingDao organizationImports) {
         this.store = Objects.requireNonNull(store, "store");
         this.departments = Objects.requireNonNull(departments, "departments");
         this.employees = Objects.requireNonNull(employees, "employees");
@@ -62,6 +65,7 @@ final class DirectorySyncWriter {
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
         this.applications = Objects.requireNonNull(applications);
+        this.organizationImports = Objects.requireNonNull(organizationImports);
     }
 
     boolean departmentConflict(
@@ -69,6 +73,7 @@ final class DirectorySyncWriter {
             DirectorySyncScope scope,
             DirectorySyncConfiguration.Root root,
             ExternalDirectoryProtocol.Department external) {
+        requireSyncOwnedNode(run, scope, external);
         var mapping = store.mapping(run.getTenantId(), scope.getProviderId(), external.id());
         return mapping != null && departments.selectActiveRaw(mapping.getDepartmentId()) == null;
     }
@@ -78,6 +83,7 @@ final class DirectorySyncWriter {
             DirectorySyncScope scope,
             DirectorySyncConfiguration.Root root,
             ExternalDirectoryProtocol.Department external) {
+        requireSyncOwnedNode(run, scope, external);
         var map = store.mapping(run.getTenantId(), scope.getProviderId(), external.id());
         boolean fresh = map == null;
         if (fresh) {
@@ -114,6 +120,14 @@ final class DirectorySyncWriter {
         map.setLastSeenAt(Instant.now());
         if (fresh) DirectorySyncStore.insert(store.mappings, map);
         else DirectorySyncStore.save(store.mappings, map);
+    }
+
+    private void requireSyncOwnedNode(DirectorySyncRun run, DirectorySyncScope scope,
+            ExternalDirectoryProtocol.Department external) {
+        var key = Criteria.of().eq("tenantId", run.getTenantId()).eq("providerId", scope.getProviderId())
+                .eq("externalDepartmentId", external.id());
+        if (!organizationImports.query(key, new PageRequest(0, 1)).isEmpty())
+            throw new JobFailure("DIRECTORY_ORGANIZATION_IMPORT_OVERLAP", false);
     }
 
     /**
@@ -185,6 +199,65 @@ final class DirectorySyncWriter {
         return person(run, scope, provider, person, primarySource, null, reviewed);
     }
 
+    PersonOutcome importedPerson(DirectorySyncRun run, DirectorySyncScope scope, IdentityProviderDescriptor provider,
+            ExternalDirectoryProtocol.Person person, Map<String, DirectoryImportedPlacements.Target> targets, PersonOutcome reviewed) {
+        if (!"active".equals(person.status())) {
+            return "SYNC".equals(run.getMode()) && reviewed == null
+                    ? person(run, scope, provider, person, "vendor", List.of(), null) : PersonOutcome.SKIPPED;
+        }
+        var primary = targets.get(Objects.toString(person.primaryDepartmentId(), ""));
+        if (primary == null || primary.departmentId() == null || !person.departmentIds().contains(primary.externalId()))
+            return reviewed == null ? PersonOutcome.SKIPPED : PersonOutcome.CONFLICT;
+        configuration.validateImportedRole(run.getTenantId(), scope.getRoleId());
+        var memberships = new ArrayList<DirectoryDepartmentMapping>();
+        var orderedIds = new LinkedHashSet<String>();
+        orderedIds.add(primary.externalId());
+        orderedIds.addAll(person.departmentIds());
+        var localDepartments = new HashSet<String>();
+        for (String id : orderedIds) {
+            var target = targets.get(id);
+            if (target == null || target.departmentId() == null
+                    || target.direct() && !id.equals(primary.externalId())
+                    || !localDepartments.add(target.departmentId())) continue;
+            configuration.importedPlacements.validate(scope, target);
+            var observed = store.departments.query(Criteria.of().eq("tenantId", run.getTenantId())
+                    .eq("runId", run.getId()).eq("externalDepartmentId", id), new PageRequest(0, 1));
+            if (observed.isEmpty()) {
+                if (id.equals(primary.externalId())) return reviewed == null ? PersonOutcome.SKIPPED : PersonOutcome.CONFLICT;
+                continue;
+            }
+            var membership = new DirectoryDepartmentMapping();
+            membership.setExternalDepartmentId(id);
+            membership.setDepartmentId(target.departmentId());
+            membership.setOrganizationId(target.organizationId());
+            memberships.add(membership);
+        }
+        return person(run, scope, provider, person, "vendor", memberships, reviewed);
+    }
+
+    String importedReviewReason(IdentityProviderDescriptor provider, ExternalDirectoryProtocol.Person person,
+            Map<String, DirectoryImportedPlacements.Target> targets, PersonOutcome outcome) {
+        if (outcome == PersonOutcome.CONFLICT) {
+            var binding = identities.findByExternalIdentity(provider.identityNamespace(),
+                    provider.externalEnterpriseId(), person.id()).orElse(null);
+            if (binding != null && (binding.getBindingSource() != ExternalIdentityBindingSource.DIRECTORY_SYNC
+                    || !provider.id().equals(binding.getProviderId()))) return "OTHER_BINDING";
+            if (binding != null) {
+                var account = employeeAccounts.accountOfUser(binding.getUserId());
+                if (account != null && manualPrimaryConflict(account.getEmployeeId())) return "MANUAL_PRIMARY";
+            }
+            return "ACCOUNT_CONFLICT";
+        }
+        if (!"active".equals(person.status())) return "NOT_ACTIVE";
+        var primary = targets.get(Objects.toString(person.primaryDepartmentId(), ""));
+        if (primary != null && primary.departmentId() == null) return "DIRECT_UNASSIGNED";
+        if (person.primaryDepartmentId() == null) return "PRIMARY_UNKNOWN";
+        if (primary == null) return "PRIMARY_NOT_IMPORTED";
+        if (outcome == PersonOutcome.SKIPPED) return "PLACEMENT_UNAVAILABLE";
+        if (primary.direct()) return "DIRECT_ASSIGNED";
+        return outcome == PersonOutcome.REUSED ? "SAME_SOURCE_BINDING" : "IMPORTED_PRIMARY";
+    }
+
     /** On-demand admission uses the same IAM aggregate writer with already verified memberships. */
     ExternalIdentity provision(TenantIdentityPolicy policy, IdentityProviderDescriptor provider,
             ExternalDirectoryProtocol.Person person, List<DirectoryDepartmentMapping> memberships, String primarySource) {
@@ -217,10 +290,12 @@ final class DirectorySyncWriter {
                                 provider.externalEnterpriseId(),
                                 person.id())
                         .orElse(null);
+        if (scope.getImportedPlacements() != null && binding == null && !"active".equals(person.status()))
+            return PersonOutcome.SKIPPED;
         if (reviewed != null && (reviewed == PersonOutcome.CREATED) != (binding == null))
             return PersonOutcome.CONFLICT;
         if (run == null && binding != null) return PersonOutcome.CONFLICT;
-        if (binding == null && admitted == null && !applications.query(Criteria.of()
+        if (binding == null && run != null && !applications.query(Criteria.of()
                 .eq("tenantId", tenantId).eq("providerId", provider.id())
                 .eq("externalEnterpriseId", provider.externalEnterpriseId()).eq("externalUserId", person.id())
                 .in("status", List.of("pending", "rejected")), new PageRequest(0, 1)).isEmpty()) return PersonOutcome.SKIPPED;
@@ -245,13 +320,15 @@ final class DirectorySyncWriter {
                     new PageRequest(0, 1));
             if (primary.isEmpty()) return PersonOutcome.CONFLICT;
             if (binding == null)
-                return accountAvailable(scope, person, username, primary.getFirst().getOrganizationId())
+                return accountAvailable(scope, person, username, admitted == null
+                        ? primary.getFirst().getOrganizationId() : admitted.getFirst().getOrganizationId())
                         ? PersonOutcome.CREATED : PersonOutcome.CONFLICT;
             var accountLink = employeeAccounts.accountOfUser(binding.getUserId());
             if (accountLink == null || accounts.selectActiveRaw(binding.getUserId()) == null)
                 return PersonOutcome.CONFLICT;
             var retainedEmployee = employees.selectActiveRaw(accountLink.getEmployeeId());
             return retainedEmployee == null || manualPrimaryConflict(retainedEmployee.getId())
+                    || scope.getImportedPlacements() != null && !enabledImportedAccount(binding, retainedEmployee)
                     ? PersonOutcome.CONFLICT : PersonOutcome.REUSED;
         }
         var memberships = new ArrayList<DirectoryDepartmentMapping>();
@@ -324,7 +401,9 @@ final class DirectorySyncWriter {
                     tenantId, accountLink.getEmployeeId());
             positions.lockParentMutation(accountLink.getEmployeeId());
             employee = employees.selectActiveRaw(accountLink.getEmployeeId());
-            if (employee == null || manualPrimaryConflict(employee.getId())) return PersonOutcome.CONFLICT;
+            if (employee == null || manualPrimaryConflict(employee.getId())
+                    || scope.getImportedPlacements() != null && !enabledImportedAccount(binding, employee))
+                return PersonOutcome.CONFLICT;
             // Retire old primaries before moving the employee and creating the new primary.
             employee.setOrganizationId(primary.getOrganizationId());
             employee.setDepartmentId(primary.getDepartmentId());
@@ -418,6 +497,11 @@ final class DirectorySyncWriter {
             }
         }
         return creating ? PersonOutcome.CREATED : PersonOutcome.REUSED;
+    }
+
+    private boolean enabledImportedAccount(ExternalIdentity binding, Employee employee) {
+        var account = accounts.selectActiveRaw(binding.getUserId());
+        return account != null && Boolean.TRUE.equals(account.getEnabled()) && Boolean.TRUE.equals(employee.getEnabled());
     }
 
     private boolean accountAvailable(DirectorySyncScope scope, ExternalDirectoryProtocol.Person person,

@@ -39,6 +39,7 @@ public class DirectorySyncConfiguration {
     private final RoleService roles;
     private final ObjectProvider<JobService> jobs;
     private final JobRunDao jobRuns;
+    final DirectoryImportedPlacements importedPlacements;
 
     public DirectorySyncConfiguration(
             DirectorySyncStore store,
@@ -48,7 +49,8 @@ public class DirectorySyncConfiguration {
             PositionService positions,
             RoleService roles,
             ObjectProvider<JobService> jobs,
-            JobRunDao jobRuns) {
+            JobRunDao jobRuns,
+            DirectoryImportedPlacements importedPlacements) {
         this.store = Objects.requireNonNull(store, "store");
         this.providers = Objects.requireNonNull(providers, "providers");
         this.protocols =
@@ -61,6 +63,7 @@ public class DirectorySyncConfiguration {
         this.roles = Objects.requireNonNull(roles, "roles");
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.jobRuns = Objects.requireNonNull(jobRuns, "jobRuns");
+        this.importedPlacements = importedPlacements;
     }
 
     static List<Root> roots(String text) {
@@ -121,19 +124,25 @@ public class DirectorySyncConfiguration {
     /** Bounded, cycle-safe parent traversal; always called outside a mutation transaction. */
     static List<String> ancestors(ExternalDirectoryProtocol protocol,
             IdentityProviderDescriptor provider, String id) {
-        var ancestors = new ArrayList<String>();
+        return departmentPath(protocol, provider, id).stream().skip(1)
+                .map(ExternalDirectoryProtocol.Department::id).toList();
+    }
+
+    private static List<ExternalDirectoryProtocol.Department> departmentPath(ExternalDirectoryProtocol protocol,
+            IdentityProviderDescriptor provider, String id) {
+        var path = new ArrayList<ExternalDirectoryProtocol.Department>();
         var visited = new HashSet<String>();
         String current = id;
         while (current != null) {
             if (visited.size() >= 256 || !visited.add(current))
                 throw new IllegalArgumentException("Invalid directory hierarchy: cycle or depth limit");
             var department = protocol.department(provider, current);
-            if (!current.equals(department.id()))
+            if (department == null || !current.equals(department.id()))
                 throw new IllegalArgumentException("DIRECTORY_DEPARTMENT_MISMATCH");
+            path.add(department);
             current = department.parentId();
-            if (current != null) ancestors.add(current);
         }
-        return List.copyOf(ancestors);
+        return List.copyOf(path);
     }
 
     List<InitializationOption> initializationProviders() {
@@ -180,7 +189,7 @@ public class DirectorySyncConfiguration {
         return List.copyOf(options);
     }
 
-    void requireGrantedRoot(String encoded, IdentityProviderDescriptor provider, String rootId) {
+    String requireGrantedRoot(String encoded, IdentityProviderDescriptor provider, String rootId) {
         if (encoded == null) throw new PlatformAccessDeniedException("No approved directory roots");
         var grant = DirectorySyncStore.decode(encoded, InitializationGrant.class);
         var root = grant.roots().stream().filter(entry -> entry.id().equals(rootId)).findFirst().orElse(null);
@@ -188,6 +197,38 @@ public class DirectorySyncConfiguration {
             throw new PlatformAccessDeniedException("Directory department is outside the approved initialization scope");
         if (!root.ancestors().equals(ancestors(protocol(provider), provider, rootId)))
             throw new PlatformAccessDeniedException("Approved directory department hierarchy changed");
+        return root.ancestors().isEmpty() ? null : root.ancestors().getFirst();
+    }
+
+    List<ExternalDirectoryProtocol.Department> verifyImportRoot(IdentityProviderDescriptor provider, String rootId) {
+        if (rootId == null || rootId.isBlank() || rootId.length() > 128)
+            throw new IllegalArgumentException("A directory department code is required");
+        var path = departmentPath(protocol(provider), provider, rootId);
+        if (path.size() < 2) throw new IllegalArgumentException("Choose a department below the enterprise root");
+        return List.copyOf(path.reversed());
+    }
+
+    List<ExternalDirectoryProtocol.Department> readImportTree(IdentityProviderDescriptor provider, String rootId, int limit) {
+        var source = protocol(provider);
+        var nodes = new java.util.LinkedHashMap<String, ExternalDirectoryProtocol.Department>();
+        var cursors = new java.util.HashSet<String>();
+        String cursor = null;
+        do {
+            var page = source.departments(provider, rootId, cursor, 100);
+            for (var node : page.items()) {
+                if (node == null || node.id() == null || node.id().isBlank() || node.id().length() > 128
+                        || node.title() == null || node.title().isBlank() || nodes.containsKey(node.id())
+                        || (nodes.isEmpty() ? !rootId.equals(node.id()) : !nodes.containsKey(node.parentId())))
+                    throw new IllegalArgumentException("The directory tree changed or contains invalid parent links");
+                nodes.put(node.id(), node);
+                if (nodes.size() > limit) throw new ExternalDirectoryProtocol.ReadLimitExceededException();
+            }
+            cursor = page.nextCursor();
+            if (cursor != null && (!cursors.add(cursor) || page.items().isEmpty()))
+                throw new IllegalArgumentException("The directory tree pagination did not progress");
+        } while (cursor != null);
+        if (nodes.isEmpty()) throw new IllegalArgumentException("Directory root unavailable");
+        return List.copyOf(nodes.values());
     }
 
     void validateInitializationTargets(String tenantId, Root root, String positionId, String roleId) {
@@ -261,6 +302,11 @@ public class DirectorySyncConfiguration {
         return isInitializing(scope) ? scope : null;
     }
 
+    DirectorySyncScope activeImportedInitialization(TenantIdentityPolicy policy) {
+        var scope = policy.getSyncScopeId() == null ? null : store.scopes.findById(policy.getSyncScopeId());
+        return scope != null && scope.getImportedPlacements() != null ? scope : null;
+    }
+
     DirectorySyncScope initializationForConfirmation(TenantIdentityPolicy policy, String scopeId) {
         var pending = pendingInitialization(policy);
         if (pending != null && pending.getId().equals(scopeId)) return pending;
@@ -279,6 +325,11 @@ public class DirectorySyncConfiguration {
     }
 
     void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId) {
+        stageInitialization(policy, root, positionId, roleId, null);
+    }
+
+    void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId,
+            List<DirectoryImportedPlacements.Target> placements) {
         var old = pendingInitialization(policy);
         if (initializationInProgress(old))
             throw new IllegalArgumentException("Directory initialization is already running");
@@ -289,10 +340,19 @@ public class DirectorySyncConfiguration {
         scope.setRoots(DirectorySyncStore.encode(List.of(root)));
         scope.setPositionId(positionId);
         scope.setRoleId(roleId);
+        if (placements != null) scope.setImportedPlacements(DirectorySyncStore.encode(placements));
+        if (placements != null) scope.setBaseScopeId(policy.getSyncScopeId());
         scope.setInitializationGrant(policy.getInitializationGrant());
         DirectorySyncStore.insert(store.scopes, scope);
         policy.setPendingSyncScopeId(scope.getId());
         saveInitializationPolicy(policy);
+    }
+
+    void validateImportedRole(String tenant, String roleId) {
+        var role = roles.requireEnabled(roleId, "Default directory role unavailable");
+        if (!tenant.equals(role.getTenantId()) || !tenant.equals(role.getOwnerScopeId())
+                || role.getOwnerScopeType() != RoleOwnerScopeType.TENANT || !ordinaryEmploymentRole(role))
+            throw new PlatformAccessDeniedException("Choose a tenant-wide ordinary employment role for imported personnel");
     }
 
     void saveInitializationPolicy(TenantIdentityPolicy policy) {
@@ -323,6 +383,15 @@ public class DirectorySyncConfiguration {
         if (old != null && old.getSyncScopeId() != null && policy.getSyncRoots() == null)
             throw new IllegalArgumentException("Use an explicitly confirmed empty scope to remove roots");
         if (requiresInitialization(policy, old)) return;
+        var confirmed = policy.getSyncScopeId() == null ? null : store.scopes.findById(policy.getSyncScopeId());
+        if (confirmed != null && confirmed.getImportedPlacements() != null) {
+            if (!matches(confirmed, policy))
+                throw new IllegalArgumentException("Imported personnel placement must keep its reviewed scope, position and role");
+            if (policy.getProvisioningMode() != ProvisioningMode.DISABLED)
+                throw new IllegalArgumentException("On-demand admission is unavailable for imported personnel placement");
+            registerPlan(policy);
+            return;
+        }
         var roots = roots(policy.getSyncRoots());
         if (old != null
                 && (!Boolean.TRUE.equals(policy.getEnabled())
@@ -464,12 +533,23 @@ public class DirectorySyncConfiguration {
                 || !Objects.equals(input.get("initializationPreviewId"), scope.getReportRunId()))) return null;
         if (isInitializing(scope) && (initializing || "SCOPE_PREVIEW".equals(mode))
                 && (!Objects.equals(scope.getInitializationGrant(), policy.getInitializationGrant())
-                    || policy.getSyncScopeId() != null)) return null;
+                    || !Objects.equals(scope.getBaseScopeId(), policy.getSyncScopeId()))) return null;
+        if (scope != null && scope.getImportedPlacements() != null
+                && !retainsImportedGrant(scope, policy.getInitializationGrant())) return null;
         return scope != null && !Boolean.TRUE.equals(scope.getDeleted()) && tenantId.equals(scope.getTenantId())
                 && policy.getId().equals(scope.getPolicyId())
                 && policy.getProviderId().equals(scope.getProviderId())
                 && (!"SCOPE_PREVIEW".equals(mode) || Objects.equals(scope.getBaseScopeId(), policy.getSyncScopeId()))
                 ? scope : null;
+    }
+
+    private static boolean retainsImportedGrant(DirectorySyncScope scope, String current) {
+        if (current == null) return false;
+        var approved = DirectorySyncStore.decode(scope.getInitializationGrant(), InitializationGrant.class);
+        var live = DirectorySyncStore.decode(current, InitializationGrant.class);
+        var root = roots(scope.getRoots()).getFirst().externalDepartmentId();
+        return Objects.equals(approved.authority(), live.authority())
+                && approved.roots().stream().anyMatch(entry -> root.equals(entry.id()) && live.roots().contains(entry));
     }
 
     /** Missing detection is safe only for the active, fully confirmed revision. */
@@ -563,6 +643,7 @@ public class DirectorySyncConfiguration {
         var report = runId == null ? null : store.runs.findById(runId);
         if (!isInitializing(scope) || report == null || !Objects.equals(runId, scope.getReportRunId())
                 || !Objects.equals(scope.getInitializationGrant(), policy.getInitializationGrant())
+                || !Objects.equals(scope.getBaseScopeId(), policy.getSyncScopeId())
                 || !Objects.equals(report.getTenantId(), policy.getTenantId())
                 || !Objects.equals(report.getPolicyId(), policy.getId())
                 || !Objects.equals(report.getScopeId(), scope.getId())
@@ -574,6 +655,75 @@ public class DirectorySyncConfiguration {
         return report;
     }
 
+    public record ImportedPersonRow(String id, String title, String employeeNumber, String primaryId,
+                                    String outcome, String reason, List<String> memberships) {}
+    public record ImportedPersonCount(String primaryId, String outcome, String reason, long total) {}
+    public record ImportedPeoplePage(List<ImportedPersonRow> records, long total, List<ImportedPersonCount> counts,
+            List<DirectoryImportedPlacements.Target> targets, List<ExternalDirectoryProtocol.Department> sourceDepartments) {}
+
+    ImportedPeoplePage importedPeople(TenantIdentityPolicy policy, String scopeId, String runId,
+            String outcome, String reason, List<String> primaryIds, String keyword, int page, int size) {
+        var scope = pendingInitialization(policy);
+        if (scope == null || scope.getImportedPlacements() == null || !scope.getId().equals(scopeId))
+            throw new PlatformAccessDeniedException("Imported personnel preview is unavailable");
+        var report = initializationPreview(policy, scope, runId);
+        if (page < 1 || page > 50001 || size < 1 || size > 100 || primaryIds != null && primaryIds.size() > 1000
+                || keyword != null && keyword.length() > 128)
+            throw new IllegalArgumentException("Invalid personnel preview page");
+        var counts = store.database.query("""
+                select primary_department_id, initialization_outcome, initialization_reason, count(*) as total
+                from iam_directory_sync_seen where tenant_id=? and run_id=? and deleted=false
+                group by primary_department_id, initialization_outcome, initialization_reason
+                """, policy.getTenantId(), report.getId()).stream().map(row -> new ImportedPersonCount(
+                (String) row.get("primary_department_id"), (String) row.get("initialization_outcome"),
+                (String) row.get("initialization_reason"), ((Number) row.get("total")).longValue())).toList();
+        var parameters = new ArrayList<Object>(List.of(policy.getTenantId(), report.getId()));
+        var where = new StringBuilder(" where tenant_id=? and run_id=? and deleted=false");
+        if (outcome != null) {
+            switch (outcome) {
+                case "UNPLACED" -> where.append(" and initialization_outcome in ('SKIPPED', 'CONFLICT')");
+                case "PLACED" -> where.append(" and initialization_outcome in ('CREATED', 'REUSED')");
+                default -> { where.append(" and initialization_outcome=?"); parameters.add(outcome); }
+            }
+        }
+        if (reason != null) {
+            where.append(" and initialization_reason=?");
+            parameters.add(reason);
+        }
+        if (primaryIds != null && primaryIds.isEmpty()) where.append(" and false");
+        if (primaryIds != null && !primaryIds.isEmpty()) {
+            where.append(" and primary_department_id in (")
+                    .append(String.join(",", Collections.nCopies(primaryIds.size(), "?"))).append(")");
+            parameters.addAll(primaryIds);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            where.append("""
+                    and (strpos(lower(external_user_id), ?) > 0
+                         or strpos(lower(person::jsonb ->> 'title'), ?) > 0
+                         or strpos(lower(person::jsonb ->> 'employeeNo'), ?) > 0)
+                    """);
+            parameters.addAll(Collections.nCopies(3, keyword.strip().toLowerCase(Locale.ROOT)));
+        }
+        long total = ((Number) store.database.query("select count(*) as total from iam_directory_sync_seen" + where,
+                parameters.toArray()).getFirst().get("total")).longValue();
+        parameters.add(size);
+        parameters.add((page - 1) * size);
+        var people = store.database.query("""
+                select external_user_id, person::jsonb ->> 'title' as title, person::jsonb ->> 'employeeNo' as employee_no,
+                primary_department_id, initialization_outcome, initialization_reason, department_ids
+                from iam_directory_sync_seen
+                """ + where + " order by external_user_id limit ? offset ?", parameters.toArray()).stream()
+                .map(row -> new ImportedPersonRow((String) row.get("external_user_id"), (String) row.get("title"),
+                        (String) row.get("employee_no"), (String) row.get("primary_department_id"),
+                        (String) row.get("initialization_outcome"), (String) row.get("initialization_reason"),
+                        List.of(DirectorySyncStore.decode((String) row.get("department_ids"), String[].class))))
+                .toList();
+        var departments = store.departments.query(Criteria.of().eq("tenantId", policy.getTenantId()).eq("runId", report.getId()),
+                new PageRequest(0, 1001), Sort.asc("initializationOrder")).stream().map(row ->
+                DirectorySyncStore.decode(row.getInitializationObservation(), ExternalDirectoryProtocol.Department.class)).toList();
+        return new ImportedPeoplePage(people, total, counts, DirectoryImportedPlacements.targets(scope), departments);
+    }
+
     void completeInitialization(DirectorySyncScope scope) {
         var policy = storePolicy(scope);
         policy.setSyncRoots(scope.getRoots());
@@ -581,6 +731,7 @@ public class DirectorySyncConfiguration {
         policy.setSyncRoleId(scope.getRoleId());
         policy.setSyncScopeId(scope.getId());
         policy.setPendingSyncScopeId(null);
+        if (scope.getImportedPlacements() != null) registerPlan(policy);
         store.savePolicy(policy);
     }
 

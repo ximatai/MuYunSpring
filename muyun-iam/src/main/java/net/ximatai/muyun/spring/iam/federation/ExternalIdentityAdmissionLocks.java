@@ -49,11 +49,15 @@ final class ExternalIdentityAdmissionLocks {
     record NamespaceSource(String type, String clientId) { }
 
     boolean configuration(String tenantId, String providerId) {
-        requireTransaction();
         // Concurrent admissions may share configuration, while edits and disablement must wait.
-        if (database.query("select id from iam_identity_provider where id = ? for share", providerId).isEmpty()) return false;
+        if (!provider(providerId)) return false;
         return !database.query("select id from iam_tenant_identity_policy where tenant_id = ? and provider_id = ? for share",
                 tenantId, providerId).isEmpty();
+    }
+
+    boolean provider(String providerId) {
+        requireTransaction();
+        return !database.query("select id from iam_identity_provider where id = ? for share", providerId).isEmpty();
     }
 
     boolean identity(String tenantId, String namespace, VerifiedExternalIdentity identity) {
