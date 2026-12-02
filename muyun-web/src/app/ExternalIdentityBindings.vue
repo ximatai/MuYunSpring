@@ -132,7 +132,24 @@ async function unbind(binding: ExternalIdentityView) {
         <span class="external-bindings-account muted">
           {{ language.t('platform.screen.ExternalIdentityBindings.not-bound', '未绑定') }}
         </span>
-        <UiButton size="small" :loading="busy" :disabled="Boolean(qrBinding)" @click="bind(method, $event)">
+        <UiButton
+          size="small"
+          :icon-name="method.providerType === 'welink' ? 'qr-code' : undefined"
+          :aria-label="
+            method.providerType === 'welink'
+              ? language.t(
+                  'platform.screen.ExternalIdentityBindings.bind-by-qr',
+                  '去绑定 {provider}（扫码）',
+                  {
+                    provider: method.title,
+                  },
+                )
+              : undefined
+          "
+          :loading="busy"
+          :disabled="Boolean(qrBinding)"
+          @click="bind(method, $event)"
+        >
           {{ language.t('platform.screen.ExternalIdentityBindings.bind', '去绑定') }}
         </UiButton>
       </li>

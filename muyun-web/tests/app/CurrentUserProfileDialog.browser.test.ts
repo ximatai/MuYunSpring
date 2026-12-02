@@ -57,6 +57,23 @@ it.each([800, 390])('keeps avatar actions visible and focusable at viewport widt
       expect(bounds.left).toBeGreaterThanOrEqual(avatar.left);
       expect(bounds.right).toBeLessThanOrEqual(avatar.right + 1);
     }
+
+    await wrapper.setProps({
+      profile: {
+        username: 'buyer',
+        employee: { id: 'employee-1', title: '采购员', contactEditable: true },
+      },
+    });
+    const zone = wrapper.get('.file-transfer-uploader__drop-zone').element;
+    const badge = wrapper.get('.file-transfer-uploader__drop-zone-icon').element.getBoundingClientRect();
+    const icon = wrapper.get('.file-transfer-uploader__drop-zone-icon svg').element.getBoundingClientRect();
+    expect(Math.abs(icon.left + icon.width / 2 - (badge.left + badge.width / 2))).toBeLessThan(1);
+    expect(Math.abs(icon.top + icon.height / 2 - (badge.top + badge.height / 2))).toBeLessThan(1);
+    expect(getComputedStyle(zone).alignContent).toBe('center');
+    const [employment, contact] = wrapper
+      .findAll('.profile-card')
+      .map((card) => getComputedStyle(card.element));
+    expect(contact!.borderTop).toBe(employment!.borderTop);
   } finally {
     wrapper.unmount();
   }

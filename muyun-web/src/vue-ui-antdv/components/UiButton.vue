@@ -96,10 +96,15 @@ const emit = defineEmits<{
     @click="emit('click', $event)"
   >
     <template v-if="iconName && iconPosition === 'start'" #icon>
-      <UiIcon :name="iconName" />
+      <UiIcon :name="iconName" :decorative="Boolean(ariaLabel)" />
     </template>
     <slot />
-    <UiIcon v-if="iconName && iconPosition === 'end'" class="ui-button-trailing-icon" :name="iconName" />
+    <UiIcon
+      v-if="iconName && iconPosition === 'end'"
+      class="ui-button-trailing-icon"
+      :name="iconName"
+      :decorative="Boolean(ariaLabel)"
+    />
   </AButton>
 </template>
 

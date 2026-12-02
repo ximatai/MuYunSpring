@@ -21,12 +21,14 @@ defineProps<{ disabled?: boolean; invalid?: boolean; ariaLabel?: string }>();
 
 <style scoped>
 .ui-input-group {
+  --ui-input-group-height: var(--muyun-control-height, 32px);
+  --ui-input-group-border-width: 1px;
   display: flex;
   width: 100%;
-  height: var(--muyun-control-height, 32px);
+  height: var(--ui-input-group-height);
   box-sizing: border-box;
   min-width: 0;
-  border: 1px solid var(--muyun-border);
+  border: var(--ui-input-group-border-width) solid var(--muyun-border);
   border-radius: var(--muyun-radius-control, 4px);
   background: var(--muyun-surface);
   transition:
@@ -34,6 +36,9 @@ defineProps<{ disabled?: boolean; invalid?: boolean; ariaLabel?: string }>();
     box-shadow 0.15s;
 }
 .ui-input-group__main {
+  --ui-input-visibility-max-block-size: calc(
+    var(--ui-input-group-height) - 2 * var(--ui-input-group-border-width)
+  );
   flex: 1 1 auto;
   min-width: 0;
 }

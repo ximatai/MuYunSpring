@@ -108,6 +108,7 @@ const emit = defineEmits<{
   display: inline-grid;
   inline-size: 36px;
   block-size: 36px;
+  max-block-size: var(--ui-input-visibility-max-block-size, none);
   place-items: center;
   padding: 0;
   border: 0;

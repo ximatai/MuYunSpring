@@ -4,9 +4,14 @@ import { expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { createLanguageContext, provideLanguageContext } from '@muyun/web-core';
 import UiInput from '@/vue-ui-antdv/components/UiInput.vue';
+import UiInputGroup from '@/vue-ui-antdv/components/UiInputGroup.vue';
+import UiThemeProvider from '@/vue-ui-antdv/components/UiThemeProvider.vue';
 import '@/vue-ui-antdv/styles.css';
 
-it('supports Tab, Enter and Space with translated names without submitting or changing the value', async () => {
+it.each([
+  { layout: 'standalone', grouped: false, toggleHeight: 36 },
+  { layout: 'grouped', grouped: true, toggleHeight: 30 },
+])('$layout password toggle stays in bounds and works', async ({ grouped, toggleHeight }) => {
   await page.viewport(375, 650);
   const language = createLanguageContext({ languageTag: 'en' });
   const submit = vi.fn((event: Event) => event.preventDefault());
@@ -14,10 +19,17 @@ it('supports Tab, Enter and Space with translated names without submitting or ch
   const Fixture = defineComponent({
     setup() {
       provideLanguageContext(language);
+      const passwordInput = () =>
+        h(UiInput, { type: 'password', visibilityToggle: true, value: 'secret', onKeydown: keydown });
       return () =>
-        h('form', { onSubmit: submit }, [
-          h(UiInput, { type: 'password', visibilityToggle: true, value: 'secret', onKeydown: keydown }),
-        ]);
+        h(UiThemeProvider, null, {
+          default: () =>
+            h('form', { onSubmit: submit }, [
+              grouped
+                ? h(UiInputGroup, null, { default: passwordInput, addon: () => 'Addon' })
+                : passwordInput(),
+            ]),
+        });
     },
   });
   const wrapper = mount(Fixture, { attachTo: document.body });
@@ -26,9 +38,17 @@ it('supports Tab, Enter and Space with translated names without submitting or ch
     const button = wrapper.get('button').element as HTMLButtonElement;
     const hitArea = button.getBoundingClientRect();
     const field = wrapper.get('.ant-input-affix-wrapper').element.getBoundingClientRect();
-    expect(hitArea.width).toBeGreaterThanOrEqual(36);
-    expect(hitArea.height).toBeGreaterThanOrEqual(36);
+    expect(hitArea.width).toBe(36);
+    const boundary = grouped ? wrapper.get('[role="group"]').element.getBoundingClientRect() : field;
+    if (grouped) expect(boundary.height).toBe(32);
+    expect(hitArea.left).toBeGreaterThanOrEqual(boundary.left);
+    expect(hitArea.right).toBeLessThanOrEqual(boundary.right);
+    expect(hitArea.top).toBeGreaterThanOrEqual(boundary.top);
+    expect(hitArea.bottom).toBeLessThanOrEqual(boundary.bottom);
     expect(hitArea.right).toBeLessThanOrEqual(field.right);
+    expect(hitArea.height).toBe(toggleHeight);
+    const icon = wrapper.get('button svg').element.getBoundingClientRect();
+    expect([icon.width, icon.height]).toEqual([14, 14]);
     expect(getComputedStyle(button).borderTopWidth).toBe('0px');
     expect(getComputedStyle(button).backgroundColor).toBe('rgba(0, 0, 0, 0)');
 
@@ -46,10 +66,12 @@ it('supports Tab, Enter and Space with translated names without submitting or ch
     keydown.mockClear();
     await userEvent.keyboard('{Enter}');
     expect(input.type).toBe('text');
+    expect(document.activeElement).toBe(button);
     expect(button.getAttribute('aria-label')).toBe('Hide password');
     expect(button.title).toBe('Hide password');
     await userEvent.keyboard(' ');
     expect(input.type).toBe('password');
+    expect(document.activeElement).toBe(button);
     expect(input.value).toBe('secret');
     expect(submit).not.toHaveBeenCalled();
     expect(keydown).not.toHaveBeenCalled();

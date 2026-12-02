@@ -487,7 +487,7 @@ function stateText(item: UploadItem) {
       @dragleave="dragLeave"
       @drop="dropFiles"
     >
-      <span class="file-transfer-uploader__drop-zone-icon">+</span>
+      <span class="file-transfer-uploader__drop-zone-icon" aria-hidden="true"><UiIcon name="plus" /></span>
       <span class="file-transfer-uploader__drop-zone-title">{{ resolvedUploadText }}</span>
       <span class="file-transfer-uploader__drop-zone-hint">{{ dropZoneHint() }}</span>
     </div>
@@ -600,8 +600,7 @@ function stateText(item: UploadItem) {
   height: 28px;
   place-items: center;
   color: var(--muyun-theme-base);
-  font-size: 22px;
-  font-weight: 300;
+  font-size: 14px;
   line-height: 1;
   background: var(--muyun-support-surface);
   border: 1px solid var(--muyun-theme-border);

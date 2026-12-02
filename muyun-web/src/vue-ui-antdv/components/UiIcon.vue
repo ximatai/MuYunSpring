@@ -42,6 +42,7 @@ import {
   QuestionCircleOutlined,
   PlusOutlined,
   PoweroffOutlined,
+  QrcodeOutlined,
   ReloadOutlined,
   RightOutlined,
   SaveOutlined,
@@ -94,6 +95,7 @@ export type UiIconName =
   | 'pin-off'
   | 'pin'
   | 'power'
+  | 'qr-code'
   | 'reload'
   | 'right'
   | 'save'
@@ -106,6 +108,7 @@ export type UiIconName =
 
 const props = defineProps<{
   name: UiIconName;
+  decorative?: boolean;
 }>();
 
 const icons = {
@@ -149,6 +152,7 @@ const icons = {
   pin: Pin,
   'pin-off': PinOff,
   power: PoweroffOutlined,
+  'qr-code': QrcodeOutlined,
   reload: ReloadOutlined,
   right: RightOutlined,
   save: SaveOutlined,
@@ -186,6 +190,7 @@ const lucideProps = computed(() =>
       },
     ]"
     :style="$attrs.style"
+    :aria-hidden="decorative || undefined"
     :rotate="iconRotate"
     v-bind="lucideProps"
   />

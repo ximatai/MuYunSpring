@@ -59,6 +59,8 @@ describe('ExternalIdentityBindings', () => {
     });
     await flushPromises();
     const button = wrapper.findAll('button').find((candidate) => candidate.text().includes('去绑定'));
+    expect(button!.attributes('aria-label')).toBe('去绑定 WeLink（扫码）');
+    expect(button!.find('[aria-hidden="true"] svg[data-icon="qrcode"]').exists()).toBe(true);
     await button!.trigger('click');
     await flushPromises();
     const dialog = wrapper.get('[role="dialog"][aria-label="绑定 WeLink"]');
@@ -103,6 +105,7 @@ describe('ExternalIdentityBindings', () => {
 
     expect(wrapper.text()).toContain('emp-001');
     const bind = wrapper.findAll('button').find((button) => button.text().includes('去绑定'));
+    expect(bind!.find('svg[data-icon="qrcode"]').exists()).toBe(false);
     await bind!.trigger('click');
     await flushPromises();
 

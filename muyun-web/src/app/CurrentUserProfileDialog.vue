@@ -120,15 +120,7 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
               language.t('platform.screen.CurrentUserProfileDialog.unnamed-employee', '未命名职员')
             }}
           </h2>
-          <p class="profile-number">
-            {{
-              employee.employeeNo ||
-              language.t(
-                'platform.screen.CurrentUserProfileDialog.no-employee-number-assigned',
-                '尚未分配员工号',
-              )
-            }}
-          </p>
+          <p v-if="employee.employeeNo" class="profile-number">{{ employee.employeeNo }}</p>
           <div class="profile-tags">
             <span>{{
               employee.organizationTitle ||
@@ -190,7 +182,7 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
             </dd>
           </dl>
         </div>
-        <div class="profile-card profile-card--editable">
+        <div class="profile-card">
           <div class="profile-card-heading">
             <span>{{
               language.t('platform.screen.CurrentUserProfileDialog.contact-details', '联系方式')
@@ -313,7 +305,6 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
 .profile-number {
   margin: 5px 0 6px;
   color: var(--muyun-support-text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
   line-height: 16px;
 }
@@ -321,6 +312,9 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.profile-identity h2 + .profile-tags {
+  margin-top: 5px;
 }
 .profile-tags span {
   max-width: 160px;
@@ -371,10 +365,6 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
   border: 1px solid var(--muyun-support-border);
   border-radius: 10px;
   background: var(--muyun-support-surface);
-}
-.profile-card--editable {
-  border-top: 3px solid var(--muyun-theme-base);
-  padding-top: 14px;
 }
 .profile-card-heading {
   display: flex;
@@ -458,6 +448,7 @@ const avatarDraft = computed(() => ({ id: employee.value?.id, avatarAssetId: ava
   gap: 4px;
 }
 .profile-avatar :deep(.file-transfer-uploader__drop-zone) {
+  align-content: center;
   min-height: 92px;
   padding: 8px;
   border-radius: 12px;
