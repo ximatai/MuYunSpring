@@ -83,7 +83,9 @@ muyun:
       workbench-url: https://workbench.example.com/app/
 ```
 
-由系统管理员创建类型为 `welink` 的身份源，填写 Client ID、`clientSecretEnvironmentVariable`（例如 `MUYUN_WELINK_CLIENT_SECRET`；须符合上述专用命名空间，密钥由部署环境注入）、`externalEnterpriseId` 和包含应用范围的 `identityNamespace`。无企业标识返回值，协议声明内部单企业应用，企业仅由平台按已配置值补齐；不能用浏览器参数补齐。已有绑定后，端点基址属于锁定的身份范围配置。租户管理员建立接入策略，配置同步根到本地机构的映射、默认岗位和周期；先预览后正式同步，再开放已有账号扫码登录/主动绑定。同步更新既有来源部门、职员与账号时，在已确认的来源映射/绑定、`SYNC` 模式与租约事务内建立私有来源写入命令作用域，继续调用标准 service 的更新入口；不为普通后台作业或通用定时动作授予宽泛权限。该内部作用域不作为对外公开的记录授权凭证，同模块嵌套 hook 仍须遵守来源写入边界。插件不支持按 userId 查询详情，来源状态最大年龄必须覆盖同步周期、分页、调度和重试余量；超龄未同步时拒绝登录。
+由系统管理员创建类型为 `welink` 的身份源，填写 Client ID、`clientSecretEnvironmentVariable`（例如 `MUYUN_WELINK_CLIENT_SECRET`；须符合上述专用命名空间，密钥由部署环境注入）和 `externalEnterpriseId`。企业管理员可在 [WeLink 管理后台「设置 → 租户信息」](https://support.huaweicloud.com/admin-welink/welink_ug_025.html) 查看企业 ID 和企业标识，并核对应用所属企业的 `tenantId`。无企业标识返回值，协议声明内部单企业应用，企业仅由平台按已配置值补齐；不能用浏览器参数补齐。已有绑定后，端点基址属于锁定的身份范围配置。租户管理员建立接入策略，配置同步根到本地机构的映射、默认岗位和周期；先预览后正式同步，再开放已有账号扫码登录/主动绑定。同步更新既有来源部门、职员与账号时，在已确认的来源映射/绑定、`SYNC` 模式与租约事务内建立私有来源写入命令作用域，继续调用标准 service 的更新入口；不为普通后台作业或通用定时动作授予宽泛权限。该内部作用域不作为对外公开的记录授权凭证，同模块嵌套 hook 仍须遵守来源写入边界。插件不支持按 userId 查询详情，来源状态最大年龄必须覆盖同步周期、分页、调度和重试余量；超龄未同步时拒绝登录。
+
+WeLink 新建身份源或变更无绑定身份源的应用时，由服务端根据 Client ID 分配 `identityNamespace`。常规值为 `welink:<Client ID>`，超过命名空间长度时使用 `welink-sha256:` 加完整摘要。表单和标准 API 使用同一规则，创建或重新分配时不接受自定义范围。未改变身份范围的历史记录继续使用原范围。已有绑定的身份源需要改用其他应用时，应新增身份源并单独处理租户策略和绑定。WeLink 的企业与命名空间组合只允许同一应用复用。
 
 身份源 `configuration` 为字符串键值 JSON，例如：
 
@@ -151,7 +153,7 @@ HTTP 使用项目已有 JDK HttpClient 与 Jackson，不引入新库。应用 To
 ### 凭据到位后的联调步骤
 
 1. **开放平台登记**：建立内部单企业应用，登记工作台精确回调地址（授权与兑换的 `redirect_uri` 一致）、扫码可信域名和 `snsapi_login`，开通部门与人员通讯录读取权限并核对应用可见范围；如有要求，登记服务端出站 IP。保留授权码有效期、一次性兑换与 PKCE 等价绑定机制的厂商确认项。
-2. **平台身份源**：系统管理员启用联邦与 WeLink 插件，创建类型 `welink` 的身份源，填写开放平台的 `client_id`（平台字段 Client ID）、密钥环境变量名 `MUYUN_WELINK_CLIENT_SECRET`，由部署环境注入实际密钥。填写经确认的外部企业标识 `externalEnterpriseId` 和应用身份命名空间 `identityNamespace`，核对默认 API/login origin、工作台和平台 API 地址。通讯录端点为 `/api/auth/v2/tickets`、`/api/contact/v2/department/detail`、`/api/contact/v2/department/list`、`/api/contact/v2/user/list`；扫码兑换与身份读取为 `/api/oauth2/v1/token`、`/api/auth/v1/userid`。不得将密钥写进 configuration、浏览器或日志；查询参数兑换模式的出站日志必须脱敏。
+2. **平台身份源**：系统管理员启用联邦与 WeLink 插件，创建类型 `welink` 的身份源，填写开放平台的 `client_id`（平台字段 Client ID）、密钥环境变量名 `MUYUN_WELINK_CLIENT_SECRET`，由部署环境注入实际密钥。填写经确认的外部企业标识 `externalEnterpriseId`，由平台分配应用身份命名空间 `identityNamespace`，核对默认 API/login origin、工作台和平台 API 地址。通讯录端点为 `/api/auth/v2/tickets`、`/api/contact/v2/department/detail`、`/api/contact/v2/department/list`、`/api/contact/v2/user/list`；扫码兑换与身份读取为 `/api/oauth2/v1/token`、`/api/auth/v1/userid`。不得将密钥写进 configuration、浏览器或日志；查询参数兑换模式的出站日志必须脱敏。
 3. **租户策略**：显式选取小范围业务同步根并映射本地机构，选择默认岗位、按需选择任岗角色；确认范围变更影响后配置每日计划与时区。来源最大年龄默认 72 小时，应大于同步周期并留出调度、分页、限流及重试余量。初始只将 `3` 映射 active，未知值（含 `6`）保留 unknown；停用/离职映射须有厂商依据后补充。不要默认全企业根 `0`。
 4. **验证顺序**：先运行预览，核对部门、人员、重复、冲突、失败页及 `unknownStatus`；再小范围正式同步，核对本地账号、主岗/兼岗和来源状态，确认 unknown 没有开户、调岗或撤销会话。随后验证已有同步账号扫码登录及 code/state 回调，再用已登录本地账号验证主动绑定，最后验证解绑、会话撤销和同步不自动重绑。检查重复回调被拒绝、二维码过期及脚本加载失败提示；主动重新绑定应走新的绑定事务。真实扫码成功仍不能证明授权码移植防护成立。
 5. **错误排查**：业务码 `47004` 先核对参数、部门编码与应用可见范围，根详情应使用实测编码 `0`，不可假定 `1`；应用 Token 成功应为 `code="0"`、`message="ok"`、有效期实测 7200 秒，登录兑换则判断 `message="success"`，不能混淆。HTTP 401/403 或已配置鉴权业务码先核对环境变量、凭据和权限，插件清缓存仅重试一次；HTTP 429 核对配额、最小请求间隔及退避，不把未经确认的业务码当作限流。回调失败核对登记地址、`snsapi_login`、state 一次消费、浏览器关联与事务过期；`DIRECTORY_UNKNOWN_STATUS` 查看统计摘要中的 unknownStatus 并核实映射；失败页含 `limit-select-narrower-roots` 时缩小同步根或检查已下调的上限；快照失效须新建整轮同步。来源超龄且无详情接口时恢复成功同步后再登录。
@@ -358,6 +360,8 @@ ExternalIdentityReclaimProtection expertSeatProtection(ExpertSeatReferenceReader
 外部登录入口位于 `/iam.auth/external` 下，按身份源路由：匿名入口包括建立登录事务、由发起浏览器完成事务与确认 AUTO 开户（开发模式另有模拟授权页），均以 `@AnonymousEndpoint` 显式声明；绑定、解绑与查询本人绑定要求登录。锁定租户的登录上下文（`/iam.auth/login-context`）返回该租户提供的外部登录方式。管理端的身份源、租户接入策略与外部身份绑定以标准静态模块交付，同步运行提供标准只读列表与详情，加入申请提供标准只读列表、详情及批准/拒绝动作。URL 明细见 [Web API](WEB_API.md)。
 
 管理页复用平台页面模板、表单分组、常驻查询、引用名称投影与动作确认：身份源按身份信息、应用凭据、协议配置组织；租户策略按登录绑定、开户准入、同步范围、定时计划组织。同步运行与加入申请的常驻筛选不预设状态，避免隐藏失败运行或已处理申请。管理端解除绑定保留 `delete` 权限编码，并使用外部用户标识的标准输入确认；该交互保护不替代服务端最后登录方式检查。
+
+WeLink 管理页提供根节点父标记和请求最小间隔两个结构化配置字段。其他高级参数由平台超级管理员使用标准 `GET /iam.identity_provider/view/{id}` 读取当前记录，再通过 `POST /iam.identity_provider/update/{id}` 提交当前版本及完整记录。修改 `configuration` 中目标参数时保留其他键，配置值使用字符串。标准更新沿用插件校验和已有绑定的身份范围锁定。修改来源级配置会影响引用该来源的租户。
 
 租户策略页通过标准动作抽屉承接预览、正式同步、范围影响报告与确认。正式同步始终使用已生效范围；待确认范围须先完成成功预览，再确认所审报告，确认后切换范围并入队正式同步。抽屉保留返回的作业运行标识，可进入标准作业详情查看结果和重试；范围报告中的 `runId` 则指向通讯录同步专题运行，两类标识不混用。同步运行详情将目录读取、重复、冲突、失败页和未知来源状态显示为命名统计，续跑游标保留为诊断信息。加入申请的批准与拒绝允许填写可选审核说明；已终结申请不展示再次审核入口。这些页面增强沿用服务端权限与状态机，不另建同步或重试机制。
 

@@ -151,6 +151,7 @@ class ExternalIdentityFederationIT {
         registry.add("muyun.runtime.mode", () -> "development");
         registry.add("muyun.iam.federation.enabled", () -> "true");
         registry.add("muyun.iam.federation.mock.enabled", () -> "true");
+        registry.add("muyun.iam.federation.welink.enabled", () -> "true");
         registry.add("muyun.iam.federation.reclaim.require-reference-protection", () -> "true");
         registry.add("muyun.iam.federation.api-base-url", () -> "http://platform.test/api");
         registry.add("muyun.iam.federation.workbench-url", () -> "http://workbench.test/app/");
@@ -576,6 +577,105 @@ class ExternalIdentityFederationIT {
     @BeforeEach
     void setUpRestTemplate() {
         restTemplate = new TestRestTemplate(new RestTemplateBuilder().rootUri("http://localhost:" + port + "/api"));
+    }
+
+    @Test
+    void standardIdentityProviderSaveKeepsWeLinkBindingsInTheirApplicationScope() {
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?",
+                UserAccountService.PLATFORM_SUPER_ADMIN_USER_ID);
+        var login = post("/iam.auth/login", Map.of("username", "admin", "password", "admin123"), null);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String token = login.getBody().path("token").asText();
+        String path = "/iam.identity_provider";
+        String original = "editor_original";
+        String alias = "editor_alias";
+        String enterprise = "editor-enterprise";
+        String oldNamespace = "welink:old-app";
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(Map.of(
+                "id", original, "title", "Original WeLink", "providerType", "welink",
+                "externalEnterpriseId", enterprise, "clientId", "old-app",
+                "clientSecretEnvironmentVariable", "MUYUN_WELINK_EDITOR_CLIENT_SECRET"));
+        var inserted = post(path + "/insert", payload, token);
+        assertThat(inserted.getStatusCode().is2xxSuccessful()).as("%s", inserted.getBody()).isTrue();
+        assertThat(exchange(HttpMethod.GET, path + "/view/" + original, null, token).getBody()
+                .path("identityNamespace").asText()).isEqualTo(oldNamespace);
+
+        try (var current = CurrentUserContext.use(CurrentUser.systemUser("editor-it", "editor-it"));
+             var tenant = TenantContext.use(TENANT)) {
+            String username = "editor-regression-user";
+            createUser(username);
+            var user = userAccountService.list(Criteria.of().eq("username", username), new PageRequest(0, 1)).getFirst();
+            var binding = new ExternalIdentity();
+            binding.setProviderId(original);
+            binding.setIdentityNamespace(oldNamespace);
+            binding.setExternalEnterpriseId(enterprise);
+            binding.setExternalUserId("same-external-user-id");
+            binding.setUserId(user.getId());
+            binding.setBindingSource(ExternalIdentityBindingSource.SELF_BIND);
+            binding.setBoundAt(Instant.now());
+            externalIdentityService.insert(binding);
+        }
+
+        var mock = post(path + "/insert", Map.of("id", alias, "title", "Mock draft", "providerType", "mock",
+                "configuration", "{\"directory\":\"{\\\"departments\\\":[],\\\"people\\\":[],\\\"failPages\\\":[]}\"}"), token);
+        assertThat(mock.getStatusCode().is2xxSuccessful()).as("%s", mock.getBody()).isTrue();
+        String legacyScalars = "{\"minRequestIntervalMillis\":100,\"pageSize\":40}";
+        payload.put("id", alias);
+        payload.put("version", providerVersion(alias));
+        payload.put("configuration", legacyScalars);
+        var converted = post(path + "/update/" + alias, payload, token);
+        assertThat(converted.getStatusCode().is2xxSuccessful()).as("%s", converted.getBody()).isTrue();
+        var convertedRow = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(convertedRow.path("identityNamespace").asText()).isEqualTo(oldNamespace);
+        assertThat(convertedRow.path("configuration").asText()).isEqualTo(legacyScalars);
+
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "new-app");
+        payload.put("identityNamespace", oldNamespace);
+        var retargeted = post(path + "/update/" + alias, payload, token);
+        assertThat(retargeted.getStatusCode().is2xxSuccessful()).as("%s", retargeted.getBody()).isTrue();
+        var moved = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(moved.path("identityNamespace").asText()).isEqualTo("welink:new-app");
+        // The binding key used by admission now misses under the new app and is intact under the old app.
+        String bindingNamespace = jdbcTemplate.queryForObject("""
+                select identity_namespace from iam_external_identity
+                where tenant_id = ? and external_enterprise_id = ? and external_user_id = ?
+                """, String.class, TENANT, enterprise, "same-external-user-id");
+        assertThat(bindingNamespace).isEqualTo(oldNamespace).isNotEqualTo(moved.path("identityNamespace").asText());
+
+        payload.put("version", providerVersion(original));
+        var boundUpdate = post(path + "/update/" + original, payload, token);
+        assertThat(boundUpdate.getStatusCode()).as("%s", boundUpdate.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        var legacySource = post(path + "/insert", Map.of("id", "editor_legacy_scope", "title", "Legacy scope",
+                "providerType", "mock", "identityNamespace", "welink:occupied", "externalEnterpriseId", enterprise), token);
+        assertThat(legacySource.getStatusCode().is2xxSuccessful()).as("%s", legacySource.getBody()).isTrue();
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "occupied");
+        payload.remove("identityNamespace");
+        var conflicting = post(path + "/update/" + alias, payload, token);
+        assertThat(conflicting.getStatusCode()).as("%s", conflicting.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+        payload.put("id", "editor_legacy_scope");
+        payload.put("version", providerVersion("editor_legacy_scope"));
+        var reused = post(path + "/update/editor_legacy_scope", payload, token);
+        assertThat(reused.getStatusCode()).as("%s", reused.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        jdbcTemplate.update("update iam_identity_provider set client_secret_environment_variable = null where id = ?", alias);
+        payload.put("id", alias);
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "new-app");
+        payload.put("identityNamespace", "welink:new-app");
+        payload.remove("clientSecretEnvironmentVariable");
+        payload.put("title", "Renamed legacy provider");
+        var renamed = post(path + "/update/" + alias, payload, token);
+        assertThat(renamed.getStatusCode().is2xxSuccessful()).as("%s", renamed.getBody()).isTrue();
+        var legacy = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(legacy.path("configuration").asText()).isEqualTo(legacyScalars);
+        assertThat(legacy.path("clientSecretEnvironmentVariable").isNull() || !legacy.has("clientSecretEnvironmentVariable")).isTrue();
+    }
+
+    private int providerVersion(String id) {
+        return jdbcTemplate.queryForObject("select version from iam_identity_provider where id = ?", Integer.class, id);
     }
 
     @Test
@@ -1085,6 +1185,13 @@ class ExternalIdentityFederationIT {
         assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
         String systemToken = login.getBody().path("token").asText();
         assertThat(systemToken).isNotBlank();
+        String editorOptionsPath = "/iam.identity_provider/editor-options";
+        var editorOptions = exchange(HttpMethod.GET, editorOptionsPath, null, systemToken);
+        assertThat(editorOptions.getStatusCode()).as("identity provider editor: %s", editorOptions.getBody())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(editorOptions.getBody().path("protocols").toString()).contains("\"type\":\"mock\"");
+        assertThat(exchange(HttpMethod.GET, editorOptionsPath, null, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
         String path = "/iam.tenant_identity_policy/initialization/" + TENANT;
         assertThat(exchange(HttpMethod.GET, path + "/providers", null, passwordLogin("alice")).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);

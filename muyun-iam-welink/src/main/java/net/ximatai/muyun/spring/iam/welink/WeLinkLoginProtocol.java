@@ -1,5 +1,10 @@
 package net.ximatai.muyun.spring.iam.welink;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
 import net.ximatai.muyun.spring.iam.federation.*;
 import java.net.URI;
 import java.time.Instant;
@@ -12,6 +17,22 @@ public final class WeLinkLoginProtocol implements ExternalLoginProtocol {
     public String providerType() { return "welink"; }
     @Override
     public boolean requiresPlatformApiBaseUrl() { return false; }
+    @Override
+    public boolean requiresEnterpriseApplicationCredentials() { return true; }
+
+    @Override
+    public String applicationIdentityNamespace(String clientId) {
+        if (clientId == null || clientId.isBlank()) return null;
+        String readable = "welink:" + clientId;
+        if (readable.length() <= 128) return readable;
+        try {
+            return "welink-sha256:" + HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(clientId.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 unavailable", unavailable);
+        }
+    }
+
     public void validateConfiguration(Map<String, String> configuration) { client.configuration(configuration); }
     public Set<String> identityScopeConfigurationKeys() { return WeLinkConfiguration.AUTHORITY_KEYS; }
     public boolean singleEnterpriseApplication(IdentityProviderDescriptor provider) { return true; }

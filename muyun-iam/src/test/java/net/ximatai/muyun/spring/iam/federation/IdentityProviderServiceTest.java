@@ -94,6 +94,8 @@ class IdentityProviderServiceTest {
         try (var ignored = CurrentUserContext.use(CurrentUser.tenantUser("u1", "alice", "tenant-a"))) {
             assertThatThrownBy(() -> service.beforePrepareInsert(provider("corp_idp")))
                     .isInstanceOf(PlatformAccessDeniedException.class);
+            assertThatThrownBy(() -> service.editorOptions("corp_idp"))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
         }
     }
 
@@ -169,9 +171,13 @@ class IdentityProviderServiceTest {
         changed.setExternalEnterpriseId("corp-b");
         try (var ignored = systemUser()) {
             when(identityDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
+            assertThat(service.editorOptions(null).protocols())
+                    .containsExactly(new IdentityProviderService.ProtocolOption("strict", false));
+            assertThat(service.editorOptions("corp_idp").identityLocked()).isFalse();
             service.beforeUpdate(changed, existing);
 
             when(identityDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(new ExternalIdentity()));
+            assertThat(service.editorOptions("corp_idp").identityLocked()).isTrue();
             assertThatThrownBy(() -> service.beforeUpdate(changed, existing)).isInstanceOf(PlatformException.class);
             IdentityProvider renamed = provider("corp_idp");
             renamed.setExternalEnterpriseId("corp-a");

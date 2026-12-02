@@ -4,6 +4,31 @@ import DirectoryPolicyDrawer from './federation/DirectoryPolicyDrawer.vue';
 import ExternalIdentityReclaimDrawer from './federation/ExternalIdentityReclaimDrawer.vue';
 import JoinApplicationReviewDrawer from './federation/JoinApplicationReviewDrawer.vue';
 import DirectorySyncSummary from './federation/DirectorySyncSummary.vue';
+import IdentityProviderFields from './federation/IdentityProviderFields.vue';
+
+export const identityProviderPageEnhancement: ModulePageEnhancement = {
+  id: 'iam-identity-provider-fields',
+  target: { moduleAlias: 'iam.identity_provider' },
+  form: {
+    contributions: [
+      {
+        key: 'identity-provider-fields',
+        component: IdentityProviderFields,
+        location: { surface: 'record-card', section: 'before-fields' },
+      },
+    ],
+    fieldPolicies: [
+      'id',
+      'title',
+      'providerType',
+      'externalEnterpriseId',
+      'identityNamespace',
+      'clientId',
+      'clientSecretEnvironmentVariable',
+      'configuration',
+    ].map((fieldName) => ({ fieldName, visible: () => false })),
+  },
+};
 
 function actionSurface(component: Component, action: string) {
   return defineComponent({

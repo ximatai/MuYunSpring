@@ -62,6 +62,9 @@ provideReferenceRecordDetailBrowser(referenceRecordDetailBrowser);
 const modulePageNavigation = useModulePageNavigation();
 const detail = useRecordDetailController<QueryListRecord>();
 const { record, draft, mode, formSessionKey, isDirty, loading, loadFailed, saving, togglingEnabled } = detail;
+const formValidity = ref({ valid: true, pending: false });
+const formValidationRequestKey = ref(0);
+watch(formSessionKey, () => (formValidity.value = { valid: true, pending: false }), { flush: 'sync' });
 const workflowInteraction = ref({ editing: false, busy: false, dirty: false });
 const referenceRecordDetailInteraction = ref({ editing: false, busy: false, dirty: false });
 useModulePageUnsavedState(
@@ -321,6 +324,10 @@ async function saveRecord() {
   const next = draft.value;
   const id = current?.id == null ? undefined : String(current.id);
   if (!current || !next || !id || saving.value || context.can('update') !== true) return;
+  if (!formValidity.value.valid || formValidity.value.pending) {
+    formValidationRequestKey.value += 1;
+    return;
+  }
   saving.value = true;
   try {
     const result = await context.crud.update(id, next);
@@ -549,6 +556,7 @@ async function toggleEnabled() {
             :fields="fields"
             :mode="mode"
             :form-session-key="formSessionKey"
+            :validation-request-key="formValidationRequestKey"
             :option-context="context"
             :file-transfer-context="context"
             :picker-configs="referencePickerConfigs"
@@ -557,6 +565,7 @@ async function toggleEnabled() {
             :contributions="formContributions"
             :field-policies="formFieldPolicies"
             @update:field="updateDraftField"
+            @validity-change="formValidity = { valid: $event.valid, pending: $event.pending === true }"
           />
         </div>
         <template v-if="mode === 'view'">

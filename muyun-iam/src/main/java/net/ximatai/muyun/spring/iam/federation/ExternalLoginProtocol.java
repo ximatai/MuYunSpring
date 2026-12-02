@@ -16,6 +16,16 @@ public interface ExternalLoginProtocol {
     /** Stable protocol key stored as the identity provider's type. */
     String providerType();
 
+    /** Whether an identity source needs enterprise, client ID and secret-variable settings. */
+    default boolean requiresEnterpriseApplicationCredentials() {
+        return false;
+    }
+
+    /** Application-derived namespace, or null when the protocol leaves the namespace administrator-managed. */
+    default String applicationIdentityNamespace(String clientId) {
+        return null;
+    }
+
     /**
      * Whether federation startup requires a platform API base URL for this protocol.
      * The default preserves the non-null address contract for existing plugins.
