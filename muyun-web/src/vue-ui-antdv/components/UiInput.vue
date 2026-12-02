@@ -27,20 +27,20 @@ const props = defineProps<{
 const language = useLanguageContext();
 
 function renderVisibilityToggle(visible: boolean) {
+  const label = visible
+    ? language.t('platform.form.hide-password', '隐藏密码')
+    : language.t('platform.form.show-password', '显示密码');
   return h(
     'button',
     {
       type: 'button',
-      class: 'ui-input-visibility-toggle',
       disabled: props.disabled,
-      'aria-label': visible
-        ? language.t('platform.form.hide-password', '隐藏密码')
-        : language.t('platform.form.show-password', '显示密码'),
-      'aria-pressed': visible,
+      title: label,
+      'aria-label': label,
       // Keyboard activation belongs to this button, not the input's keydown contract.
       onKeydown: (event: KeyboardEvent) => event.stopPropagation(),
     },
-    [h(visible ? EyeOutlined : EyeInvisibleOutlined, { 'aria-hidden': true })],
+    [h(visible ? EyeInvisibleOutlined : EyeOutlined, { 'aria-hidden': true })],
   );
 }
 
@@ -88,7 +88,7 @@ const emit = defineEmits<{
     :required="required"
     :step="step"
     :aria-label="ariaLabel"
-    :class="$attrs.class"
+    :class="[$attrs.class, { 'ui-input--password-toggle': type === 'password' && visibilityToggle }]"
     :style="$attrs.style"
     @blur="emit('blur', $event)"
     @focus="emit('focus', $event)"
@@ -98,17 +98,38 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-:deep(.ui-input-visibility-toggle) {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border: 0;
-  background: transparent;
-  font: inherit;
+.ui-input--password-toggle {
+  padding-block: 0;
+  padding-inline-end: 2px;
 }
 
-:deep(.ui-input-visibility-toggle:focus-visible) {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+/* Ant Design Vue assigns its own class to the rendered password button. */
+.ui-input--password-toggle :deep(.ant-input-password-icon) {
+  display: inline-grid;
+  inline-size: 36px;
+  block-size: 36px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--muyun-support-text-muted, #595959);
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ui-input--password-toggle :deep(.ant-input-password-icon:hover:not(:disabled)) {
+  color: var(--muyun-support-text, #262626);
+  background: var(--muyun-support-elevated, #f5f5f5);
+}
+
+.ui-input--password-toggle :deep(.ant-input-password-icon:focus-visible) {
+  outline: 2px solid var(--muyun-primary, #1677ff);
+  outline-offset: -2px;
+}
+
+.ui-input--password-toggle :deep(.ant-input-password-icon:disabled) {
+  color: var(--muyun-support-disabled-text, #8c8c8c);
+  cursor: not-allowed;
 }
 </style>

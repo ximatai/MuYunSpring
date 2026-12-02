@@ -27,11 +27,12 @@ describe('UiInput password visibility', () => {
     expect(input.attributes('aria-invalid')).toBe('true');
     expect(wrapper.get('button').attributes('type')).toBe('button');
     expect(wrapper.get('button').attributes('aria-label')).toBe('显示密码');
-    expect(wrapper.get('button').attributes('aria-pressed')).toBe('false');
+    expect(wrapper.get('button').attributes('title')).toBe('显示密码');
+    expect(wrapper.get('button').attributes('aria-pressed')).toBeUndefined();
     await wrapper.get('button').trigger('click');
     expect(input.attributes('type')).toBe('text');
     expect(wrapper.get('button').attributes('aria-label')).toBe('隐藏密码');
-    expect(wrapper.get('button').attributes('aria-pressed')).toBe('true');
+    expect(wrapper.get('button').attributes('title')).toBe('隐藏密码');
     await input.setValue('edited-password');
     expect(wrapper.emitted('update:value')?.at(-1)).toEqual(['edited-password']);
     await wrapper.setProps({ disabled: true });
