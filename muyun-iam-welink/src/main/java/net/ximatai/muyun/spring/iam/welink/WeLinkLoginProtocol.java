@@ -10,6 +10,8 @@ public final class WeLinkLoginProtocol implements ExternalLoginProtocol {
     private final WeLinkClient client;
     public WeLinkLoginProtocol(WeLinkClient client) { this.client = client; }
     public String providerType() { return "welink"; }
+    @Override
+    public boolean requiresPlatformApiBaseUrl() { return false; }
     public void validateConfiguration(Map<String, String> configuration) { client.configuration(configuration); }
     public Set<String> identityScopeConfigurationKeys() { return WeLinkConfiguration.AUTHORITY_KEYS; }
     public boolean singleEnterpriseApplication(IdentityProviderDescriptor provider) { return true; }

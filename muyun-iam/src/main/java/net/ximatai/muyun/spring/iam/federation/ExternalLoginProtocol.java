@@ -17,6 +17,16 @@ public interface ExternalLoginProtocol {
     String providerType();
 
     /**
+     * Whether federation startup requires a platform API base URL for this protocol.
+     * The default preserves the non-null address contract for existing plugins.
+     * Override with {@code false} only if the protocol can run with a null
+     * {@link ExternalAuthorizationContext#apiBaseUri()}.
+     */
+    default boolean requiresPlatformApiBaseUrl() {
+        return true;
+    }
+
+    /**
      * Checks protocol-specific provider settings when an administrator saves the provider.
      *
      * @throws IllegalArgumentException with a message safe to show to administrators

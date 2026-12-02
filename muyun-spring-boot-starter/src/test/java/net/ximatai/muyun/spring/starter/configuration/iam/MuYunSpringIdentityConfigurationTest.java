@@ -89,6 +89,11 @@ class MuYunSpringIdentityConfigurationTest {
                 .run(context -> assertThat(context).hasFailed());
         identityContextRunner.withPropertyValues("muyun.iam.federation.workbench-url=https://evil.example/?next=x")
                 .run(context -> assertThat(context).hasFailed());
+        identityContextRunner.withPropertyValues("muyun.iam.federation.api-base-url=")
+                .run(context -> assertThat(context.getBean(MuYunSpringExternalIdentityFederationProperties.class)
+                        .apiBaseUrl()).isNull());
+        identityContextRunner.withPropertyValues("muyun.iam.federation.api-base-url=https://platform.example.com/api/#fragment")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Test

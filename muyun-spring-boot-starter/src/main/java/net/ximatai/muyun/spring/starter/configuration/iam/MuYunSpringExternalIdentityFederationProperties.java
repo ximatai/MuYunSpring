@@ -8,7 +8,8 @@ import java.time.Duration;
 
 /**
  * 外部身份联邦配置。{@code enabled} 为 false 时联邦服务、入口与管理模块均不装配；
- * 开启后必须配置 API 与工作台的对外地址，模拟身份源只允许在开发运行模式开启。
+ * 开启后必须配置工作台回调地址，平台 API 地址仅在已装配的登录协议需要时必填。
+ * 模拟身份源只允许在开发运行模式开启。
  */
 @ConfigurationProperties("muyun.iam.federation")
 public class MuYunSpringExternalIdentityFederationProperties implements ExternalIdentityFederationSettings {
@@ -31,7 +32,8 @@ public class MuYunSpringExternalIdentityFederationProperties implements External
     }
 
     public void setApiBaseUrl(URI apiBaseUrl) {
-        this.apiBaseUrl = requireHttpUrl(apiBaseUrl, "muyun.iam.federation.api-base-url");
+        this.apiBaseUrl = apiBaseUrl == null || apiBaseUrl.toString().isEmpty()
+                ? null : requireHttpUrl(apiBaseUrl, "muyun.iam.federation.api-base-url");
     }
 
     public URI getWorkbenchUrl() {

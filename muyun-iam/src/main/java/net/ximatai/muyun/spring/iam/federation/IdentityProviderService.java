@@ -27,6 +27,7 @@ import net.ximatai.muyun.spring.platform.job.JobFailure;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -141,6 +142,19 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
     /** The protocol installed for a usable provider. */
     ExternalLoginProtocol protocolOf(IdentityProvider provider) {
         return protocols.get(provider.getProviderType());
+    }
+
+    void requireLoginProtocolAddresses(URI apiBaseUrl) {
+        if (apiBaseUrl != null) return;
+        var requiringProtocols = protocols.values().stream()
+                .filter(ExternalLoginProtocol::requiresPlatformApiBaseUrl)
+                .map(ExternalLoginProtocol::providerType)
+                .sorted()
+                .toList();
+        if (!requiringProtocols.isEmpty()) {
+            throw new IllegalStateException("muyun.iam.federation.api-base-url is required for login protocols: "
+                    + String.join(", ", requiringProtocols));
+        }
     }
 
     /** Read-only view handed to the provider's protocol, with the client secret resolved at call time. */

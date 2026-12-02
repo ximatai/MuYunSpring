@@ -118,8 +118,8 @@ public class ExternalLoginService implements TenantLoginMethodContributor {
         this.userSessionService = Objects.requireNonNull(userSessionService, "userSessionService");
         this.activeTenantVerifier = Objects.requireNonNull(activeTenantVerifier, "activeTenantVerifier");
         this.settings = Objects.requireNonNull(settings, "settings");
-        Objects.requireNonNull(settings.apiBaseUrl(), "muyun.iam.federation.api-base-url is required");
         Objects.requireNonNull(settings.workbenchUrl(), "muyun.iam.federation.workbench-url is required");
+        this.providers.requireLoginProtocolAddresses(settings.apiBaseUrl());
         this.clock = Objects.requireNonNull(clock, "clock");
         this.admissionLocks = Objects.requireNonNull(admissionLocks, "admissionLocks");
         this.directory = Objects.requireNonNull(directory, "directory");

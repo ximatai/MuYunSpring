@@ -78,7 +78,6 @@ class WeLinkFederationIT {
         p.add("muyun.iam.federation.welink.enabled", () -> "true");
         p.add("muyun.iam.federation.welink.allow-http-loopback", () -> "true");
         p.add("muyun.iam.federation.workbench-url", () -> "https://workbench.test/app/");
-        p.add("muyun.iam.federation.api-base-url", () -> "https://platform.test/api/");
     }
     @Autowired net.ximatai.muyun.spring.starter.configuration.platform.JobNodeExecutor executor;
     @Autowired TenantService tenants;

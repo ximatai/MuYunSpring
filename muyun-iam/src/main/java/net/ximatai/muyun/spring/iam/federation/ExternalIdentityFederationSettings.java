@@ -10,7 +10,7 @@ import java.time.Duration;
 public interface ExternalIdentityFederationSettings {
     Duration DEFAULT_TRANSACTION_TTL = Duration.ofMinutes(3);
 
-    /** Public base address of the platform HTTP API, used to build provider callback addresses. */
+    /** Public platform API base address for protocols serving local pages; {@code null} when omitted. */
     URI apiBaseUrl();
 
     /** Workbench address the browser returns to after the provider callback. */

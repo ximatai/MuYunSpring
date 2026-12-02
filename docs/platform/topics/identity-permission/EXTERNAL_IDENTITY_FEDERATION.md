@@ -81,7 +81,6 @@ muyun:
       welink:
         enabled: true
       workbench-url: https://workbench.example.com/app/
-      api-base-url: https://platform.example.com/api/
 ```
 
 由系统管理员创建类型为 `welink` 的身份源，填写 Client ID、`clientSecretEnvironmentVariable`（例如 `MUYUN_WELINK_CLIENT_SECRET`；须符合上述专用命名空间，密钥由部署环境注入）、`externalEnterpriseId` 和包含应用范围的 `identityNamespace`。无企业标识返回值，协议声明内部单企业应用，企业仅由平台按已配置值补齐；不能用浏览器参数补齐。已有绑定后，端点基址属于锁定的身份范围配置。租户管理员建立接入策略，配置同步根到本地机构的映射、默认岗位和周期；先预览后正式同步，再开放已有账号扫码登录/主动绑定。同步更新既有来源部门、职员与账号时，在已确认的来源映射/绑定、`SYNC` 模式与租约事务内建立私有来源写入命令作用域，继续调用标准 service 的更新入口；不为普通后台作业或通用定时动作授予宽泛权限。该内部作用域不作为对外公开的记录授权凭证，同模块嵌套 hook 仍须遵守来源写入边界。插件不支持按 userId 查询详情，来源状态最大年龄必须覆盖同步周期、分页、调度和重试余量；超龄未同步时拒绝登录。
@@ -364,7 +363,7 @@ ExternalIdentityReclaimProtection expertSeatProtection(ExpertSeatReferenceReader
 
 通讯录运行沿用标准作业的恢复契约：`FAILED` 在关联作业页按权限重试；`PARTIAL` 已完成本轮处理，不支持失败运行重试。管理员应先处理失败页、冲突或来源状态问题，再回到租户接入策略重新发起预览或同步；运行详情提供该策略的标准详情入口。
 
-部署需配置 `muyun.iam.federation.workbench-url`（工作台对外地址，即向身份源登记的回调地址）与 `muyun.iam.federation.api-base-url`（平台 API 对外地址，供需要自带页面的协议使用，如模拟身份源），二者只接受不带查询参数的绝对 http(s) 地址；事务有效期由 `muyun.iam.federation.transaction-ttl` 配置，默认 3 分钟。身份源编码最长 48 个字符，以便写入会话登录方式。
+启用联邦时，部署需配置 `muyun.iam.federation.workbench-url`，即向身份源登记的工作台回调地址。只启用 WeLink 时可省略 `muyun.iam.federation.api-base-url`。启用 mock 或装配未声明可省略地址的自定义登录协议时，须配置平台 API 对外地址，平台在启动时校验。自定义协议默认需要此地址，以兼容已编译的插件。可在 API 地址为空时运行的协议可覆写 `ExternalLoginProtocol.requiresPlatformApiBaseUrl()` 返回 `false`。配置的地址须为不带查询参数或片段的绝对 http(s) 地址。事务有效期由 `muyun.iam.federation.transaction-ttl` 配置，默认 3 分钟。身份源编码最长 48 个字符，以便写入会话登录方式。
 
 身份源回到工作台的那次页面请求本身携带授权码与 state，这是授权跳转固有的；部署时须对工作台地址的访问日志做查询参数脱敏。
 
