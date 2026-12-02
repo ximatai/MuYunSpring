@@ -53,8 +53,7 @@ public class RecordDuplicateCheckService {
             criteria.eq(fieldName, value);
         }
         List<RecordDuplicateMatch> matches = recordService
-                .pageForAction(moduleAlias, entity.entityAlias(), actionCode, criteria, MATCH_PAGE)
-                .getRecords()
+                .listForAction(moduleAlias, entity.entityAlias(), actionCode, criteria, MATCH_PAGE)
                 .stream()
                 .filter(record -> currentRecordId == null || currentRecordId.isBlank()
                         || !currentRecordId.equals(record.getId()))

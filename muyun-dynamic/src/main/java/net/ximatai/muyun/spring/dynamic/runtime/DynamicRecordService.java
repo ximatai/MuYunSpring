@@ -776,6 +776,16 @@ public class DynamicRecordService {
         return queryRuntime.withQueryReadScope(moduleAlias, criteria, action);
     }
 
+    /** Reads a bounded list through the declared action policy without querying a total count. */
+    public List<DynamicRecord> listForAction(String moduleAlias,
+                                             String entityAlias,
+                                             String actionCode,
+                                             Criteria criteria,
+                                             PageRequest pageRequest,
+                                             Sort... sorts) {
+        return queryRuntime.listForAction(moduleAlias, entityAlias, actionCode, criteria, pageRequest, sorts);
+    }
+
     public PageResult<DynamicRecord> pageForAction(String moduleAlias,
                                                    String entityAlias,
                                                    String actionCode,

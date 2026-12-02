@@ -13,6 +13,7 @@ import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -74,12 +75,23 @@ final class DynamicRecordQueryRuntime {
                 scoped -> access.entityService(moduleAlias, entityAlias).pageQuery(scoped, pageRequest, sorts));
     }
 
+    List<DynamicRecord> listForAction(String moduleAlias, String entityAlias, String actionCode,
+                                      Criteria criteria, PageRequest pageRequest, Sort... sorts) {
+        return withAuthorizedActionScope(moduleAlias, entityAlias, actionCode, criteria,
+                scoped -> access.entityService(moduleAlias, entityAlias).list(scoped, pageRequest, sorts));
+    }
+
     PageResult<DynamicRecord> pageForAction(String moduleAlias, String entityAlias, String actionCode,
                                             Criteria criteria, PageRequest pageRequest, Sort... sorts) {
-        ActionExecutionPolicy policy = access.entityActionPolicy(moduleAlias, entityAlias, actionCode);
-        access.authorize(moduleAlias, policy, java.util.Set.of());
-        return withScope(moduleAlias, policy, criteria,
+        return withAuthorizedActionScope(moduleAlias, entityAlias, actionCode, criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).pageQuery(scoped, pageRequest, sorts));
+    }
+
+    private <R> R withAuthorizedActionScope(String moduleAlias, String entityAlias, String actionCode,
+                                             Criteria criteria, Function<Criteria, R> action) {
+        ActionExecutionPolicy policy = access.entityActionPolicy(moduleAlias, entityAlias, actionCode);
+        access.authorize(moduleAlias, policy, Set.of());
+        return withScope(moduleAlias, policy, criteria, action);
     }
 
     List<DynamicRecord> children(String moduleAlias, String entityAlias, String parentId) {

@@ -2,7 +2,6 @@ package net.ximatai.muyun.spring.platform.duplicate;
 
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
-import net.ximatai.muyun.database.core.orm.PageResult;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityDefinition;
@@ -40,9 +39,9 @@ class RecordDuplicateCheckServiceTest {
         DynamicRecord duplicate = record("contract-2", "C-001", "Acme");
         when(recordService.mainEntity(MODULE)).thenReturn(operations);
         when(operations.describe()).thenReturn(net.ximatai.muyun.spring.dynamic.descriptor.DynamicEntityDescriptor.from(entity()));
-        when(recordService.pageForAction(eq(MODULE), eq("contract"), eq("duplicate_contract"),
+        when(recordService.listForAction(eq(MODULE), eq("contract"), eq("duplicate_contract"),
                 any(Criteria.class), any(PageRequest.class), any(Sort[].class)))
-                .thenReturn(PageResult.of(List.of(current, duplicate), 2, PageRequest.of(1, 10)));
+                .thenReturn(List.of(current, duplicate));
 
         RecordDuplicateCheckResult result = checkService.check(MODULE, "duplicate_contract", "contract-1",
                 Map.of("code", "C-001", "customerName", "Acme"));
@@ -57,9 +56,10 @@ class RecordDuplicateCheckServiceTest {
         });
         ArgumentCaptor<Criteria> criteria = ArgumentCaptor.forClass(Criteria.class);
         ArgumentCaptor<PageRequest> page = ArgumentCaptor.forClass(PageRequest.class);
-        verify(recordService).pageForAction(eq(MODULE), eq("contract"), eq("duplicate_contract"),
+        verify(recordService).listForAction(eq(MODULE), eq("contract"), eq("duplicate_contract"),
                 criteria.capture(), page.capture(), any(Sort[].class));
         assertThat(criteria.getValue().isEmpty()).isFalse();
+        assertThat(page.getValue().getOffset()).isZero();
         assertThat(page.getValue().getLimit()).isEqualTo(10);
     }
 

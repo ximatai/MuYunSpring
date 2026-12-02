@@ -32,6 +32,7 @@ import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaResult;
 import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaService;
+import net.ximatai.muyun.spring.common.platform.AllowAllDataScopeCriteriaService;
 import net.ximatai.muyun.spring.common.platform.AllowAllActionExecutionPolicyService;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
@@ -62,6 +63,10 @@ import net.ximatai.muyun.spring.dynamic.metadata.EntityActionDefinition;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityActionLevel;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityActionCategory;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityActionExecutorType;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -85,6 +90,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1189,6 +1195,84 @@ class DynamicSchemaServiceIT {
                     scoped -> dao.pageQuery(scoped, PageRequest.of(1, 10)));
             assertThat(deleted.getTotal()).isZero();
             assertThat(deleted.getRecords()).isEmpty();
+        }
+    }
+
+    @Test
+    void boundedActionReadKeepsScopedMatchesAndOmitsCount(@Autowired Jdbi jdbi) {
+        String module = "sales.duplicate_scope";
+        String table = "app_duplicate_scope_it";
+        String actionCode = "checkDuplicate";
+        var entity = new EntityDefinition("entry", table, "Entry", List.of(
+                FieldDefinition.string("title", "Title"), FieldDefinition.string("bucket", "Bucket")))
+                .withCapabilities(EntityCapability.DATA_SCOPE);
+        schemaService.ensureTable(entity);
+        var action = new EntityActionDefinition("entry", actionCode, "Check duplicate", true,
+                EntityActionLevel.RECORD, EntityActionCategory.CUSTOM, null, true, true, null, null, null,
+                EntityActionExecutorType.SERVICE, null);
+        try (var runtime = DynamicRecordRuntime.builder(operations).build()) {
+            runtime.register(ModuleDefinition.builder(module, "Duplicate candidates")
+                    .entities(List.of(entity)).actions(List.of(action)).build());
+            var entries = runtime.entityService(module, "entry");
+            try (var ignored = TenantContext.use("foreign-duplicate-tenant")) {
+                entries.insert(runtime.newRecord(module, "entry").setValue("title", "match").setValue("bucket", "visible"));
+            }
+            try (var ignored = TenantContext.use("local-duplicate-tenant")) {
+                String visibleId = entries.insert(runtime.newRecord(module, "entry")
+                        .setValue("title", "match").setValue("bucket", "visible"));
+                entries.insert(runtime.newRecord(module, "entry").setValue("title", "match").setValue("bucket", "hidden"));
+                entries.insert(runtime.newRecord(module, "entry").setValue("title", "different").setValue("bucket", "visible"));
+                String deletedId = entries.insert(runtime.newRecord(module, "entry")
+                        .setValue("title", "match").setValue("bucket", "visible"));
+                entries.delete(deletedId);
+
+                var scope = new AllowAllDataScopeCriteriaService() {
+                    @Override
+                    public DataScopeCriteriaResult resolveReadScope(String alias, ActionExecutionPolicy policy,
+                                                                     Criteria criteria, Optional<CurrentUser> user) {
+                        assertThat(alias).isEqualTo(module);
+                        assertThat(policy.actionCode()).isEqualTo(actionCode);
+                        assertThat(policy.requiresDataScope()).isTrue();
+                        return DataScopeCriteriaResult.restricted(Criteria.of().andGroup(criteria.getRoot())
+                                .eq("bucket", "visible"));
+                    }
+                };
+                var scoped = new DynamicRecordService(runtime, context -> {
+                    assertThat(context.actionCode()).isEqualTo(actionCode);
+                    assertThat(context.actionPolicy().actionAuth()).isTrue();
+                }, scope);
+                var denied = new DynamicRecordService(runtime, context -> {
+                    throw new PlatformException("action denied");
+                }, scope);
+                var criteria = Criteria.of().eq("title", "match");
+                var page = PageRequest.of(1, 10);
+                var statements = new ArrayList<String>();
+                var priorLogger = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+                jdbi.setSqlLogger(new SqlLogger() {
+                    @Override public void logBeforeExecution(StatementContext context) {
+                        String sql = context.getRenderedSql();
+                        if (sql.contains(table)) statements.add(sql);
+                    }
+                });
+                try {
+                    assertThat(scoped.pageForAction(module, "entry", actionCode, criteria, page).getRecords())
+                            .extracting(DynamicRecord::getId).containsExactly(visibleId);
+                    assertThat(statements).hasSize(2);
+                    assertThat(statements.getFirst()).startsWith("SELECT COUNT(*)");
+                    String previousCandidateQuery = statements.getLast();
+                    assertThat(previousCandidateQuery).contains("LIMIT :limit OFFSET :offset");
+                    statements.clear();
+                    assertThat(scoped.listForAction(module, "entry", actionCode, criteria, page))
+                            .extracting(DynamicRecord::getId).containsExactly(visibleId);
+                    assertThat(statements).containsExactly(previousCandidateQuery);
+                    statements.clear();
+                    assertThatThrownBy(() -> denied.listForAction(module, "entry", actionCode, criteria, page))
+                            .isInstanceOf(PlatformException.class).hasMessage("action denied");
+                    assertThat(statements).isEmpty();
+                } finally {
+                    jdbi.setSqlLogger(priorLogger);
+                }
+            }
         }
     }
 
