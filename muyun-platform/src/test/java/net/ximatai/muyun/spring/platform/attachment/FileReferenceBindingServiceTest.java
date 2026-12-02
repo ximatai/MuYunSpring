@@ -10,6 +10,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.sql.SQLException;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.*;
@@ -42,13 +43,18 @@ class FileReferenceBindingServiceTest {
         when(client.readMetadata("file-1")).thenReturn(metadata(true));
         var service = service();
         service.prepare("test.document", "fileId", "file-1", FileReferenceDefinition.unrestricted());
-        when(ownership.insert(any())).thenThrow(new IllegalStateException(
-                new java.sql.SQLException("duplicate file", "23505")));
+        var statementFailure = new SQLException("statement failed");
+        statementFailure.setNextException(new SQLException("duplicate file", "23505"));
+        var failure = new IllegalStateException(statementFailure);
+        when(ownership.insert(any())).thenThrow(failure);
 
         inTransaction(() -> assertThatThrownBy(() -> service.bind("tenant-1", "test.document", "record-1",
                 "fileId", "file-1", FileReferenceDefinition.unrestricted()))
                 .isInstanceOfSatisfying(net.ximatai.muyun.spring.common.exception.PlatformException.class,
-                        error -> assertThat(error.code()).isEqualTo("FILE_REFERENCE_ALREADY_BOUND")));
+                        error -> {
+                            assertThat(error.code()).isEqualTo("FILE_REFERENCE_ALREADY_BOUND");
+                            assertThat(error.getCause()).isSameAs(failure);
+                        }));
         verify(client, never()).promote(anyString());
     }
 

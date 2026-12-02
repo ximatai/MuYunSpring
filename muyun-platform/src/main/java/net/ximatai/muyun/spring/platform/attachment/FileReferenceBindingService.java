@@ -1,11 +1,13 @@
 package net.ximatai.muyun.spring.platform.attachment;
 
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.spring.dynamic.metadata.FileReferenceDefinition;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.exception.PlatformErrorCodes;
 import net.ximatai.muyun.spring.common.exception.ErrorScope;
-import java.sql.SQLException;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
@@ -62,10 +64,9 @@ public class FileReferenceBindingService {
         try {
             ownership.insert(claim);
         } catch (RuntimeException failure) {
-            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                if (cause instanceof SQLException sql && "23505".equals(sql.getSQLState())) {
-                    throw alreadyBound(moduleAlias, fieldName, claim.getId(), failure);
-                }
+            if (ConstraintViolationClassifier.classify(failure, DBInfo.Type.POSTGRESQL)
+                    .filter(violation -> violation.kind() == ConstraintViolation.Kind.UNIQUE).isPresent()) {
+                throw alreadyBound(moduleAlias, fieldName, claim.getId(), failure);
             }
             throw failure;
         }

@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.ability;
 
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.spring.common.exception.ErrorScope;
@@ -12,7 +15,6 @@ import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
 
 import java.lang.reflect.Field;
-import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -147,13 +149,8 @@ final class TenantUniqueConstraintSupport {
     }
 
     private static boolean isDatabaseUniqueViolation(Throwable failure) {
-        Throwable current = failure;
-        while (current != null) {
-            if (current instanceof SQLException sqlException && "23505".equals(sqlException.getSQLState())) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
+        return ConstraintViolationClassifier.classify(failure, DBInfo.Type.POSTGRESQL)
+                .filter(violation -> violation.kind() == ConstraintViolation.Kind.UNIQUE)
+                .isPresent();
     }
 }

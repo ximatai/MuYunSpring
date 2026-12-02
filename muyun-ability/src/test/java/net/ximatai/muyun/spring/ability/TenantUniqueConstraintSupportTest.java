@@ -19,7 +19,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TenantUniqueConstraintSupportTest {
     @Test
     void insertShouldTranslateDatabaseUniqueViolationToPlatformConflict() {
-        RuntimeException persistenceFailure = new RuntimeException(new SQLException("duplicate code", "23505"));
+        var statementFailure = new SQLException("statement failed");
+        statementFailure.setNextException(new SQLException("duplicate code", "23505"));
+        RuntimeException persistenceFailure = new RuntimeException(statementFailure);
         BaseDao<UniqueRecord, String> dao = new FailingUniqueRecordDao(persistenceFailure, null);
 
         assertUniqueConflict(() -> new UniqueRecordService(dao).insert(new UniqueRecord("hobby-code")), persistenceFailure);
@@ -43,6 +45,19 @@ class TenantUniqueConstraintSupportTest {
 
         assertThat(TenantUniqueConstraintSupport.translatePersistFailure(service, new UniqueRecord("hobby-code"), failure))
                 .isSameAs(failure);
+    }
+
+    @Test
+    void shouldPreserveMixedViolationWithoutLookingUpTenantConflicts() {
+        var statementFailure = new SQLException("duplicate code", "23505");
+        statementFailure.setNextException(new SQLException("foreign key failure", "23503"));
+        var failure = new RuntimeException(statementFailure);
+        var dao = new FailingUniqueRecordDao(null, null);
+        var service = new UniqueRecordService(dao);
+
+        assertThat(TenantUniqueConstraintSupport.translatePersistFailure(service, new UniqueRecord("hobby-code"), failure))
+                .isSameAs(failure);
+        assertThat(dao.queryCount).isZero();
     }
 
     @Test

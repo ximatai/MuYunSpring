@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.platform.attachment;
 
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
@@ -118,8 +121,9 @@ public class FileReferenceUploadService extends AbstractAbilityService<FileRefer
         try {
             claims.insert(claim);
         } catch (RuntimeException failure) {
-            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) throw denied();
+            if (ConstraintViolationClassifier.classify(failure, DBInfo.Type.POSTGRESQL)
+                    .filter(violation -> violation.kind() == ConstraintViolation.Kind.UNIQUE).isPresent()) {
+                throw denied();
             }
             throw failure;
         }

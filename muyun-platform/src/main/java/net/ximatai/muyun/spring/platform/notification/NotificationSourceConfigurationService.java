@@ -5,6 +5,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import net.ximatai.muyun.database.core.exception.ConstraintViolation;
+import net.ximatai.muyun.database.core.exception.ConstraintViolationClassifier;
+import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.spring.ability.CrudAbility;
 import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.OptimisticLockException;
@@ -33,7 +36,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -219,8 +221,9 @@ public class NotificationSourceConfigurationService {
             try {
                 configurations.insert(row);
             } catch (RuntimeException failure) {
-                for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof SQLException sql && "23505".equals(sql.getSQLState())) throw conflict();
+                if (ConstraintViolationClassifier.classify(failure, DBInfo.Type.POSTGRESQL)
+                        .filter(violation -> violation.kind() == ConstraintViolation.Kind.UNIQUE).isPresent()) {
+                    throw conflict();
                 }
                 throw failure;
             }
