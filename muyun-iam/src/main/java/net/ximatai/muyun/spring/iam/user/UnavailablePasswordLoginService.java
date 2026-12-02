@@ -6,12 +6,16 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
+import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.database.core.orm.RuntimeTableGateway;
 import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
+import net.ximatai.muyun.spring.common.schema.PlatformEntityManagers;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -24,10 +28,14 @@ public class UnavailablePasswordLoginService {
     private static final Duration RETENTION = Duration.ofDays(1);
     private final UnavailablePasswordLoginDao dao;
     private final PasswordSecurityPolicyResolver policies;
+    private final RuntimeTableGateway failureTable;
 
-    public UnavailablePasswordLoginService(UnavailablePasswordLoginDao dao, PasswordSecurityPolicyResolver policies) {
+    public UnavailablePasswordLoginService(UnavailablePasswordLoginDao dao, PasswordSecurityPolicyResolver policies,
+                                           IDatabaseOperations<?> operations) {
         this.dao = Objects.requireNonNull(dao);
         this.policies = Objects.requireNonNull(policies);
+        this.failureTable = RuntimeTableGateway.of(operations,
+                PlatformEntityManagers.entityMetaResolver().resolve(UnavailablePasswordLogin.class).asTableMeta());
     }
 
     /** A subsequently provisioned account cannot bypass an already active lock for its login name. */
@@ -83,9 +91,11 @@ public class UnavailablePasswordLoginService {
             throw new PlatformAccessDeniedException("login failure retention requires system scope");
         }
         int deleted = 0;
-        for (var candidate : dao.query(Criteria.of().lt("retainUntil", at), new PageRequest(0, limit))) {
-            PlatformAbilityRuntime.lockMutationPartition(LOCK_SCOPE, candidate.getId());
-            var current = dao.findById(candidate.getId());
+        for (var candidate : failureTable.queryFields(List.of("id"), Criteria.of().lt("retainUntil", at),
+                new PageRequest(0, limit))) {
+            String id = (String) candidate.get("id");
+            PlatformAbilityRuntime.lockMutationPartition(LOCK_SCOPE, id);
+            var current = dao.findById(id);
             if (current != null && current.getRetainUntil().isBefore(at)) {
                 deleted += dao.deleteByIdAndVersion(current.getId(), current.getVersion());
             }

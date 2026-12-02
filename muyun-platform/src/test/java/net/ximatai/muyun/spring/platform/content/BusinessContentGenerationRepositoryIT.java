@@ -12,6 +12,10 @@ import net.ximatai.muyun.spring.common.exception.*;
 import net.ximatai.muyun.spring.platform.ai.*;
 import net.ximatai.muyun.spring.platform.support.PlatformPostgresIntegrationTest;
 import org.junit.jupiter.api.*;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.springframework.beans.factory.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -50,6 +54,7 @@ class BusinessContentGenerationRepositoryIT extends PlatformPostgresIntegrationT
     @Autowired BusinessContentDeletionObserver deletion;
     @Autowired PlatformTransactionManager transactions;
     @Autowired DataSource dataSource;
+    @Autowired Jdbi jdbi;
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
     private final AtomicReference<Instant> now = new AtomicReference<>();
     private final AtomicBoolean identityActive = new AtomicBoolean(true);
@@ -621,10 +626,49 @@ class BusinessContentGenerationRepositoryIT extends PlatformPostgresIntegrationT
             var completedRow = insert(RAW, "zh-CN"); var completed = request(completedRow, false); engine.runOne();
             var pendingRow = insert(RAW, "zh-CN"); var pending = request(pendingRow, false);
             now.updateAndGet(time -> time.plus(Duration.ofDays(31)));
+            var candidateSql = new ArrayList<String>();
+            var previousLogger = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+            jdbi.setSqlLogger(new SqlLogger() {
+                @Override public void logBeforeExecution(StatementContext context) {
+                    candidateSql.add(context.getRenderedSql());
+                }
+            });
+            try {
+                assertThat(jobs.expired(now.get())).containsExactly(completed.reference());
+            } finally {
+                jdbi.setSqlLogger(previousLogger);
+            }
+            assertThat(candidateSql).singleElement().asString()
+                    .startsWith("SELECT \"id\" FROM ")
+                    .contains("\"finished_at\" < :p0", "ORDER BY \"finished_at\" ASC, \"id\" ASC", "LIMIT :limit OFFSET :offset");
             assertThat(engine.purgeExpired()).isEqualTo(1);
             assertThat(jobDao.findById(completed.reference())).isNull();
             assertThat(jobDao.findById(pending.reference())).isNotNull();
             assertThat(maintenance.read(service, location(completedRow), "en").fields().get("description").text()).isEqualTo(EN);
+        }
+    }
+
+    @Test void retentionRechecksFinishedTimeAfterTakingTheBusinessLock() {
+        try (var actor = actor("cn"); var tenant = TenantContext.use("tenant-a")) {
+            var row = insert(RAW, "zh-CN");
+            var completed = request(row, false);
+            assertThat(engine.runOne()).isTrue();
+            now.updateAndGet(time -> time.plus(Duration.ofDays(31)));
+            assertThat(jobs.expired(now.get())).containsExactly(completed.reference());
+            var refreshed = new AtomicBoolean();
+            var competing = new TransactionTemplate(transactions);
+            competing.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            beforeLock = (scope, key) -> {
+                if (scope.equals("platform.business-content") && refreshed.compareAndSet(false, true)) {
+                    competing.executeWithoutResult(status -> new org.springframework.jdbc.core.JdbcTemplate(dataSource)
+                            .update("update platform_business_content_generation set finished_at = ? where id = ?",
+                                    java.sql.Timestamp.from(now.get()), completed.reference()));
+                }
+            };
+
+            assertThat(engine.purgeExpired()).isZero();
+            assertThat(refreshed).isTrue();
+            assertThat(jobDao.findById(completed.reference()).getFinishedAt()).isEqualTo(now.get());
         }
     }
 

@@ -6,6 +6,11 @@ import net.ximatai.muyun.database.core.orm.SimpleEntityManager;
 import net.ximatai.muyun.database.spring.boot.sql.annotation.EnableMuYunRepositories;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
 import net.ximatai.muyun.spring.common.schema.PlatformEntityManagers;
+import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,6 +18,9 @@ import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -21,13 +29,16 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
+import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -78,16 +89,21 @@ class PasswordSecurityPolicyRepositoryIT {
 
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
     @Autowired DataSource source;
+    @Autowired IDatabaseOperations<?> operations;
+    @Autowired Jdbi jdbi;
+    private Consumer<String> beforeMutationLock;
 
     @org.junit.jupiter.api.BeforeEach
     void installMutationTransactions() {
-        var jdbc = new org.springframework.jdbc.core.JdbcTemplate(source);
+        beforeMutationLock = key -> { };
+        var jdbc = new JdbcTemplate(source);
         net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureMutationTransactionOperator(
                 new net.ximatai.muyun.spring.ability.MutationTransactionOperator() {
                     public <T> T execute(java.util.function.Supplier<T> work) {
                         return new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> work.get());
                     }
                     public void lock(String scope, String key) {
+                        beforeMutationLock.accept(key);
                         jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?, 0))", Object.class, scope + key);
                     }
                 });
@@ -163,13 +179,54 @@ class PasswordSecurityPolicyRepositoryIT {
     }
 
     @Test
+    void unavailableLoginRetentionProjectsIdsAndRechecksExpiryUnderTheLock() {
+        Instant at = Instant.parse("2026-11-12T00:00:00Z");
+        Instant cutoff = at.plusSeconds(86401);
+        String refreshedId = UnavailablePasswordLoginService.key("tenant-a", "refreshed");
+        String expiredId = UnavailablePasswordLoginService.key("tenant-b", "expired");
+        try (var ignored = TenantContext.system("unavailable-login-retention-it")) {
+            unavailableLogins.recordFailure("tenant-a", "refreshed", at);
+            unavailableLogins.recordFailure("tenant-b", "expired", at);
+
+            var competing = new TransactionTemplate(transactions);
+            competing.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            beforeMutationLock = key -> {
+                if (refreshedId.equals(key)) {
+                    competing.executeWithoutResult(status -> new JdbcTemplate(source).update(
+                            "update iam_unavailable_password_login set retain_until = ? where id = ?",
+                            Timestamp.from(cutoff.plusSeconds(60)), refreshedId));
+                }
+            };
+
+            var sql = new ArrayList<String>();
+            var previousLogger = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+            jdbi.setSqlLogger(new SqlLogger() {
+                @Override
+                public void logBeforeExecution(StatementContext context) {
+                    sql.add(context.getRenderedSql());
+                }
+            });
+            try {
+                assertThat(unavailableLogins.purgeExpired(cutoff, 2)).isEqualTo(1);
+            } finally {
+                jdbi.setSqlLogger(previousLogger);
+            }
+
+            assertThat(sql.getFirst()).startsWith("SELECT \"id\" FROM ")
+                    .contains("iam_unavailable_password_login", "\"retain_until\" < :p0", "LIMIT :limit OFFSET :offset");
+            assertThat(unavailableDao.findById(expiredId)).isNull();
+            assertThat(unavailableDao.findById(refreshedId).getRetainUntil()).isEqualTo(cutoff.plusSeconds(60));
+        }
+    }
+
+    @Test
     void unavailableNamesFollowCustomAndDisabledPoliciesWithoutClearingActiveLocks() {
         Instant at = Instant.parse("2026-11-12T00:00:00Z");
         var custom = new UnavailablePasswordLoginService(unavailableDao,
                 net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory.defaultResolver(
-                        LoginLockoutPolicy.of(2, java.time.Duration.ofSeconds(60))));
+                        LoginLockoutPolicy.of(2, java.time.Duration.ofSeconds(60))), operations);
         var disabled = new UnavailablePasswordLoginService(unavailableDao,
-                net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory.defaultResolver(LoginLockoutPolicy.of(0, null)));
+                net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory.defaultResolver(LoginLockoutPolicy.of(0, null)), operations);
         var transaction = new org.springframework.transaction.support.TransactionTemplate(transactions);
         try (var ignored = net.ximatai.muyun.spring.common.tenant.TenantContext.system("custom-unavailable-login-it")) {
             assertThat(transaction.execute(status -> custom.recordFailure("tenant-custom", "missing", at)).remainingAttempts()).isEqualTo(1);
@@ -327,9 +384,9 @@ class PasswordSecurityPolicyRepositoryIT {
     @EnableMuYunRepositories(basePackageClasses = PasswordSecurityPolicyDao.class)
     static class Application {
         @Bean
-        UnavailablePasswordLoginService unavailableLogins(UnavailablePasswordLoginDao dao) {
+        UnavailablePasswordLoginService unavailableLogins(UnavailablePasswordLoginDao dao, IDatabaseOperations<?> operations) {
             return new UnavailablePasswordLoginService(dao,
-                    net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory.defaultResolver());
+                    net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory.defaultResolver(), operations);
         }
 
         @Bean
