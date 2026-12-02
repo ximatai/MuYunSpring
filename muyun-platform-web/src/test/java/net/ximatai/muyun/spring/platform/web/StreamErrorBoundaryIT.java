@@ -127,7 +127,7 @@ class StreamErrorBoundaryIT {
         var response = get("/stream", "text/event-stream, application/json");
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/event-stream");
-        assertThat(response.body()).contains("event:complete", "data:done");
+        assertThat(response.body()).matches("event: ?complete\\r?\\ndata: ?done\\r?\\n\\r?\\n");
     }
 
     private HttpResponse<String> get(String path, String accept) throws Exception {
