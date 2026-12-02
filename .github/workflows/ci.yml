@@ -136,6 +136,14 @@ jobs:
         if: needs.changes.outputs.backend != 'true'
         run: echo "No backend changes detected."
 
+      - name: Upload Maven publication size report
+        if: needs.changes.outputs.backend == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: maven-publication-size-attempt-${{ github.run_attempt }}
+          path: build/maven-publication-report.json
+          if-no-files-found: error
+
       - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@v7
