@@ -363,7 +363,7 @@ describe('LoginView', () => {
       const wrapper = mount(LoginView, {
         props: {
           authClient: authClient(),
-          loginContextClient: loginContextClient(undefined, [
+          loginContextClient: loginContextClient({ title: '租户 A', subtitle: '租户专属工作台' }, [
             { providerId: 'welink', title: 'WeLink', providerType: 'welink' },
           ]),
           externalLoginClient: client,
@@ -388,6 +388,9 @@ describe('LoginView', () => {
       await flushPromises();
       expect(wrapper.find('.qr-close').exists()).toBe(true);
       expect(wrapper.text()).toContain('WeLink 扫码登录');
+      expect(wrapper.find('.login-brand').text()).not.toContain('MuYun Platform');
+      expect(wrapper.get('h1').text()).toBe('租户 A');
+      expect(wrapper.get('.login-subtitle').text()).toBe('租户专属工作台');
       expect(document.activeElement).toBe(wrapper.get('.login-scan-title').element);
       expect(wrapper.find('input[autocomplete="username"]').exists()).toBe(false);
       expect(wrapper.find('input[autocomplete="current-password"]').exists()).toBe(false);
@@ -403,6 +406,7 @@ describe('LoginView', () => {
         return;
       }
       await wrapper.get('.qr-close').trigger('click');
+      expect(wrapper.find('.login-brand').text()).not.toContain('MuYun Platform');
       expect(window.sessionStorage.getItem('muyun.externalLogin.pending')).toBeNull();
       expect(wrapper.find('input[autocomplete="username"]').exists()).toBe(true);
       expect(document.activeElement).toBe(wrapper.get('input[autocomplete="username"]').element);
@@ -536,6 +540,23 @@ describe('LoginView', () => {
     });
 
     expect((wrapper.find('input[autocomplete="username"]').element as HTMLInputElement).value).toBe('xcmg');
+    expect(wrapper.find('.login-brand').text()).toContain('MuYun Platform');
+  });
+
+  it('omits the platform brand on a tenant login without a logo', async () => {
+    window.history.replaceState({}, '', '/?_muyunTenantId=tenant-a');
+    const wrapper = mount(LoginView, {
+      props: {
+        authClient: authClient(),
+        loginContextClient: loginContextClient({ title: '租户 A', subtitle: '租户专属工作台' }),
+      },
+    });
+
+    expect(wrapper.find('.login-brand').text()).not.toContain('MuYun Platform');
+    await flushPromises();
+    expect(wrapper.find('h1').text()).toBe('租户 A');
+    expect(wrapper.find('.login-subtitle').text()).toBe('租户专属工作台');
+    expect(wrapper.find('.login-brand').text()).not.toContain('MuYun Platform');
   });
 
   it('uses locked tenant branding from the platform login context', async () => {

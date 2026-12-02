@@ -261,7 +261,7 @@ async function submitPasswordChange() {
         <div class="login-brand">
           <img v-if="tenantBranding?.lightLogo" class="login-logo" :src="tenantBranding.lightLogo" alt="" />
           <div v-if="showLoginTitleArea">
-            <p v-if="!tenantBranding?.lightLogo">MuYun Platform</p>
+            <p v-if="!tenantLocked">MuYun Platform</p>
             <h1>{{ loginTitle }}</h1>
             <p v-if="loginSubtitle" class="login-subtitle">{{ loginSubtitle }}</p>
           </div>
