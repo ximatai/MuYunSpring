@@ -128,8 +128,11 @@ public class DynamicRecordDao implements BaseDao<DynamicRecord, String> {
         return tableGateway.deleteWhere(where);
     }
 
+    /** Checks whether the ID is occupied by a physical record. */
     public boolean existsById(String id) {
-        return findById(id) != null;
+        Criteria criteria = idCriteria(id);
+        validateQueryable(criteria);
+        return tableGateway.exists(criteria);
     }
 
     /** Executes a metadata-checked aggregate over this entity's physical table. */
@@ -181,7 +184,11 @@ public class DynamicRecordDao implements BaseDao<DynamicRecord, String> {
     }
 
     private DynamicRecord loadById(String id) {
-        return query(Criteria.of().eq(StandardEntitySchema.ID_FIELD, id), new PageRequest(0, 1)).stream().findFirst().orElse(null);
+        return query(idCriteria(id), new PageRequest(0, 1)).stream().findFirst().orElse(null);
+    }
+
+    private Criteria idCriteria(String id) {
+        return Criteria.of().eq(StandardEntitySchema.ID_FIELD, id);
     }
 
     private void validateQueryable(Criteria criteria, Sort... sorts) {

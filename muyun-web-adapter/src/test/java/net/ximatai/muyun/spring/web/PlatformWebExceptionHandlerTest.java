@@ -16,6 +16,8 @@ import net.ximatai.muyun.spring.common.web.RequestTraceContext;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
@@ -386,7 +388,11 @@ class PlatformWebExceptionHandlerTest {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.message").value("字段为必填，请补充后重试"))
                 .andExpect(jsonPath("$.actionMessage.code").value(PlatformErrorCodes.VALIDATION_FAILED))
-                .andExpect(jsonPath("$.actionMessage.type").value("WARNING"));
+                .andExpect(jsonPath("$.actionMessage.type").value("WARNING"))
+                .andExpect(jsonPath("$.textSource.sourceId").value("platform.validation.database.required"))
+                .andExpect(jsonPath("$.targets[0].fieldName").value("required_field"))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                        .doesNotContain("private table", "private SQL detail"));
     }
 
     @Test
@@ -396,10 +402,23 @@ class PlatformWebExceptionHandlerTest {
                 .andExpect(jsonPath("$.code").value(PlatformErrorCodes.CONFLICT_UNIQUE))
                 .andExpect(jsonPath("$.status").value(409))
                 .andExpect(jsonPath("$.message").value("标识或唯一值已被使用，请修改后重新保存"))
-                .andExpect(jsonPath("$.actionMessage.type").value("WARNING"));
+                .andExpect(jsonPath("$.actionMessage.type").value("WARNING"))
+                .andExpect(jsonPath("$.textSource.sourceId").value("platform.validation.database.unique"))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                        .doesNotContain("private constraint and conflicting values"));
         mvc(new DemoController()).perform(get("/demo/database-unavailable"))
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value(PlatformErrorCodes.INTERNAL_ERROR));
+    }
+
+    @Test
+    void shouldReturnGenericErrorForConflictingDatabaseViolations() throws Exception {
+        mvc(new DemoController()).perform(get("/demo/database-conflicting-violations"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(PlatformErrorCodes.INTERNAL_ERROR))
+                .andExpect(jsonPath("$.textSource.sourceId").value("platform.error.internal"))
+                .andExpect(result -> assertThat(result.getResponse().getContentAsString())
+                        .doesNotContain("private unique detail", "private not-null detail"));
     }
 
     private MockMvc mvc(Object controller) {
@@ -503,14 +522,23 @@ class PlatformWebExceptionHandlerTest {
 
         @GetMapping("/demo/database-not-null")
         String databaseNotNull() {
-            throw new IllegalStateException("persistence failed",
-                    new SQLException("driver detail must not reach the client", "23502"));
+            var serverError = new ServerErrorMessage(
+                    "SERROR\0C23502\0Mprivate table\0Dprivate SQL detail\0crequired_field\0\0");
+            throw new IllegalStateException("persistence failed", new PSQLException(serverError));
         }
 
         @GetMapping("/demo/database-unique")
         String databaseUnique() {
-            throw new IllegalStateException("persistence failed",
-                    new SQLException("private constraint and conflicting values", "23505"));
+            SQLException batch = new SQLException("batch failed");
+            batch.setNextException(new SQLException("private constraint and conflicting values", "23505"));
+            throw new IllegalStateException("persistence failed", batch);
+        }
+
+        @GetMapping("/demo/database-conflicting-violations")
+        String databaseConflictingViolations() {
+            var first = new SQLException("private unique detail", "23505");
+            first.setNextException(new SQLException("private not-null detail", "23502"));
+            throw new IllegalStateException("persistence failed", first);
         }
 
         @GetMapping("/demo/database-unavailable")

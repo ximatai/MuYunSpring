@@ -1160,6 +1160,7 @@ class DynamicSchemaServiceIT {
         String tenant = "projection-" + java.util.UUID.randomUUID();
         String activeId;
         String deletedId;
+        String otherTenantId;
         try (var ignored = TenantContext.use(tenant)) {
             activeId = service.create(moduleAlias, "entry", service.newRecord(moduleAlias, "entry")
                     .setValue("title", "Visible"));
@@ -1169,10 +1170,15 @@ class DynamicSchemaServiceIT {
             assertThat(service.selectIgnoreSoftDelete(moduleAlias, "entry", deletedId).getDeleted()).isTrue();
         }
         try (var ignored = TenantContext.use(tenant + "-other")) {
-            service.create(moduleAlias, "entry", service.newRecord(moduleAlias, "entry")
+            otherTenantId = service.create(moduleAlias, "entry", service.newRecord(moduleAlias, "entry")
                     .setValue("title", "Other tenant"));
         }
         try (var ignored = TenantContext.use(tenant)) {
+            assertThat(dao.existsById(activeId)).isTrue();
+            assertThat(dao.existsById(deletedId)).isTrue();
+            assertThat(dao.existsById(otherTenantId)).isTrue();
+            assertThat(dao.existsById(java.util.UUID.randomUUID().toString())).isFalse();
+
             // Projection adapters execute their own SQL; this callback must carry the same
             // effective scope as the ordinary entity query, including its count query.
             var page = service.withQueryReadScope(moduleAlias, Criteria.of(),
