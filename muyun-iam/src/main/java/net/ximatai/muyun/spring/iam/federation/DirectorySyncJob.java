@@ -302,7 +302,9 @@ public class DirectorySyncJob implements JobHandler {
                                         ? reviewedInitializationOutcome(run, approvedPreviewId, seen.getExternalUserId()) : null;
                                 if (reviewed == null || reviewed == DirectorySyncWriter.PersonOutcome.CREATED
                                         || reviewed == DirectorySyncWriter.PersonOutcome.REUSED) {
-                                    if (!cursor.incompleteObservations) {
+                                    boolean confirmedInactive = !initializing && "SYNC".equals(run.getMode())
+                                            && ("disabled".equals(resolved.status()) || "departed".equals(resolved.status()));
+                                    if (!cursor.incompleteObservations || confirmedInactive) {
                                         var outcome = writer.importedPerson(run, scope, provider, resolved, imported, reviewed);
                                         if (previewingInitialization) {
                                             seen.setInitializationOutcome(outcome.name());

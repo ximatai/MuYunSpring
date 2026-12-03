@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { actionResultData, withHttpHeaders } from '@muyun/web-core';
+import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import { useCurrentUserContext } from '../currentUserContext';
 import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
@@ -20,6 +20,7 @@ type Source = {
   initialized: boolean;
   scopeId?: string;
   jobId?: string;
+  completedJobId?: string;
   imported?: boolean;
   discardable?: boolean;
   selection?: { position?: string; role?: string };
@@ -63,6 +64,9 @@ type People = {
 type Group = { node: UiTreeNode; filter: Filter; total: number };
 
 const props = defineProps<{ context: ModulePageDrawerContext }>();
+const { t } = useLanguageContext();
+const text = (key: string, args?: Record<string, unknown>) =>
+  t('platform.imported-personnel.' + key, undefined, args);
 const currentUser = useCurrentUserContext();
 const tenantId = String(props.context.record?.id ?? '');
 const http = withHttpHeaders(props.context.module.http, { 'X-MuYun-Tenant-Id': tenantId });
@@ -283,31 +287,14 @@ async function confirm() {
   if (!approval.value || !source.value?.policyId) return;
   formalJob.value = await policyAction<string>(source.value.policyId, 'confirmScope', approval.value, true);
 }
-const outcomeTitles: Record<string, string> = {
-  CREATED: '预计新增',
-  REUSED: '复用账号',
-  SKIPPED: '跳过',
-  CONFLICT: '冲突',
-};
-const reasons: Record<string, string> = {
-  OTHER_BINDING: '已有其他来源的身份绑定',
-  MANUAL_PRIMARY: '已有手工主岗',
-  ACCOUNT_CONFLICT: '本地账号、工号或绑定状态冲突',
-  NOT_ACTIVE: '来源人员未处于在职状态',
-  DIRECT_UNASSIGNED: '机构直属，未指定接收部门',
-  PRIMARY_UNKNOWN: '来源未提供主部门',
-  PRIMARY_NOT_IMPORTED: '主部门未导入，暂缓开户',
-  PLACEMENT_UNAVAILABLE: '归属或开户条件不可用',
-  SAME_SOURCE_BINDING: '同来源已有有效同步绑定',
-  DIRECT_ASSIGNED: '按机构设置分配直属人员',
-  IMPORTED_PRIMARY: '按已确认的主部门映射',
-};
+const outcomeLabel = (outcome: string) => text('outcome.' + outcome);
+const reasonLabel = (reason: string) => text('reason.' + reason);
 const placementById = computed(
   () => new Map(people.value?.targets.map((target) => [target.externalId, target])),
 );
 const directoryById = computed(() => new Map(people.value?.sourceDepartments.map((row) => [row.id, row])));
 function sourcePath(id?: string) {
-  if (!id) return '未提供主部门';
+  if (!id) return text('no-primary');
   const titles: string[] = [];
   const seen = new Set<string>();
   for (
@@ -378,23 +365,29 @@ const groups = computed(() => {
   const assignedNodes = direct('DIRECT_ASSIGNED');
   const otherReasons = ['PRIMARY_UNKNOWN', 'NOT_ACTIVE', 'PLACEMENT_UNAVAILABLE'].flatMap((reason) => {
     const total = count((row) => row.reason === reason);
-    return total ? [add(reason, reasons[reason]!, { reason }, total)] : [];
+    return total ? [add(reason, reasonLabel(reason), { reason }, total)] : [];
   });
   const hold = add(
     'hold',
-    '待处理',
+    text('unplaced'),
     { outcome: 'UNPLACED' },
     totals.value.PENDING + totals.value.SKIPPED + totals.value.CONFLICT,
     [
-      add('pending', '机构直属待分配', { reason: 'DIRECT_UNASSIGNED' }, totals.value.PENDING, pendingNodes),
+      add(
+        'pending',
+        text('direct-unassigned'),
+        { reason: 'DIRECT_UNASSIGNED' },
+        totals.value.PENDING,
+        pendingNodes,
+      ),
       add(
         'missing',
-        '部门未导入',
+        text('missing-department'),
         { reason: 'PRIMARY_NOT_IMPORTED' },
         count((row) => row.reason === 'PRIMARY_NOT_IMPORTED'),
         missingNodes,
       ),
-      add('conflict', '账号或任职冲突', { outcome: 'CONFLICT' }, totals.value.CONFLICT),
+      add('conflict', text('conflict'), { outcome: 'CONFLICT' }, totals.value.CONFLICT),
       ...otherReasons,
     ],
   );
@@ -453,17 +446,25 @@ const groups = computed(() => {
   const nodes = [
     add(
       'all',
-      '全部人员',
+      text('all-people'),
       {},
       count(() => true),
     ),
     hold,
     ...(assignedTotal
-      ? [add('assigned', '已分配直属员工', { reason: 'DIRECT_ASSIGNED' }, assignedTotal, assignedNodes)]
+      ? [
+          add(
+            'assigned',
+            text('direct-assigned'),
+            { reason: 'DIRECT_ASSIGNED' },
+            assignedTotal,
+            assignedNodes,
+          ),
+        ]
       : []),
     add(
       'placed',
-      '已匹配归属',
+      text('placed'),
       { outcome: 'PLACED' },
       totals.value.CREATED + totals.value.REUSED,
       (children.get('placed') ?? []).map((key) => place(key).node),
@@ -477,7 +478,7 @@ const groups = computed(() => {
   <div class="imported-personnel" :aria-busy="busy">
     <div class="workspace">
       <section class="settings">
-        <h3>人员归属</h3>
+        <h3>{{ text('placement') }}</h3>
         <div v-if="people" class="tree">
           <UiTree
             v-model:expanded-keys="expanded"
@@ -487,7 +488,7 @@ const groups = computed(() => {
           />
         </div>
         <div v-else class="fields">
-          <label for="imported-source">外部身份源</label>
+          <label for="imported-source">{{ text('source') }}</label>
           <UiSelect
             id="imported-source"
             :value="providerId"
@@ -496,7 +497,7 @@ const groups = computed(() => {
             :allow-clear="false"
             @update:value="run(() => loadProvider(String($event)))"
           />
-          <label for="imported-root">已授权目录范围</label>
+          <label for="imported-root">{{ text('approved-root') }}</label>
           <UiSelect
             id="imported-root"
             :value="rootId"
@@ -507,7 +508,7 @@ const groups = computed(() => {
           />
         </div>
         <div v-if="options?.targets.length && !source?.scopeId" class="fields">
-          <label for="imported-position">默认岗位</label>
+          <label for="imported-position">{{ text('default-position') }}</label>
           <ReferencePicker
             id="imported-position"
             :provider="positions"
@@ -515,7 +516,7 @@ const groups = computed(() => {
             :disabled="busy"
             @update:value="position = typeof $event === 'string' ? $event : undefined"
           />
-          <label for="imported-role">普通任职角色</label>
+          <label for="imported-role">{{ text('employment-role') }}</label>
           <ReferencePicker
             id="imported-role"
             :provider="roles"
@@ -526,27 +527,30 @@ const groups = computed(() => {
         </div>
       </section>
       <section class="review">
-        <h3>开户预览</h3>
-        <p v-if="receipt" role="status">正式开户作业已受理，请查看作业结果。</p>
+        <h3>{{ text('preview') }}</h3>
+        <p v-if="receipt" role="status">{{ text('job-submitted') }}</p>
         <template v-else-if="people">
           <p v-if="source?.selection?.position || source?.selection?.role" class="plan-settings">
             {{ source.selection.position }} · {{ source.selection.role }}
           </p>
           <dl class="metrics">
             <div v-for="(total, key) in totals" :key="key">
-              <dt>{{ key === 'PENDING' ? '待补归属' : outcomeTitles[key] }}</dt>
+              <dt>{{ outcomeLabel(key) }}</dt>
               <dd>{{ total }}</dd>
             </div>
           </dl>
           <div class="list-tools">
-            <strong
-              >{{ groups.get(selected)?.node.title }} · {{ people.total }} /
-              {{ groups.get(selected)?.total }} 人</strong
-            >
+            <strong>{{
+              text('group-count', {
+                group: groups.get(selected)?.node.title,
+                matched: people.total,
+                total: groups.get(selected)?.total,
+              })
+            }}</strong>
             <UiInput
               v-model:value="keyword"
-              aria-label="搜索员工"
-              placeholder="按姓名或员工编号查询"
+              :aria-label="text('search-people')"
+              :placeholder="text('search-placeholder')"
               :disabled="busy"
               allow-clear
               @keydown.enter.prevent="
@@ -564,16 +568,16 @@ const groups = computed(() => {
                   return readPeople();
                 })
               "
-              >搜索</UiButton
+              >{{ text('search') }}</UiButton
             >
           </div>
-          <div class="results" role="region" aria-label="开户预览明细" tabindex="0">
+          <div class="results" role="region" :aria-label="text('preview-details')" tabindex="0">
             <table>
               <thead>
                 <tr>
-                  <th>员工 / WeLink 归属</th>
-                  <th>开户后归属</th>
-                  <th>预览结果</th>
+                  <th>{{ text('source-column') }}</th>
+                  <th>{{ text('placement-column') }}</th>
+                  <th>{{ text('outcome-column') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -594,25 +598,25 @@ const groups = computed(() => {
                       )"
                       :key="membership"
                     >
-                      {{ placed(person) ? '兼岗' : '兼岗来源' }} ·
+                      {{ text(placed(person) ? 'secondary' : 'secondary-source') }} ·
                       {{ targetTitle(placementById.get(membership)) }}
                     </small>
                   </td>
                   <td>
                     <strong>{{
-                      person.reason === 'DIRECT_UNASSIGNED' ? '待补归属' : outcomeTitles[person.outcome]
+                      outcomeLabel(person.reason === 'DIRECT_UNASSIGNED' ? 'PENDING' : person.outcome)
                     }}</strong>
-                    <small>{{ reasons[person.reason] }}</small>
+                    <small>{{ reasonLabel(person.reason) }}</small>
                   </td>
                 </tr>
                 <tr v-if="!people.records.length">
-                  <td colspan="3">当前范围没有匹配的人员。</td>
+                  <td colspan="3">{{ text('no-people') }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div class="pager">
-            <span>第 {{ page }} / {{ Math.max(1, Math.ceil(people.total / 25)) }} 页</span>
+            <span>{{ text('page', { page, total: Math.max(1, Math.ceil(people.total / 25)) }) }}</span>
             <UiButton
               size="small"
               :disabled="busy || page <= 1"
@@ -622,7 +626,7 @@ const groups = computed(() => {
                   return readPeople();
                 })
               "
-              >上一页</UiButton
+              >{{ text('previous-page') }}</UiButton
             >
             <UiButton
               size="small"
@@ -633,23 +637,23 @@ const groups = computed(() => {
                   return readPeople();
                 })
               "
-              >下一页</UiButton
+              >{{ text('next-page') }}</UiButton
             >
           </div>
         </template>
-        <p v-else-if="source?.scopeId && !source.imported">此身份源已有待处理的外部身份初始化方案。</p>
-        <p v-else-if="source?.scopeId">请在预览作业完成后刷新，核对人数和归属。</p>
-        <p v-else-if="source?.initialized && !source.imported">
-          此身份源已有生效的人员同步范围。可在租户身份策略中查看作业。
-        </p>
+        <p v-else-if="source?.scopeId && !source.imported">{{ text('other-draft') }}</p>
+        <p v-else-if="source?.scopeId">{{ text('awaiting-preview') }}</p>
+        <p v-else-if="source?.initialized && !source.imported">{{ text('other-active-scope') }}</p>
         <template v-else-if="options?.targets.length">
-          <p>已匹配的人员沿用上一步导入的组织与部门。留空的直属人员暂缓开户。</p>
+          <p>{{ text('receiving-help') }}</p>
           <div v-for="organization in directOrganizations" :key="organization.id" class="receiving">
-            <label :for="'receive-' + organization.id">{{ organization.title }} · 直属员工接收部门</label>
+            <label :for="'receive-' + organization.id">{{
+              text('receiving-department', { organization: organization.title })
+            }}</label>
             <UiSelect
               :id="'receive-' + organization.id"
               :value="receiving[organization.id]"
-              placeholder="暂缓开户"
+              :placeholder="text('defer-provisioning')"
               :disabled="busy"
               :options="
                 options.receivingDepartments
@@ -664,25 +668,31 @@ const groups = computed(() => {
             />
           </div>
         </template>
-        <p v-else-if="options">此目录范围没有已导入的组织映射。</p>
-        <p v-else>选择已导入组织的身份源和授权目录范围。</p>
+        <p v-else-if="options">{{ text('no-mappings') }}</p>
+        <p v-else>{{ text('select-source-and-root') }}</p>
       </section>
     </div>
     <DrawerOperationBar>
-      <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)"
-        >查看预览作业</UiButton
+      <UiButton
+        v-if="source?.completedJobId && !receipt"
+        :disabled="busy"
+        @click="jobBrowser?.openSummary(source.completedJobId)"
+        >{{ text('view-last-job') }}</UiButton
       >
+      <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)">{{
+        text('view-preview-job')
+      }}</UiButton>
       <UiButton
         v-if="source?.scopeId && source.imported && (!receipt || source.discardable)"
         :disabled="busy"
         @click="run(cancelPreview)"
-        >返回配置</UiButton
+        >{{ text('back-to-settings') }}</UiButton
       >
       <UiButton
         v-if="source?.scopeId && source.imported && !approval && !receipt"
         :loading="busy"
         @click="run(refresh)"
-        >刷新预览</UiButton
+        >{{ text('refresh-preview') }}</UiButton
       >
       <UiButton
         v-if="
@@ -692,7 +702,7 @@ const groups = computed(() => {
         :disabled="!position || !role"
         :loading="busy"
         @click="run(start)"
-        >生成开户预览</UiButton
+        >{{ text('start-preview') }}</UiButton
       >
       <UiButton
         v-if="approval && people && !receipt"
@@ -700,12 +710,14 @@ const groups = computed(() => {
         :loading="busy"
         :disabled="totals.CREATED + totals.REUSED === 0"
         @click="run(confirm)"
-        >确认开户</UiButton
+        >{{ text('confirm-provisioning') }}</UiButton
       >
-      <UiButton v-if="receipt" type="primary" @click="jobBrowser?.openSummary(receipt)"
-        >查看开户作业</UiButton
-      >
-      <UiButton v-if="receipt" :disabled="busy" @click="run(refreshStatus)">刷新状态</UiButton>
+      <UiButton v-if="receipt" type="primary" @click="jobBrowser?.openSummary(receipt)">{{
+        text('view-job')
+      }}</UiButton>
+      <UiButton v-if="receipt" :disabled="busy" @click="run(refreshStatus)">{{
+        text('refresh-status')
+      }}</UiButton>
     </DrawerOperationBar>
     <DirectoryJobBrowser ref="jobBrowser" :http="http" show-record-fields />
   </div>

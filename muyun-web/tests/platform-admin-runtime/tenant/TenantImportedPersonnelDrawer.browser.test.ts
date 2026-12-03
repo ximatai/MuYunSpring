@@ -1,8 +1,13 @@
 import { mount } from '@vue/test-utils';
-import { h } from 'vue';
+import { h, ref } from 'vue';
 import { expect, it } from 'vitest';
 import { page } from 'vitest/browser';
-import type { HttpClient, HttpRequestOptions } from '@muyun/web-core';
+import {
+  createLanguageContext,
+  provideLanguageContext,
+  type HttpClient,
+  type HttpRequestOptions,
+} from '@muyun/web-core';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { UiSidePanelHost, UiThemeProvider } from '@muyun/vue-ui-antdv';
 import TenantImportedPersonnelDrawer from '@/platform-admin-runtime/tenant/TenantImportedPersonnelDrawer.vue';
@@ -12,6 +17,10 @@ import '@muyun/vue-ui-antdv/styles.css';
 it('loads the reviewed personnel plan, filters assigned and unresolved people, and confirms that same plan', async () => {
   await page.viewport(1100, 760);
   const calls: HttpRequestOptions[] = [];
+  const language = createLanguageContext({ languageTag: 'en' });
+  const drawerSession = ref(0);
+  let completed = false;
+  let revision = false;
   const targets = [
     {
       externalId: 'direct',
@@ -76,11 +85,18 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
       if (action === 'state')
         return {
           policyId: 'policy',
-          scopeId: 'scope',
+          scopeId: completed ? (revision ? 'revision' : undefined) : 'scope',
           imported: true,
+          initialized: completed,
+          completedJobId: completed ? 'formal-job' : undefined,
           departments: [{ id: 'root', title: '来源事业部' }],
+          importedRequest: completed
+            ? { departmentId: 'root', positionId: 'position', roleId: 'role', receivingDepartments: {} }
+            : undefined,
         } as never;
-      if (action === 'scopeImpact') return { scopeId: 'scope', runId: 'reviewed' } as never;
+      if (action === 'scopeImpact')
+        return { scopeId: revision ? 'revision' : 'scope', runId: 'reviewed' } as never;
+      if (action === 'imported-options') return { targets, receivingDepartments: [] } as never;
       if (action === 'imported-people') {
         const query = options.body as { reason?: string; outcome?: string; page: number };
         const [records, total] =
@@ -133,14 +149,30 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
   } as unknown as ModulePageDrawerContext;
   const wrapper = mount(
     {
-      render: () =>
-        h(UiThemeProvider, {}, () =>
-          h(UiSidePanelHost, { style: 'height: 100vh' }, () => h(TenantImportedPersonnelDrawer, { context })),
-        ),
+      setup() {
+        provideLanguageContext(language);
+        return () =>
+          h(UiThemeProvider, {}, () =>
+            h(UiSidePanelHost, { key: drawerSession.value, style: 'height: 100vh' }, () =>
+              h(TenantImportedPersonnelDrawer, { context }),
+            ),
+          );
+      },
     },
     { attachTo: document.body },
   );
   try {
+    await expect
+      .element(
+        page.getByRole('region', { name: 'Provisioning preview details' }).getByText('Preview outcome'),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByText('Primary department not imported. Provisioning deferred.'))
+      .toBeVisible();
+    await expect.element(page.getByText('Needs review', { exact: true })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: 'Confirm provisioning' })).toBeVisible();
+    language.setLanguage('zh-CN');
     await expect.element(page.getByText('同源账号', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '下一页' }).click();
     await expect.element(page.getByText('第 2 / 2 页', { exact: true })).toBeVisible();
@@ -158,7 +190,10 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     expect(
       calls.filter((call) => call.path.endsWith('/imported-people')).map((call) => call.body),
     ).toContainEqual(expect.objectContaining({ outcome: 'UNPLACED', page: 1, size: 25 }));
-    await page.getByRole('button', { name: '查看开户作业' }).click();
+    completed = true;
+    await page.getByRole('button', { name: '刷新状态' }).click();
+    await expect.element(page.getByRole('button', { name: '生成开户预览' })).toBeVisible();
+    await page.getByRole('button', { name: '查看最近开户作业' }).click();
     await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
     await expect.element(page.getByText('0 人', { exact: true })).toBeVisible();
     await expect.element(page.getByText('25 人', { exact: true })).toBeVisible();
@@ -170,6 +205,15 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     await page.getByRole('button', { name: '打开作业管理详情' }).click();
     await expect.element(page.getByRole('heading', { name: '开户结果' })).not.toBeInTheDocument();
     await expect.element(page.getByText('DIRECTORY_COMPLETED', { exact: true })).toBeVisible();
+
+    revision = true;
+    drawerSession.value++;
+    await expect.element(page.getByRole('button', { name: '确认开户' })).toBeVisible();
+    await page.getByRole('button', { name: '查看最近开户作业' }).click();
+    await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
+    expect(calls.filter((call) => call.path.endsWith('/imported-people')).at(-1)?.body).toEqual(
+      expect.objectContaining({ scopeId: 'revision' }),
+    );
   } finally {
     wrapper.unmount();
   }

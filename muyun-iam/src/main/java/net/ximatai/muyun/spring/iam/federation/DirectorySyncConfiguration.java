@@ -612,9 +612,21 @@ public class DirectorySyncConfiguration {
     /** Missing detection is safe only for the active, fully confirmed revision. */
     boolean canFinalize(DirectorySyncScope scope) {
         var policy = storePolicy(scope);
-        return policy != null && Boolean.TRUE.equals(policy.getEnabled())
-                && Objects.equals(policy.getSyncScopeId(), scope.getId())
-                && policy.getPendingSyncScopeId() == null;
+        if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())
+                || !Objects.equals(policy.getSyncScopeId(), scope.getId())) return false;
+        if (policy.getPendingSyncScopeId() == null) return true;
+        // An imported revision keeps the observed population when it keeps the same granted directory.
+        var pending = pendingInitialization(policy);
+        return scope.getImportedPlacements() != null && pending != null && pending.getImportedPlacements() != null
+                && !Boolean.TRUE.equals(pending.getDeleted())
+                && Objects.equals(pending.getBaseScopeId(), scope.getId())
+                && Objects.equals(pending.getPolicyId(), scope.getPolicyId())
+                && Objects.equals(pending.getTenantId(), scope.getTenantId())
+                && Objects.equals(pending.getProviderId(), scope.getProviderId())
+                && roots(scope.getRoots()).getFirst().externalDepartmentId()
+                        .equals(roots(pending.getRoots()).getFirst().externalDepartmentId())
+                && retainsImportedGrant(scope, policy.getInitializationGrant())
+                && retainsImportedGrant(pending, policy.getInitializationGrant());
     }
 
     private TenantIdentityPolicy storePolicy(DirectorySyncScope scope) {

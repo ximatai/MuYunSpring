@@ -155,7 +155,8 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
                                       List<DirectorySyncConfiguration.InitializationOption> departments,
                                       String scopeId, String jobId,
                                       DirectorySyncConfiguration.InitializationSelection selection,
-                                      boolean imported, ImportedInitializationRequest importedRequest, boolean discardable) {}
+                                      boolean imported, ImportedInitializationRequest importedRequest, boolean discardable,
+                                      String completedJobId) {}
     public record InitializationRequest(String providerId, String departmentId, String organizationId,
                                         String positionId, String roleId) {}
 
@@ -171,11 +172,11 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
         return inInitializationTenant(tenantId, () -> {
             var provider = directory.initializationProvider(providerId);
             var policy = initializationPolicy(tenantId, provider.id());
-            if (policy == null) return new InitializationState(null, false, List.of(), null, null, null, false, null, false);
+            if (policy == null) return new InitializationState(null, false, List.of(), null, null, null, false, null, false, null);
             var activeImported = directory.activeImportedInitialization(policy);
             if (policy.getSyncScopeId() != null && activeImported == null)
                 return new InitializationState(policy.getId(), true, List.of(), null,
-                        directory.initializationReceipt(policy), null, false, null, false);
+                        directory.initializationReceipt(policy), null, false, null, false, null);
             if (!Boolean.TRUE.equals(policy.getEnabled()))
                 throw new IllegalArgumentException("Directory initialization policy is disabled");
             var grant = policy.getInitializationGrant();
@@ -194,7 +195,8 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
                 return new InitializationState(current.getId(), current.getSyncScopeId() != null, departments,
                         draft == null ? null : draft.getId(), draft == null ? null : draft.getInitializationJobId(),
                         selection == null ? null : directory.initializationSelection(selection, departments),
-                        importedRequest != null, importedRequest, draft != null && !directory.initializationInProgress(draft));
+                        importedRequest != null, importedRequest, draft != null && !directory.initializationInProgress(draft),
+                        activeImported == null ? null : activeImported.getInitializationJobId());
             });
         });
     }

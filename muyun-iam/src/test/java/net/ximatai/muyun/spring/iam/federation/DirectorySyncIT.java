@@ -889,17 +889,21 @@ class DirectorySyncIT {
     private String sessionFor(String tenantId) {
         return tenant(tenantId, () -> {
             var account = accountRows.query(Criteria.of(), new PageRequest(0, 1)).getFirst();
-            var session = new UserSession();
-            session.setTenantId(tenantId);
-            session.setUserId(account.getId());
-            session.setUsername(account.getUsername());
-            session.setTokenHash(UUID.randomUUID().toString());
-            session.setIssuedAt(Instant.now());
-            session.setExpiresAt(Instant.now().plusSeconds(3600));
-            session.setMaxExpiresAt(session.getExpiresAt());
-            DirectorySyncStore.insert(sessionRows, session);
-            return session.getId();
+            return sessionForAccount(account);
         });
+    }
+
+    private String sessionForAccount(UserAccount account) {
+        var session = new UserSession();
+        session.setTenantId(TenantContext.currentTenantId().orElseThrow());
+        session.setUserId(account.getId());
+        session.setUsername(account.getUsername());
+        session.setTokenHash(UUID.randomUUID().toString());
+        session.setIssuedAt(Instant.now());
+        session.setExpiresAt(Instant.now().plusSeconds(3600));
+        session.setMaxExpiresAt(session.getExpiresAt());
+        DirectorySyncStore.insert(sessionRows, session);
+        return session.getId();
     }
 
     private static ExternalDirectoryProtocol.Person person(String primary, List<String> departments, String status) {
@@ -1728,10 +1732,18 @@ class DirectorySyncIT {
             return null;
         });
         var pending = policy.getPendingSyncScopeId();
+        // A draft that changes the observed roots must still prevent destructive finalization.
+        setPeople(List.of(), List.of());
         String unchanged = enqueue(false);
         assertThat(DirectorySyncStore.decode(jobRuns.findById(unchanged).getParametersJson(), Map.class))
                 .containsEntry("scopeId", oldScope);
         execute();
+        assertThat(jobRuns.findById(unchanged).getStatus()).isEqualTo("SUCCEEDED");
+        tenant("tenant-a", () -> {
+            assertThat(identityRows.query(Criteria.of(), new PageRequest(0, 10))).singleElement()
+                    .satisfies(binding -> assertThat(binding.getSourceStatus()).isEqualTo("active"));
+            return null;
+        });
         global(() -> {
             provider.setConfiguration(DirectorySyncStore.encode(Map.of("directory", fixture(List.of("people:b:0")))));
             DirectorySyncStore.save(providerRows, provider);
@@ -2247,6 +2259,133 @@ class DirectorySyncIT {
         });
         assertThat(policyRows.findById(policyId).getSyncScopeId()).isNull();
         assertThat(policyRows.findById(policyId).getPendingSyncScopeId()).isNull();
+    }
+
+    @Test
+    void importedPartialSyncRevokesOnlyExistingBindingsWithConfirmedInactiveStatus() {
+        initializeImportedDirectory(4);
+        var initialized = initializeAsAdmin(() -> policies.initializationState("tenant-init", provider.getId()));
+        var sessions = importedSessions();
+        liveInitializationFixture = DirectorySyncStore.encode(new MockExternalDirectoryProtocol.Data(
+                DirectorySyncStore.decode(initializationFixture(0, 0, "a", List.of()),
+                        MockExternalDirectoryProtocol.Data.class).departments(),
+                List.of(
+                        importedPerson("selected-0", "departed"), importedPerson("selected-1", "disabled"),
+                        importedPerson("selected-2", "active"), importedPerson("unbound", "disabled")),
+                List.of("people:a:0")));
+        var partial = tenant("tenant-init", () -> policies.synchronize(initialized.policyId(), false));
+        execute();
+        assertThat(jobRuns.findById(partial).getResultCode()).isEqualTo("DIRECTORY_PARTIAL");
+        tenant("tenant-init", () -> {
+            var bindings = identityRows.query(Criteria.of(), new PageRequest(0, 10));
+            assertThat(bindings).hasSize(4);
+            for (var binding : bindings) {
+                var status = switch (binding.getExternalUserId()) {
+                    case "selected-0" -> "departed";
+                    case "selected-1" -> "disabled";
+                    default -> "active";
+                };
+                assertThat(binding.getSourceStatus()).isEqualTo(status);
+                assertThat(binding.getDisplayName()).startsWith("Selected ");
+                var employee = employeeAccountRows.query(Criteria.of().eq("userId", binding.getUserId()),
+                        new PageRequest(0, 1)).getFirst().getEmployeeId();
+                assertThat(positionRows.query(Criteria.of().eq("employeeId", employee), new PageRequest(0, 10)))
+                        .singleElement().satisfies(position -> {
+                            assertThat(position.getSourceStatus()).isEqualTo(status);
+                            var grants = grantRows.query(Criteria.of().eq("employeePositionId", position.getId()),
+                                    new PageRequest(0, 10));
+                            assertThat(grants).hasSize("active".equals(status) ? 1 : 0);
+                        });
+                var session = sessionRows.findById(sessions.get(binding.getExternalUserId()));
+                assertThat(session.getRevokedAt() == null).isEqualTo("active".equals(status));
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void scheduledImportedSyncFinalizesMissingWhileSameRootRevisionAwaitsReview() {
+        var request = initializeImportedDirectory(2);
+        var initialized = initializeAsAdmin(() -> policies.initializationState("tenant-init", provider.getId()));
+        String planId = tenant("tenant-init", () -> {
+            var active = policies.select(initialized.policyId());
+            active.setSyncEnabled(true);
+            policies.update(active);
+            return active.getSyncPlanId();
+        });
+        initializeAsAdmin(() -> policies.stageImportedInitialization("tenant-init", request));
+        var pending = initializeAsAdmin(() -> policies.initializationState("tenant-init", provider.getId()));
+        assertThat(pending.scopeId()).isNotBlank();
+        assertThat(pending.jobId()).isNull();
+        assertThat(pending.completedJobId()).isEqualTo(initialized.completedJobId()).isNotBlank();
+        var sessions = importedSessions();
+        liveInitializationFixture = initializationFixture(1, 0, "a", List.of());
+        global(() -> {
+            db.execute("update platform_job_plan set next_fire_at=clock_timestamp()-interval '1 second' where id=?", planId);
+            return null;
+        });
+        jobs.scan();
+        var scheduled = jobRuns.query(Criteria.of().eq("planId", planId)
+                .eq("triggerType", "SCHEDULE").eq("status", "PENDING"), new PageRequest(0, 1)).getFirst();
+        execute();
+        assertThat(jobRuns.findById(scheduled.getId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(policyRows.findById(initialized.policyId()).getPendingSyncScopeId()).isEqualTo(pending.scopeId());
+        tenant("tenant-init", () -> {
+            assertThat(identityRows.query(Criteria.of().eq("externalUserId", "selected-1"), new PageRequest(0, 1)))
+                    .singleElement().satisfies(binding -> assertThat(binding.getSourceStatus()).isEqualTo("missing"));
+            assertThat(sessionRows.findById(sessions.get("selected-0")).getRevokedAt()).isNull();
+            assertThat(sessionRows.findById(sessions.get("selected-1")).getRevokedAt()).isNotNull();
+            return null;
+        });
+    }
+
+    private TenantIdentityPolicyService.ImportedInitializationRequest initializeImportedDirectory(int people) {
+        liveInitializationFixture = initializationFixture(people, 0, "a", List.of());
+        var targets = initializationTargets("tenant-init", "a");
+        tenant("tenant-init", () -> {
+            var department = new Department();
+            department.setOrganizationId(targets.organizationId());
+            department.setCode("pilot");
+            department.setTitle("Pilot department");
+            DirectorySyncStore.insert(departmentRows, department);
+            var mapping = new DirectoryOrganizationImportMapping();
+            mapping.setProviderId(provider.getId());
+            mapping.setExternalDepartmentId("a1");
+            mapping.setTargetType("DEPARTMENT");
+            mapping.setTargetId(department.getId());
+            DirectorySyncStore.insert(organizationImports, mapping);
+            return null;
+        });
+        var request = new TenantIdentityPolicyService.ImportedInitializationRequest(
+                provider.getId(), "a", targets.positionId(), targets.roleId(), Map.of());
+        var policyId = initializeAsAdmin(() -> {
+            policies.grantInitializationRoots("tenant-init", provider.getId(), List.of("a"));
+            return policies.stageImportedInitialization("tenant-init", request);
+        });
+        var preview = initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+        assertThat(jobRuns.findById(preview).getStatus()).isEqualTo("SUCCEEDED");
+        var scope = scopes.findById(policyRows.findById(policyId).getPendingSyncScopeId());
+        var formal = initializeAsAdmin(() -> policies.confirmScope(policyId, scope.getId(), scope.getReportRunId()));
+        execute();
+        assertThat(jobRuns.findById(formal).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(initializeAsAdmin(() -> policies.initializationState("tenant-init", provider.getId()))
+                .completedJobId()).isEqualTo(formal);
+        return request;
+    }
+
+    private static ExternalDirectoryProtocol.Person importedPerson(String id, String status) {
+        return new ExternalDirectoryProtocol.Person(id, "Changed display name", id, "a1", List.of("a1"), status, null, null);
+    }
+
+    private Map<String, String> importedSessions() {
+        return tenant("tenant-init", () -> {
+            var sessions = new java.util.HashMap<String, String>();
+            for (var binding : identityRows.query(Criteria.of(), new PageRequest(0, 10))) {
+                sessions.put(binding.getExternalUserId(), sessionForAccount(accountRows.findById(binding.getUserId())));
+            }
+            return sessions;
+        });
     }
 
     private TenantIdentityPolicyService.InitializationRequest initializationTargets(String tenantId, String root) {
