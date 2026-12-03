@@ -14,7 +14,6 @@ import net.ximatai.muyun.spring.iam.user.UserSessionService;
 import net.ximatai.muyun.spring.iam.user.CurrentUserProfile;
 import net.ximatai.muyun.spring.iam.user.CurrentUserProfileService;
 import net.ximatai.muyun.spring.iam.tenant.TenantBranding;
-import net.ximatai.muyun.spring.iam.tenant.Tenant;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
 import net.ximatai.muyun.spring.platform.web.ActionEndpointContextResolver;
 import net.ximatai.muyun.spring.platform.web.ActionEndpointInterceptor;
@@ -102,8 +101,7 @@ class LoginWebControllerTest {
     @Test
     void shouldExposeActiveLockedTenantBrandingBeforeAuthentication() throws Exception {
         TenantService tenantService = mock(TenantService.class);
-        when(tenantService.requireActiveTenant("tenant-a")).thenReturn(mock(Tenant.class));
-        when(tenantService.branding("tenant-a"))
+        when(tenantService.loginBranding("tenant-a"))
                 .thenReturn(new TenantBranding("data:image/png;base64,bGlnaHQ=", null,
                         "logoWithTitle", "租户 A", "租户专属工作台"));
         LoginWebController controller = new LoginWebController(mock(UserSessionService.class), tenantService);
@@ -116,15 +114,13 @@ class LoginWebControllerTest {
                 .andExpect(jsonPath("$.branding.title").value("租户 A"))
                 .andExpect(jsonPath("$.branding.subtitle").value("租户专属工作台"));
 
-        verify(tenantService).requireActiveTenant("tenant-a");
-        verify(tenantService).branding("tenant-a");
+        verify(tenantService).loginBranding("tenant-a");
     }
 
     @Test
     void shouldOfferContributedSignInMethodsOnTheLockedTenantEntry() throws Exception {
         TenantService tenantService = mock(TenantService.class);
-        when(tenantService.requireActiveTenant("tenant-a")).thenReturn(mock(Tenant.class));
-        when(tenantService.branding("tenant-a")).thenReturn(TenantBranding.empty());
+        when(tenantService.loginBranding("tenant-a")).thenReturn(TenantBranding.empty());
         net.ximatai.muyun.spring.iam.tenant.TenantLoginMethodContributor contributor = tenantId -> java.util.List.of(
                 new net.ximatai.muyun.spring.iam.tenant.TenantLoginMethod("welink", "WeLink", "welink"));
         LoginWebController controller = new LoginWebController(mock(UserSessionService.class), tenantService,
@@ -140,8 +136,7 @@ class LoginWebControllerTest {
     @Test
     void shouldAuthorizePublicLoginContextThroughThePlatformActionChain() throws Exception {
         TenantService tenantService = mock(TenantService.class);
-        when(tenantService.requireActiveTenant("tenant-a")).thenReturn(mock(Tenant.class));
-        when(tenantService.branding("tenant-a")).thenReturn(TenantBranding.empty());
+        when(tenantService.loginBranding("tenant-a")).thenReturn(TenantBranding.empty());
         ActionExecutionPolicyService policyService = mock(ActionExecutionPolicyService.class);
         when(policyService.authorize(any(ActionExecutionContext.class)))
                 .thenAnswer(invocation -> ActionAuthorizationResult.allowed(invocation.getArgument(0)));

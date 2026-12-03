@@ -31,6 +31,8 @@ export interface TenantScopeOptions {
   blocked?: MaybeRefOrGetter<boolean>;
   /** Optional page-specific key for restoring a system user's previous choice in this browser tab. */
   preferenceKey?: string;
+  /** A navigation hint, selected only if the authorized directory returns the requested tenant. */
+  initialTenantId?: string;
 }
 
 export interface TenantScopeSession {
@@ -251,6 +253,13 @@ export function useTenantScopeState(
     owner.initialReady.value = true;
     if (owner.automaticSelectionHandled) return;
     owner.automaticSelectionHandled = true;
+    if (options.initialTenantId) {
+      select(
+        owner,
+        records.find((record) => String(record.id).trim() === options.initialTenantId),
+      );
+      return;
+    }
     let remembered: string | null = null;
     try {
       if (owner.preference) remembered = sessionStorage.getItem(owner.preference);

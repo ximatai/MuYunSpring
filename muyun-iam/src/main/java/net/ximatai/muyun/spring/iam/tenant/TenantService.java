@@ -120,10 +120,20 @@ public class TenantService extends AbstractAbilityService<Tenant> implements
     public TenantBranding branding(String tenantAlias) {
         Tenant tenant = selectIgnoreSoftDelete(requireTenantAlias(tenantAlias));
         if (tenant == null) return TenantBranding.empty();
+        return branding(tenant, tenant.getWorkbenchTitle());
+    }
+
+    public TenantBranding loginBranding(String tenantAlias) {
+        Tenant tenant = requireActiveTenant(tenantAlias);
+        String title = tenant.getWorkbenchTitle();
+        return branding(tenant, title == null || title.isBlank() ? tenant.getTitle() : title);
+    }
+
+    private TenantBranding branding(Tenant tenant, String title) {
         return new TenantBranding(contentOf(tenant.getId(), tenant.getLightLogoAssetId()),
                 contentOf(tenant.getId(), tenant.getDarkLogoAssetId()), tenant.getWorkbenchBrandMode() == null
                 ? TenantWorkbenchBrandMode.LOGO_WITH_TITLE.getCode() : tenant.getWorkbenchBrandMode().getCode(),
-                tenant.getWorkbenchTitle(), tenant.getWorkbenchSubtitle());
+                title, tenant.getWorkbenchSubtitle());
     }
 
     @Override

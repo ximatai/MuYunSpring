@@ -217,7 +217,8 @@ function toggleExpansion(id: string) {
   else expanded.value.add(id);
 }
 function mapping(node: Node): Mapping {
-  return mappings.value.get(node.id) ?? { kind: 'DEPARTMENT', reuse: false, name: node.title };
+  const kind = node.id === tree.value[0]?.id && !organizations.value.length ? 'ORGANIZATION' : 'DEPARTMENT';
+  return mappings.value.get(node.id) ?? { kind, reuse: false, name: node.title };
 }
 function change(node: Node, values: Partial<Mapping>) {
   mappings.value.set(node.id, { ...mapping(node), ...values });

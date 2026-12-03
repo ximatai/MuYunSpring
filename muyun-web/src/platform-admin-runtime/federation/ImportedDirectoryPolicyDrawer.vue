@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { actionResultData, useLanguageContext } from '@muyun/web-core';
+import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { DrawerOperationBar, presentPlatformError } from '@muyun/platform-components';
@@ -25,14 +25,19 @@ type Policy = {
 };
 type Draft = { loginEnabled: boolean; syncEnabled: boolean; expression?: string };
 
-const props = defineProps<{ context: ModulePageDrawerContext }>();
+const props = defineProps<{
+  context: ModulePageDrawerContext;
+  policyTarget?: { policyId: string; tenantId: string };
+}>();
 const { t, languageTag } = useLanguageContext();
 const currentUser = useCurrentUserContext();
 const path =
   '/iam.tenant_identity_policy/' +
-  encodeURIComponent(String(props.context.record?.id ?? '')) +
+  encodeURIComponent(props.policyTarget?.policyId ?? String(props.context.record?.id ?? '')) +
   '/imported-settings';
-const http = props.context.module.http;
+const http = props.policyTarget
+  ? withHttpHeaders(props.context.module.http, { 'X-MuYun-Tenant-Id': props.policyTarget.tenantId })
+  : props.context.module.http;
 const policy = ref<Policy>();
 const draft = ref<Draft>();
 const expanded = ref<string[]>([]);
@@ -378,7 +383,7 @@ const stateText = (enabled: boolean) =>
     <UiButton v-else :loading="busy" @click="run(load)">
       {{ t('platform.action.reload', '重新加载') }}
     </UiButton>
-    <DirectoryJobBrowser ref="jobBrowser" :http="http" />
+    <DirectoryJobBrowser ref="jobBrowser" :http="http" purpose="sync" />
   </div>
 </template>
 

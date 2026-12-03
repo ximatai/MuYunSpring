@@ -127,7 +127,7 @@ it('shows the confirmed tree first, previews a draft schedule and saves with the
     expect(save.element().getBoundingClientRect().y).toBe(saveY);
     await expect.element(page.getByText('定时同步 · 部分完成')).toBeVisible();
     await page.getByRole('button', { name: '查看结果' }).click();
-    await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
+    await expect.element(page.getByRole('heading', { name: '同步结果' })).toBeVisible();
     await expect.element(page.getByText('部分完成', { exact: true })).toBeVisible();
     const skipped = page.getByText('跳过人员', { exact: true }).element().parentElement;
     expect(skipped?.querySelector('dd')?.textContent).toBe('2 人');

@@ -991,8 +991,11 @@ function retryCompactError() {
                   language.t('platform.reference-picker.retry', '重试')
                 }}</UiButton>
               </div>
+              <p v-else-if="loading && (browsingTree ? !treeNodes.length : !rows.length)" role="status">
+                {{ language.t('platform.reference-picker.loading-records', '正在加载可选记录…') }}
+              </p>
               <UiTree
-                v-if="browsingTree"
+                v-else-if="!pageError && browsingTree"
                 :nodes="treeNodes"
                 :selected-key="multiple ? undefined : draftIds[0]"
                 :checkable="multiple"
@@ -1005,7 +1008,7 @@ function retryCompactError() {
                 @update:checked-keys="updateTreeDraft"
               />
               <UiDataTable
-                v-else
+                v-else-if="!pageError"
                 :columns="dataColumns"
                 :rows="rows"
                 :loading="loading"

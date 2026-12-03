@@ -351,6 +351,7 @@ public class DirectorySyncConfiguration {
                 select id from platform_job_run where tenant_id=? and job_type=? and deleted=false
                   and parameters_json::jsonb ->> 'policyId' = ?
                   and parameters_json::jsonb ->> 'mode' = 'SYNC'
+                  and (parameters_json::jsonb ->> 'initializationPreviewId') is null
                 order by created_at desc, id desc limit 1
                 """, policy.getTenantId(), DirectorySyncJob.TYPE, policy.getId());
         var job = recent.isEmpty() ? null : jobRuns.findById((String) recent.getFirst().get("id"));

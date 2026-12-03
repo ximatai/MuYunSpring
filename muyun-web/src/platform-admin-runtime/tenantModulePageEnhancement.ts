@@ -9,6 +9,7 @@ import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSe
 import TenantIdentityInitializationDrawer from './tenant/TenantIdentityInitializationDrawer.vue';
 import TenantOrganizationImportDrawer from './tenant/TenantOrganizationImportDrawer.vue';
 import TenantImportedPersonnelDrawer from './tenant/TenantImportedPersonnelDrawer.vue';
+import ImportedDirectoryPolicyDrawer from './federation/ImportedDirectoryPolicyDrawer.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
 
 /**
@@ -61,13 +62,37 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
         state: (record, context) => ({
           visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
         }),
-        run({ openDrawer }) {
+        run({ openDrawer, openPage, record }) {
+          function openSettings(policyId: string) {
+            openDrawer({
+              title: '配置登录与同步',
+              titleKey: 'platform.imported-policy.title',
+              dismissal: 'explicit',
+              width: 'wide',
+              component: defineComponent({
+                props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
+                setup:
+                  ({ context }) =>
+                  () =>
+                    h(ImportedDirectoryPolicyDrawer, {
+                      context,
+                      policyTarget: { policyId, tenantId: String(record.id) },
+                    }),
+              }),
+            });
+          }
           openDrawer({
             title: '按组织映射开户',
             titleKey: 'platform.directory-import.initialize-personnel',
             dismissal: 'explicit',
             width: 'wide',
-            component: TenantImportedPersonnelDrawer,
+            component: defineComponent({
+              props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
+              setup:
+                ({ context }) =>
+                () =>
+                  h(TenantImportedPersonnelDrawer, { context, openPage, openSettings }),
+            }),
           });
         },
       },

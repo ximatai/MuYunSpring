@@ -191,8 +191,8 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
       calls.filter((call) => call.path.endsWith('/imported-people')).map((call) => call.body),
     ).toContainEqual(expect.objectContaining({ outcome: 'UNPLACED', page: 1, size: 25 }));
     completed = true;
-    await page.getByRole('button', { name: '刷新状态' }).click();
     await expect.element(page.getByRole('button', { name: '生成开户预览' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: '刷新状态' })).not.toBeInTheDocument();
     await page.getByRole('button', { name: '查看最近开户作业' }).click();
     await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
     await expect.element(page.getByText('0 人', { exact: true })).toBeVisible();

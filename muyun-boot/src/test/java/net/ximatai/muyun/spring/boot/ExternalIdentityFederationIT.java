@@ -681,6 +681,7 @@ class ExternalIdentityFederationIT {
     @Test
     void bindsThenSignsInWithTheExternalIdentityAndRejectsReplayConflictAndUnboundIdentities() throws Exception {
         JsonNode loginContext = restTemplate.getForObject("/iam.auth/login-context?tenantId=" + TENANT, JsonNode.class);
+        assertThat(loginContext.path("branding").path("title").asText()).isEqualTo("Federation tenant");
         assertThat(loginContext.path("externalLoginMethods").toString()).contains(PROVIDER, "模拟身份源");
 
         String aliceToken = passwordLogin("alice");
@@ -1294,6 +1295,9 @@ class ExternalIdentityFederationIT {
         assertThat(jdbcTemplate.queryForList("select department_id from iam_employee_position where source_provider_id = ?",
                 String.class, providerId)).containsExactlyInAnyOrder(departmentId, receivingId, departmentId);
         assertThat(count("iam_employment_role_grant", "source_provider_id", providerId)).isEqualTo(2);
+        var initialSettings = initializationExchange(HttpMethod.GET, policyPath + "/imported-settings", null, token);
+        assertThat(initialSettings.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(initialSettings.getBody().path("recentRun").isNull()).isTrue();
         assertThat(directoryJobReceipt(policyPath + "/confirmScope", confirmation, token, MediaType.TEXT_PLAIN, TENANT))
                 .isEqualTo(job);
         String sync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);

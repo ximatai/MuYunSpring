@@ -129,8 +129,7 @@ public class LoginWebController {
             accessMode = ActionAccessMode.ANONYMOUS_ALLOWED, actionAuth = false, dataAuth = false)
     public TenantLoginContext loginContext(@RequestParam String tenantId) {
         TenantService service = requireTenantService();
-        service.requireActiveTenant(tenantId);
-        return new TenantLoginContext(tenantId, service.branding(tenantId), loginMethodContributors.stream()
+        return new TenantLoginContext(tenantId, service.loginBranding(tenantId), loginMethodContributors.stream()
                 .flatMap(contributor -> contributor.loginMethods(tenantId).stream())
                 .toList());
     }

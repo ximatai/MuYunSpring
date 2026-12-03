@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
-import type { WebActionResultEnvelope } from '@muyun/web-contracts';
+import type { PageDescriptor, WebActionResultEnvelope } from '@muyun/web-contracts';
 import { useCurrentUserContext } from '../currentUserContext';
 import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
+import { directoryJobStatus } from '../federation/federationPresentation';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import {
   DrawerOperationBar,
@@ -63,7 +64,11 @@ type People = {
 };
 type Group = { node: UiTreeNode; filter: Filter; total: number };
 
-const props = defineProps<{ context: ModulePageDrawerContext }>();
+const props = defineProps<{
+  context: ModulePageDrawerContext;
+  openPage?: (page: PageDescriptor) => void;
+  openSettings?: (policyId: string) => void;
+}>();
 const { t } = useLanguageContext();
 const text = (key: string, args?: Record<string, unknown>) =>
   t('platform.imported-personnel.' + key, undefined, args);
@@ -81,6 +86,7 @@ const role = ref<string>();
 const receiving = ref<Record<string, string>>({});
 const previewJob = ref<string>();
 const formalJob = ref<string>();
+const jobStatus = ref<string>();
 const approval = ref<Approval>();
 const people = ref<People>();
 const selected = ref('all');
@@ -168,6 +174,66 @@ function picker(target: 'position' | 'role'): ReferencePickerProvider {
 const positions = picker('position');
 const roles = picker('role');
 const receipt = computed(() => formalJob.value ?? source.value?.jobId);
+const observedJob = computed(
+  () => receipt.value ?? (!approval.value || !people.value ? previewJob.value : undefined),
+);
+
+watch(observedJob, (id, _, onCleanup) => {
+  jobStatus.value = undefined;
+  if (!id) return;
+  const stopped = new AbortController();
+  const deadline = Date.now() + 120_000;
+  let timer: ReturnType<typeof setTimeout>;
+  onCleanup(() => {
+    clearTimeout(timer);
+    stopped.abort();
+  });
+  async function check() {
+    if (!active || stopped.signal.aborted || Date.now() >= deadline) return;
+    if (!busy.value) {
+      try {
+        const result = actionResultData(
+          await http.request<{ status: string }>({
+            path: '/platform.job_run/view/' + encodeURIComponent(id!),
+            signal: stopped.signal,
+          }),
+        );
+        if (!active || stopped.signal.aborted) return;
+        jobStatus.value = result.status;
+        if (result.status === 'SUCCEEDED') {
+          if (receipt.value === id) await run(refreshStatus);
+          else await run(refresh);
+          return;
+        }
+        if (['FAILED', 'PARTIAL', 'CANCELLED'].includes(result.status)) return;
+      } catch {
+        // Keep the existing manual refresh and authorized job detail available.
+        return;
+      }
+    }
+    timer = setTimeout(check, 2000);
+  }
+  timer = setTimeout(check, 1500);
+});
+
+function openManagement(moduleAlias: string, title: string) {
+  props.openPage?.({
+    pageType: 'dynamic-module',
+    openMode: 'dynamic-runner',
+    hostType: 'module-page-host',
+    target: { moduleAlias },
+    params: { tenantScopeId: tenantId },
+    title,
+    tabPolicy: { identity: 'by-params', cacheable: true },
+  });
+}
+
+const managementLinks = [
+  ['iam.position_category', 'manage-position-category'],
+  ['iam.position', 'manage-position'],
+  ['iam.role', 'manage-role'],
+  ['iam.department', 'manage-department'],
+] as const;
 const directOrganizations = computed(() => {
   const groups = new Map<string, { id: string; title: string }>();
   for (const target of options.value?.targets ?? [])
@@ -508,6 +574,27 @@ const groups = computed(() => {
           />
         </div>
         <div v-if="options?.targets.length && !source?.scopeId" class="fields">
+          <div class="preparation">
+            <strong>{{ text('preparation') }}</strong>
+            <p>{{ text(!position || !role ? 'missing-prerequisites' : 'prerequisites-ready') }}</p>
+            <p v-if="directOrganizations.length && !options.receivingDepartments.length">
+              {{ text('missing-receiving-departments') }}
+            </p>
+            <div v-if="openPage" class="management-links">
+              <UiButton
+                v-for="[moduleAlias, label] in managementLinks"
+                :key="moduleAlias"
+                size="small"
+                :disabled="busy"
+                @click="openManagement(moduleAlias, text(label))"
+              >
+                {{ text(label) }}
+              </UiButton>
+              <UiButton size="small" :disabled="busy || !rootId" @click="run(() => readOptions(rootId!))">
+                {{ text('refresh-prerequisites') }}
+              </UiButton>
+            </div>
+          </div>
           <label for="imported-position">{{ text('default-position') }}</label>
           <ReferencePicker
             id="imported-position"
@@ -528,7 +615,9 @@ const groups = computed(() => {
       </section>
       <section class="review">
         <h3>{{ text('preview') }}</h3>
-        <p v-if="receipt" role="status">{{ text('job-submitted') }}</p>
+        <p v-if="receipt" role="status">
+          {{ jobStatus ? directoryJobStatus(t, jobStatus) : text('job-submitted') }}
+        </p>
         <template v-else-if="people">
           <p v-if="source?.selection?.position || source?.selection?.role" class="plan-settings">
             {{ source.selection.position }} · {{ source.selection.role }}
@@ -642,7 +731,9 @@ const groups = computed(() => {
           </div>
         </template>
         <p v-else-if="source?.scopeId && !source.imported">{{ text('other-draft') }}</p>
-        <p v-else-if="source?.scopeId">{{ text('awaiting-preview') }}</p>
+        <p v-else-if="source?.scopeId" role="status">
+          {{ jobStatus ? directoryJobStatus(t, jobStatus) : text('awaiting-preview') }}
+        </p>
         <p v-else-if="source?.initialized && !source.imported">{{ text('other-active-scope') }}</p>
         <template v-else-if="options?.targets.length">
           <p>{{ text('receiving-help') }}</p>
@@ -678,6 +769,12 @@ const groups = computed(() => {
         :disabled="busy"
         @click="jobBrowser?.openSummary(source.completedJobId)"
         >{{ text('view-last-job') }}</UiButton
+      >
+      <UiButton
+        v-if="source?.completedJobId && source.policyId && !receipt && openSettings"
+        :disabled="busy"
+        @click="openSettings(source.policyId)"
+        >{{ text('open-policy-settings') }}</UiButton
       >
       <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)">{{
         text('view-preview-job')
@@ -724,6 +821,20 @@ const groups = computed(() => {
 </template>
 
 <style scoped>
+.preparation {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+}
+.preparation p {
+  margin: 0;
+}
+.management-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .imported-personnel {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
