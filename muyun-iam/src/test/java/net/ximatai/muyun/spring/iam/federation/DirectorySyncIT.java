@@ -312,6 +312,7 @@ class DirectorySyncIT {
                         roles,
                         beans.getBeanProvider(JobService.class),
                         jobRuns,
+                        jobPlans,
                         new DirectoryImportedPlacements(organizationImports, organizations, departments));
         writer =
                 spy(new DirectorySyncWriter(

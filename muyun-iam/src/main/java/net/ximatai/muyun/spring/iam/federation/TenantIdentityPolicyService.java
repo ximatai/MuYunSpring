@@ -4,6 +4,7 @@ import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.EnableAbility;
+import net.ximatai.muyun.spring.ability.OptimisticLockException;
 import net.ximatai.muyun.spring.ability.SortAbility;
 import net.ximatai.muyun.spring.ability.TenantActiveScopedService;
 import net.ximatai.muyun.spring.ability.query.QueryAbility;
@@ -12,7 +13,12 @@ import net.ximatai.muyun.spring.ability.query.QueryDescriptors;
 import net.ximatai.muyun.spring.ability.reference.ReferenceAbility;
 import net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.common.platform.RecordActionAvailabilityContributor;
+import net.ximatai.muyun.spring.common.platform.RecordActionAvailabilityDecision;
+import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.platform.job.JobService;
+import net.ximatai.muyun.spring.platform.job.JobSchedule;
+import java.time.Instant;
 
 import org.springframework.stereotype.Service;
 
@@ -32,7 +38,7 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
         EnableAbility<TenantIdentityPolicy>,
         SortAbility<TenantIdentityPolicy>,
         ReferenceAbility<TenantIdentityPolicy>,
-        QueryAbility<TenantIdentityPolicy> {
+        QueryAbility<TenantIdentityPolicy>, RecordActionAvailabilityContributor {
     public static final String MODULE_ALIAS = "iam.tenant_identity_policy";
 
     private final IdentityProviderService identityProviderService;
@@ -97,6 +103,53 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
     @Override public void beforeDelete(String id) {
         var policy = selectActiveRaw(id);
         if (policy != null) directory.deletePlan(policy);
+    }
+
+    public record ImportedSettingsChange(Integer version, Boolean loginEnabled, Boolean syncEnabled, String expression) {}
+
+    public DirectorySyncConfiguration.ImportedPolicySettings importedSettings(String id) {
+        var policy = select(id);
+        var scope = requireImportedPolicy(policy);
+        return directory.importedPolicySettings(policy, scope);
+    }
+
+    public DirectorySyncConfiguration.ImportedPolicySettings updateImportedSettings(String id, ImportedSettingsChange change) {
+        var policy = select(id);
+        requireImportedPolicy(policy);
+        if (change == null || change.version() == null || change.loginEnabled() == null || change.syncEnabled() == null)
+            throw new IllegalArgumentException("Version, sign-in and schedule settings are required");
+        if (!Objects.equals(policy.getVersion(), change.version()))
+            throw new OptimisticLockException("Directory policy changed");
+        policy.setLoginEnabled(change.loginEnabled());
+        policy.setSyncEnabled(change.syncEnabled());
+        policy.setSyncExpression(change.expression());
+        if (change.syncEnabled() || change.expression() != null && !change.expression().isBlank())
+            JobSchedule.cron(policy.getSyncExpression(), policy.getSyncZoneId());
+        update(policy);
+        return importedSettings(id);
+    }
+
+    public Map<String, Instant> previewImportedSchedule(String id, String expression) {
+        var policy = select(id);
+        requireImportedPolicy(policy);
+        return Map.of("nextRun", JobSchedule.cron(expression, policy.getSyncZoneId()).next(Instant.now()));
+    }
+
+    private DirectorySyncScope requireImportedPolicy(TenantIdentityPolicy policy) {
+        var scope = policy == null ? null : directory.activeImportedInitialization(policy);
+        if (scope == null || !Boolean.TRUE.equals(policy.getEnabled()))
+            throw new PlatformAccessDeniedException("Imported directory policy is unavailable");
+        return scope;
+    }
+
+    @Override
+    public Optional<RecordActionAvailabilityDecision> availability(String moduleAlias, String actionCode, String recordId) {
+        if (!MODULE_ALIAS.equals(moduleAlias) || !"viewImportedSettings".equals(actionCode)) return Optional.empty();
+        var policy = selectActiveRaw(recordId);
+        if (policy != null && Boolean.TRUE.equals(policy.getEnabled())
+                && directory.activeImportedInitialization(policy) != null) return Optional.empty();
+        return Optional.of(RecordActionAvailabilityDecision.unavailableText(TextReference.code(
+                "platform.imported-policy.no-scope", "当前身份源尚未确认组织映射开户方案。")));
     }
     public record InitializationState(String policyId, boolean initialized,
                                       List<DirectorySyncConfiguration.InitializationOption> departments,

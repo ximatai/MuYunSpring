@@ -106,6 +106,27 @@ public class TenantIdentityPolicyWebController
         return webScope(() -> service().synchronize(id, true));
     }
 
+    @GetMapping("/{id}/imported-settings")
+    @CustomActionEndpoint(value = "viewImportedSettings", title = "查看组织映射策略", level = PlatformActionLevel.RECORD)
+    public DirectorySyncConfiguration.ImportedPolicySettings importedSettings(@PathVariable String id) {
+        return webScope(() -> service().importedSettings(id));
+    }
+
+    @PostMapping("/{id}/imported-settings")
+    @CustomActionEndpoint(value = "updateImportedSettings", title = "保存组织映射策略", level = PlatformActionLevel.RECORD)
+    public DirectorySyncConfiguration.ImportedPolicySettings updateImportedSettings(@PathVariable String id,
+            @RequestBody TenantIdentityPolicyService.ImportedSettingsChange request) {
+        return webScope(() -> service().updateImportedSettings(id, request));
+    }
+
+    public record ScheduleCandidate(String expression) {}
+
+    @PostMapping("/{id}/imported-settings/next-run")
+    @CustomActionEndpoint(value = "previewImportedSchedule", title = "预览组织映射同步计划", level = PlatformActionLevel.RECORD)
+    public Map<String, java.time.Instant> previewImportedSchedule(@PathVariable String id, @RequestBody ScheduleCandidate request) {
+        return webScope(() -> service().previewImportedSchedule(id, request.expression()));
+    }
+
     @PostMapping("/{id}/synchronize")
     @CustomActionEndpoint(
             value = "synchronize",

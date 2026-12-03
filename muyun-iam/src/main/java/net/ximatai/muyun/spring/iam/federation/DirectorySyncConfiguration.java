@@ -39,6 +39,7 @@ public class DirectorySyncConfiguration {
     private final RoleService roles;
     private final ObjectProvider<JobService> jobs;
     private final JobRunDao jobRuns;
+    private final JobPlanDao jobPlans;
     final DirectoryImportedPlacements importedPlacements;
 
     public DirectorySyncConfiguration(
@@ -50,6 +51,7 @@ public class DirectorySyncConfiguration {
             RoleService roles,
             ObjectProvider<JobService> jobs,
             JobRunDao jobRuns,
+            JobPlanDao jobPlans,
             DirectoryImportedPlacements importedPlacements) {
         this.store = Objects.requireNonNull(store, "store");
         this.providers = Objects.requireNonNull(providers, "providers");
@@ -63,6 +65,7 @@ public class DirectorySyncConfiguration {
         this.roles = Objects.requireNonNull(roles, "roles");
         this.jobs = Objects.requireNonNull(jobs, "jobs");
         this.jobRuns = Objects.requireNonNull(jobRuns, "jobRuns");
+        this.jobPlans = Objects.requireNonNull(jobPlans, "jobPlans");
         this.importedPlacements = importedPlacements;
     }
 
@@ -304,7 +307,61 @@ public class DirectorySyncConfiguration {
 
     DirectorySyncScope activeImportedInitialization(TenantIdentityPolicy policy) {
         var scope = policy.getSyncScopeId() == null ? null : store.scopes.findById(policy.getSyncScopeId());
-        return scope != null && scope.getImportedPlacements() != null ? scope : null;
+        return scope != null && !Boolean.TRUE.equals(scope.getDeleted()) && scope.getImportedPlacements() != null
+                && Objects.equals(scope.getPolicyId(), policy.getId())
+                && Objects.equals(scope.getTenantId(), policy.getTenantId())
+                && Objects.equals(scope.getProviderId(), policy.getProviderId()) ? scope : null;
+    }
+
+    public record PolicyScopeNode(String key, String parentKey, String title) {}
+    public record PolicyRun(String id, String trigger, String status, Instant finishedAt) {}
+    public record ImportedPolicySettings(int version, String tenantId, String provider, boolean loginEnabled,
+            boolean syncEnabled, String expression, String zoneId, Instant nextRun,
+            List<PolicyScopeNode> nodes, PolicyRun recentRun) {}
+
+    ImportedPolicySettings importedPolicySettings(TenantIdentityPolicy policy, DirectorySyncScope scope) {
+        var nodes = new LinkedHashMap<String, PolicyScopeNode>();
+        var targets = DirectoryImportedPlacements.targets(scope);
+        for (var target : targets) {
+            var organizationKey = "org:" + target.organizationId();
+            nodes.putIfAbsent(organizationKey, new PolicyScopeNode(organizationKey,
+                    "org:" + target.organizationParentId(), target.organization()));
+            if (target.departmentId() != null) {
+                var departmentKey = "department:" + target.departmentId();
+                nodes.putIfAbsent(departmentKey, new PolicyScopeNode(departmentKey,
+                        "department:" + target.departmentParentId(), target.department()));
+            }
+        }
+        var tree = new LinkedHashMap<String, PolicyScopeNode>();
+        for (var node : nodes.values()) {
+            var parent = nodes.containsKey(node.parentKey()) ? node.parentKey() : null;
+            tree.put(node.key(), new PolicyScopeNode(node.key(), parent, node.title()));
+        }
+        for (var target : targets) {
+            var key = "department:" + target.departmentId();
+            var node = tree.get(key);
+            if (node != null && node.parentKey() == null)
+                tree.put(key, new PolicyScopeNode(key, "org:" + target.organizationId(), node.title()));
+        }
+        var plan = policy.getSyncPlanId() == null ? null : jobPlans.findById(policy.getSyncPlanId());
+        if (plan != null && (!policy.getTenantId().equals(plan.getTenantId())
+                || !policy.getId().equals(plan.getObjectKey()))) plan = null;
+        boolean sync = Boolean.TRUE.equals(policy.getSyncEnabled());
+        var recent = store.database.query("""
+                select id from platform_job_run where tenant_id=? and job_type=? and deleted=false
+                  and parameters_json::jsonb ->> 'policyId' = ?
+                  and parameters_json::jsonb ->> 'mode' = 'SYNC'
+                order by created_at desc, id desc limit 1
+                """, policy.getTenantId(), DirectorySyncJob.TYPE, policy.getId());
+        var job = recent.isEmpty() ? null : jobRuns.findById((String) recent.getFirst().get("id"));
+        var last = job == null ? null : new PolicyRun(job.getId(), job.getTriggerType(), job.getStatus(), job.getFinishedAt());
+        return new ImportedPolicySettings(policy.getVersion(), policy.getTenantId(), policy.getTitle(),
+                Boolean.TRUE.equals(policy.getLoginEnabled()), sync, policy.getSyncExpression(),
+                policy.getSyncZoneId() == null
+                        ? net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.timeService().resolveZoneId(null).getId()
+                        : policy.getSyncZoneId(),
+                sync && plan != null && Boolean.TRUE.equals(plan.getEnabled()) ? plan.getNextFireAt() : null,
+                List.copyOf(tree.values()), last);
     }
 
     DirectorySyncScope initializationForConfirmation(TenantIdentityPolicy policy, String scopeId) {

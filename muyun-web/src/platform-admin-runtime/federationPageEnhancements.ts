@@ -1,6 +1,7 @@
 import { defineComponent, h, type Component, type PropType } from 'vue';
 import type { ModulePageDrawerContext, ModulePageEnhancement } from '@muyun/dynamic-page-runtime';
 import DirectoryPolicyDrawer from './federation/DirectoryPolicyDrawer.vue';
+import ImportedDirectoryPolicyDrawer from './federation/ImportedDirectoryPolicyDrawer.vue';
 import ExternalIdentityReclaimDrawer from './federation/ExternalIdentityReclaimDrawer.vue';
 import JoinApplicationReviewDrawer from './federation/JoinApplicationReviewDrawer.vue';
 import DirectorySyncSummary from './federation/DirectorySyncSummary.vue';
@@ -65,6 +66,23 @@ export const tenantIdentityPolicyPageEnhancement: ModulePageEnhancement = {
   target: { moduleAlias: 'iam.tenant_identity_policy' },
   detail: {
     actions: [
+      {
+        key: 'imported-directory-policy-settings',
+        actionCode: 'viewImportedSettings',
+        title: '配置登录与同步',
+        titleKey: 'platform.imported-policy.title',
+        state: (record, context) => ({
+          visible: context?.module.can('viewImportedSettings', String(record.id)) === true,
+        }),
+        run: ({ openDrawer }) =>
+          openDrawer({
+            title: '配置登录与同步',
+            titleKey: 'platform.imported-policy.title',
+            width: 'wide',
+            dismissal: 'explicit',
+            component: ImportedDirectoryPolicyDrawer,
+          }),
+      },
       {
         key: 'directory-preview',
         actionCode: 'preview',

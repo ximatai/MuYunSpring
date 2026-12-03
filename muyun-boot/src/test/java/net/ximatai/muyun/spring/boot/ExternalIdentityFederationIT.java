@@ -1324,6 +1324,28 @@ class ExternalIdentityFederationIT {
                 "select id from platform_job_run where plan_id=? and trigger_type='SCHEDULE' and status='PENDING'", String.class, planId);
         assertCanOpenDirectoryJob(scheduled, token);
         assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        String settingsPath = policyPath + "/imported-settings";
+        var settings = initializationExchange(HttpMethod.GET, settingsPath, null, token);
+        assertThat(settings.getStatusCode()).as("settings: %s", settings.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(settings.getBody().path("nodes").toString()).contains("Import parent", "Import branch", "Import team");
+        assertThat(settings.getBody().path("recentRun").path("id").asText()).isEqualTo(scheduled);
+        assertThat(settings.getBody().path("recentRun").path("trigger").asText()).isEqualTo("SCHEDULE");
+        assertThat(settings.getBody().path("nextRun").isTextual()).isTrue();
+        var draft = initializationExchange(HttpMethod.POST, settingsPath + "/next-run",
+                Map.of("expression", "0 0 6 * * MON-FRI"), token);
+        assertThat(draft.getStatusCode()).as("schedule estimate: %s", draft.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(draft.getBody().path("nextRun").isTextual()).isTrue();
+        var change = Map.of("version", settings.getBody().path("version").asInt(), "loginEnabled", true,
+                "syncEnabled", false, "expression", "0 0 6 * * MON-FRI");
+        var changed = initializationExchange(HttpMethod.POST, settingsPath, change, token);
+        assertThat(changed.getStatusCode()).as("save settings: %s", changed.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(changed.getBody().path("loginEnabled").asBoolean()).isTrue();
+        assertThat(changed.getBody().path("syncEnabled").asBoolean()).isFalse();
+        assertThat(changed.getBody().path("nextRun").isNull()).isTrue();
+        assertThat(initializationExchange(HttpMethod.POST, settingsPath, change, token).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exchange(HttpMethod.GET, settingsPath, null, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
     }
 
     @Test
