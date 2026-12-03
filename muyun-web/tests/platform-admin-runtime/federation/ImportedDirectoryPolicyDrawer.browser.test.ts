@@ -35,6 +35,7 @@ it('shows the confirmed tree first, previews a draft schedule and saves with the
     ],
   };
   const nextRun = '2026-12-07T00:00:00Z';
+  const recentRun = { id: 'scheduled-job', trigger: 'SCHEDULE', status: 'PARTIAL', finishedAt: nextRun };
   const http: HttpClient = {
     async request(options) {
       calls.push(options);
@@ -42,8 +43,29 @@ it('shows the confirmed tree first, previews a draft schedule and saves with the
       if (options.path === path && options.method === 'GET') return { ...saved } as never;
       if (options.path === path && options.method === 'POST') {
         const change = options.body as { loginEnabled: boolean; syncEnabled: boolean; expression: string };
-        return { ...saved, ...change, version: 4, nextRun: change.syncEnabled ? nextRun : null } as never;
+        return {
+          ...saved,
+          ...change,
+          version: 4,
+          nextRun: change.syncEnabled ? nextRun : null,
+          recentRun: change.syncEnabled ? recentRun : undefined,
+        } as never;
       }
+      if (options.path === '/platform.module/platform.job_run/view-context')
+        return {
+          moduleAlias: 'platform.job_run',
+          capabilities: [],
+          actions: [{ actionCode: 'view', authorized: true }],
+        } as never;
+      if (options.path === '/platform.job_run/actions/scheduled-job')
+        return { recordId: 'scheduled-job', actions: [{ actionCode: 'view', available: true }] } as never;
+      if (options.path === '/platform.job_run/view/scheduled-job')
+        return {
+          id: recentRun.id,
+          status: recentRun.status,
+          resultCode: 'DIRECTORY_UNKNOWN_STATUS',
+          statisticsJson: { accountsCreated: 0, accountsReused: 2, people: 4, peopleSkipped: 2 },
+        } as never;
       throw new Error(`Unexpected request: ${options.path}`);
     },
   };
@@ -103,6 +125,12 @@ it('shows the confirmed tree first, previews a draft schedule and saves with the
     scroll.scrollTop = scroll.scrollHeight;
     expect(scroll.scrollTop).toBeGreaterThan(0);
     expect(save.element().getBoundingClientRect().y).toBe(saveY);
+    await expect.element(page.getByText('定时同步 · 部分完成')).toBeVisible();
+    await page.getByRole('button', { name: '查看结果' }).click();
+    await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
+    await expect.element(page.getByText('部分完成', { exact: true })).toBeVisible();
+    const skipped = page.getByText('跳过人员', { exact: true }).element().parentElement;
+    expect(skipped?.querySelector('dd')?.textContent).toBe('2 人');
   } finally {
     wrapper.unmount();
   }

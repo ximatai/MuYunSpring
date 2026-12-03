@@ -122,13 +122,14 @@ public class DirectorySyncJob implements JobHandler {
     public static class Statistics {
         public long organizations, people, duplicates, conflicts, failedPages, unknownStatus;
         // Null means the run started before account outcomes were recorded.
-        public Long accountsCreated, accountsReused;
+        public Long accountsCreated, accountsReused, peopleSkipped;
         public List<String> failures = new ArrayList<>();
 
         static Statistics start() {
             var stats = new Statistics();
             stats.accountsCreated = 0L;
             stats.accountsReused = 0L;
+            stats.peopleSkipped = 0L;
             return stats;
         }
 
@@ -137,7 +138,7 @@ public class DirectorySyncJob implements JobHandler {
                 case CREATED -> { if (accountsCreated != null) accountsCreated++; }
                 case REUSED -> { if (accountsReused != null) accountsReused++; }
                 case CONFLICT -> conflicts++;
-                case SKIPPED -> { }
+                case SKIPPED -> { if (peopleSkipped != null) peopleSkipped++; }
             }
         }
 
@@ -151,6 +152,7 @@ public class DirectorySyncJob implements JobHandler {
             result.put("failedPages", failedPages);
             if (accountsCreated != null) result.put(preview ? "expectedAccountsCreated" : "accountsCreated", accountsCreated);
             if (accountsReused != null) result.put(preview ? "expectedAccountsReused" : "accountsReused", accountsReused);
+            if (peopleSkipped != null) result.put("peopleSkipped", peopleSkipped);
             return result;
         }
     }
@@ -308,13 +310,16 @@ public class DirectorySyncJob implements JobHandler {
                                         }
                                         stats.record(outcome);
                                     }
+                                } else {
+                                    stats.record(DirectorySyncWriter.PersonOutcome.SKIPPED);
                                 }
                             } else if (applyingInitialization) {
                                 directoryInitializationTargets(scope, roots.getFirst());
                                 var reviewed = reviewedInitializationOutcome(run, approvedPreviewId, seen.getExternalUserId());
-                                if (reviewed != DirectorySyncWriter.PersonOutcome.SKIPPED)
-                                    stats.record(writer.applyInitialization(run, scope, provider, resolved,
-                                            seen.getPrimaryDepartmentSource(), reviewed));
+                                stats.record(reviewed == DirectorySyncWriter.PersonOutcome.SKIPPED
+                                        ? reviewed
+                                        : writer.applyInitialization(run, scope, provider, resolved,
+                                                seen.getPrimaryDepartmentSource(), reviewed));
                             } else if (!cursor.incompleteObservations || !"active".equals(person.status())) {
                                 var outcome = previewingInitialization && !"active".equals(person.status())
                                         ? DirectorySyncWriter.PersonOutcome.SKIPPED

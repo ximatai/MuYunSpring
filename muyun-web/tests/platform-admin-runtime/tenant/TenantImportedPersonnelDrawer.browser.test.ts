@@ -162,6 +162,8 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
     await expect.element(page.getByText('0 人', { exact: true })).toBeVisible();
     await expect.element(page.getByText('25 人', { exact: true })).toBeVisible();
+    const skipped = page.getByText('跳过人员', { exact: true }).element().parentElement;
+    expect(skipped?.querySelector('dd')?.textContent).toBe('—');
     await expect.element(page.getByText('DIRECTORY_COMPLETED', { exact: true })).not.toBeVisible();
     await page.getByText('运行详情', { exact: true }).click();
     await expect.element(page.getByText('DIRECTORY_COMPLETED', { exact: true })).toBeVisible();

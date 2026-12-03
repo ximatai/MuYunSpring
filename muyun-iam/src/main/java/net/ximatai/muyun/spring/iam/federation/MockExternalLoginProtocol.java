@@ -43,11 +43,6 @@ public class MockExternalLoginProtocol implements ExternalLoginProtocol {
     }
 
     @Override
-    public boolean requiresPlatformApiBaseUrl() {
-        return true;
-    }
-
-    @Override
     public URI authorizationUri(IdentityProviderDescriptor provider, ExternalAuthorizationContext context) {
         return ExternalIdentityUris.withQuery(
                 ExternalIdentityUris.resolve(context.apiBaseUri(), "iam.auth/external/mock/authorize"),

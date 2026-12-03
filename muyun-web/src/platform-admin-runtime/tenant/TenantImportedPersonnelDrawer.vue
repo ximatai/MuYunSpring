@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
+import { actionResultData, withHttpHeaders } from '@muyun/web-core';
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import { useCurrentUserContext } from '../currentUserContext';
-import DirectoryJobOutcome from '../federation/DirectoryJobOutcome.vue';
-import {
-  ModuleReferenceRecordDetailBrowser,
-  type ModulePageDrawerContext,
-} from '@muyun/dynamic-page-runtime';
+import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
+import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import {
   DrawerOperationBar,
-  RecordDetailFields,
-  ReferenceRecordDetailBrowser,
   ReferencePicker,
   presentPlatformError,
   type ReferencePickerProvider,
@@ -68,7 +63,6 @@ type People = {
 type Group = { node: UiTreeNode; filter: Filter; total: number };
 
 const props = defineProps<{ context: ModulePageDrawerContext }>();
-const { t } = useLanguageContext();
 const currentUser = useCurrentUserContext();
 const tenantId = String(props.context.record?.id ?? '');
 const http = withHttpHeaders(props.context.module.http, { 'X-MuYun-Tenant-Id': tenantId });
@@ -90,8 +84,7 @@ const expanded = ref(['hold', 'pending', 'missing', 'placed', 'assigned']);
 const keyword = ref('');
 const page = ref(1);
 const busy = ref(false);
-const recordBrowser = ref<InstanceType<typeof ModuleReferenceRecordDetailBrowser>>();
-const outcomeBrowser = ref<InstanceType<typeof ReferenceRecordDetailBrowser>>();
+const jobBrowser = ref<InstanceType<typeof DirectoryJobBrowser>>();
 let active = true;
 onBeforeUnmount(() => {
   active = false;
@@ -106,8 +99,7 @@ watch(
     providers.value = [];
     options.value = undefined;
     resetReview();
-    outcomeBrowser.value?.browser.dispose();
-    recordBrowser.value?.browser.dispose();
+    jobBrowser.value?.dispose();
   },
   { flush: 'sync' },
 );
@@ -290,16 +282,6 @@ async function cancelPreview() {
 async function confirm() {
   if (!approval.value || !source.value?.policyId) return;
   formalJob.value = await policyAction<string>(source.value.policyId, 'confirmScope', approval.value, true);
-}
-function openJob(id: string) {
-  void recordBrowser.value?.openRecord('platform.job_run', id);
-}
-function openOutcome(id: string) {
-  void outcomeBrowser.value?.browser.open('platform.job_run', id);
-}
-async function openJobManagement(id: string) {
-  await outcomeBrowser.value?.browser.close();
-  if (active) openJob(id);
 }
 const outcomeTitles: Record<string, string> = {
   CREATED: '预计新增',
@@ -687,7 +669,9 @@ const groups = computed(() => {
       </section>
     </div>
     <DrawerOperationBar>
-      <UiButton v-if="previewJob" :disabled="busy" @click="openJob(previewJob)">查看预览作业</UiButton>
+      <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)"
+        >查看预览作业</UiButton
+      >
       <UiButton
         v-if="source?.scopeId && source.imported && (!receipt || source.discardable)"
         :disabled="busy"
@@ -718,26 +702,12 @@ const groups = computed(() => {
         @click="run(confirm)"
         >确认开户</UiButton
       >
-      <UiButton v-if="receipt" type="primary" @click="openOutcome(receipt)">查看开户作业</UiButton>
+      <UiButton v-if="receipt" type="primary" @click="jobBrowser?.openSummary(receipt)"
+        >查看开户作业</UiButton
+      >
       <UiButton v-if="receipt" :disabled="busy" @click="run(refreshStatus)">刷新状态</UiButton>
     </DrawerOperationBar>
-    <ModuleReferenceRecordDetailBrowser ref="recordBrowser" :http="http" />
-    <ReferenceRecordDetailBrowser ref="outcomeBrowser" :http="http">
-      <template #detail="{ record, context }">
-        <DirectoryJobOutcome :record="record">
-          <RecordDetailFields
-            v-if="outcomeBrowser"
-            :record="record"
-            :fields="outcomeBrowser.browser.fields.value"
-            :option-context="context"
-            :file-transfer-context="context"
-          />
-          <UiButton @click="openJobManagement(String(record.id))">
-            {{ t('platform.directory-job.management', '打开作业管理详情') }}
-          </UiButton>
-        </DirectoryJobOutcome>
-      </template>
-    </ReferenceRecordDetailBrowser>
+    <DirectoryJobBrowser ref="jobBrowser" :http="http" show-record-fields />
   </div>
 </template>
 

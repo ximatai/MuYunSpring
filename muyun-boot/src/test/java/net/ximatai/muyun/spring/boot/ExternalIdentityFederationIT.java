@@ -1323,6 +1323,13 @@ class ExternalIdentityFederationIT {
         String scheduled = jdbcTemplate.queryForObject(
                 "select id from platform_job_run where plan_id=? and trigger_type='SCHEDULE' and status='PENDING'", String.class, planId);
         assertCanOpenDirectoryJob(scheduled, token);
+        var scheduledRun = exchange(HttpMethod.GET, "/platform.job_run/view/" + scheduled, null, token).getBody();
+        var scheduledCounts = mapper
+                .readTree(scheduledRun.path("statisticsJson").asText());
+        assertThat(scheduledCounts.path("people").asInt(-1)).isEqualTo(4);
+        assertThat(scheduledCounts.path("accountsCreated").asInt(-1)).isZero();
+        assertThat(scheduledCounts.path("accountsReused").asInt(-1)).isEqualTo(2);
+        assertThat(scheduledCounts.path("peopleSkipped").asInt(-1)).isEqualTo(2);
         assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
         String settingsPath = policyPath + "/imported-settings";
         var settings = initializationExchange(HttpMethod.GET, settingsPath, null, token);

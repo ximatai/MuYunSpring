@@ -1,38 +1,20 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
-import { jsonObject, statistic } from './federationPresentation';
+import { directoryJobStatus, jsonObject, statistic } from './federationPresentation';
 
 const props = defineProps<{ record: Record<string, unknown> }>();
 const { t, languageTag } = useLanguageContext();
 const diagnosticHeading = useId();
 const stats = computed(() => jsonObject(props.record.statisticsJson));
 const format = computed(() => new Intl.NumberFormat(languageTag.value));
-const status = computed(() => {
-  if (props.record.resultCode === 'DIRECTORY_PARTIAL') return t('platform.directory-job.partial', '部分完成');
-  switch (props.record.status) {
-    case 'SUCCEEDED':
-      return t('platform.directory-job.completed', '已完成');
-    case 'FAILED':
-      return t('platform.directory-job.failed', '运行失败');
-    case 'RUNNING':
-      return t('platform.directory-job.running', '运行中');
-    case 'PENDING':
-      return t('platform.directory-job.pending', '等候执行');
-    case 'RETRY':
-      return t('platform.directory-job.retry', '等待重试');
-    case 'CANCELLED':
-      return t('platform.directory-job.cancelled', '已取消');
-    default:
-      return String(props.record.status ?? '—');
-  }
-});
 const metrics = computed(() => [
   { key: 'accountsCreated', label: t('platform.directory-job.created', '新增账号') },
   { key: 'accountsReused', label: t('platform.directory-job.reused', '复用账号') },
   { key: 'people', label: t('platform.directory-job.people', '扫描人员') },
 ]);
 const diagnostics = computed(() => [
+  { key: 'peopleSkipped', label: t('platform.directory-job.skipped', '跳过人员'), pages: false },
   { key: 'conflicts', label: t('platform.directory-job.conflicts', '账号或任职冲突'), pages: false },
   { key: 'unknownStatus', label: t('platform.federation.unknown-status', '来源状态未知'), pages: false },
   { key: 'failedPages', label: t('platform.directory-job.failed-pages', '读取或处理失败页'), pages: true },
@@ -51,7 +33,7 @@ function amount(key: string, pages = false) {
   <article class="directory-job">
     <header>
       <h2>{{ t('platform.directory-job.outcome', '开户结果') }}</h2>
-      <span class="status" :data-state="record.status">{{ status }}</span>
+      <span class="status" :data-state="record.status">{{ directoryJobStatus(t, record.status) }}</span>
     </header>
     <dl class="metrics">
       <div v-for="metric in metrics" :key="metric.key">

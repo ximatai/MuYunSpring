@@ -2,17 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { actionResultData, useLanguageContext } from '@muyun/web-core';
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
-import {
-  type ModulePageDrawerContext,
-  ModuleReferenceRecordDetailBrowser,
-} from '@muyun/dynamic-page-runtime';
-import {
-  DrawerOperationBar,
-  presentPlatformError,
-  ReferenceRecordDetailBrowser,
-} from '@muyun/platform-components';
+import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
+import { DrawerOperationBar, presentPlatformError } from '@muyun/platform-components';
 import { UiButton, UiSelect, UiSwitch, UiTree, type UiTreeNode } from '@muyun/vue-ui-antdv';
-import DirectoryJobOutcome from './DirectoryJobOutcome.vue';
+import DirectoryJobBrowser from './DirectoryJobBrowser.vue';
+import { directoryJobStatus } from './federationPresentation';
 import { useCurrentUserContext } from '../currentUserContext';
 
 type Node = { key: string; parentKey?: string; title: string };
@@ -46,16 +40,14 @@ const busy = ref(false);
 const estimated = ref<string>();
 const estimateFailed = ref(false);
 const savedNotice = ref(false);
-const standardBrowser = ref<InstanceType<typeof ModuleReferenceRecordDetailBrowser>>();
-const outcomeBrowser = ref<InstanceType<typeof ReferenceRecordDetailBrowser>>();
+const jobBrowser = ref<InstanceType<typeof DirectoryJobBrowser>>();
 let alive = true;
 
 function resetView() {
   alive = false;
   policy.value = undefined;
   draft.value = undefined;
-  standardBrowser.value?.browser.dispose();
-  outcomeBrowser.value?.browser.dispose();
+  jobBrowser.value?.dispose();
 }
 onBeforeUnmount(resetView);
 watch(
@@ -226,31 +218,6 @@ const stateText = (enabled: boolean) =>
   enabled
     ? t('platform.imported-policy.enabled', '当前已开启')
     : t('platform.imported-policy.disabled', '当前已关闭');
-function jobStatus(code: string) {
-  switch (code) {
-    case 'SUCCEEDED':
-      return t('platform.directory-job.completed', '已完成');
-    case 'FAILED':
-      return t('platform.directory-job.failed', '运行失败');
-    case 'RUNNING':
-      return t('platform.directory-job.running', '运行中');
-    case 'PENDING':
-      return t('platform.directory-job.pending', '等候执行');
-    case 'RETRY':
-      return t('platform.directory-job.retry', '等待重试');
-    case 'CANCELLED':
-      return t('platform.directory-job.cancelled', '已取消');
-    default:
-      return code;
-  }
-}
-function openRun(id: string) {
-  void outcomeBrowser.value?.browser.open('platform.job_run', id);
-}
-async function openStandard(id: string) {
-  await outcomeBrowser.value?.browser.close();
-  if (alive) void standardBrowser.value?.openRecord('platform.job_run', id);
-}
 </script>
 
 <template>
@@ -365,7 +332,7 @@ async function openStandard(id: string) {
                         ? t('platform.imported-policy.sync', '定时同步')
                         : t('platform.imported-policy.manual', '手动同步')
                     }}
-                    · {{ jobStatus(policy.recentRun.status) }}
+                    · {{ directoryJobStatus(t, policy.recentRun.status) }}
                   </p>
                   <p v-if="policy.recentRun.finishedAt">
                     {{ t('platform.imported-policy.finished', '完成于') }}
@@ -376,7 +343,7 @@ async function openStandard(id: string) {
                 </template>
                 <p v-else>{{ t('platform.imported-policy.no-run', '尚未运行') }}</p>
               </div>
-              <UiButton v-if="policy.recentRun" @click="openRun(policy.recentRun.id)">
+              <UiButton v-if="policy.recentRun" @click="jobBrowser?.openSummary(policy.recentRun.id)">
                 {{ t('platform.imported-policy.open-run', '查看结果') }}
               </UiButton>
             </div>
@@ -411,16 +378,7 @@ async function openStandard(id: string) {
     <UiButton v-else :loading="busy" @click="run(load)">
       {{ t('platform.action.reload', '重新加载') }}
     </UiButton>
-    <ReferenceRecordDetailBrowser ref="outcomeBrowser" :http="http">
-      <template #detail="{ record }">
-        <DirectoryJobOutcome :record="record">
-          <UiButton @click="openStandard(String(record.id))">
-            {{ t('platform.directory-job.management', '打开作业管理详情') }}
-          </UiButton>
-        </DirectoryJobOutcome>
-      </template>
-    </ReferenceRecordDetailBrowser>
-    <ModuleReferenceRecordDetailBrowser ref="standardBrowser" :http="http" />
+    <DirectoryJobBrowser ref="jobBrowser" :http="http" />
   </div>
 </template>
 
