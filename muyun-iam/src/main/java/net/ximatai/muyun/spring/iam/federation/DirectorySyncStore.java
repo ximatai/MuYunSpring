@@ -66,7 +66,7 @@ final class DirectorySyncStore {
                     where tenant_id = ? and run_id = ? and deleted = false
                 ), people as (
                     select s.external_user_id as id,
-                        jsonb_build_array(s.person::jsonb, p.id,
+                        jsonb_build_array(s.person::jsonb, case when ? then s.primary_department_id else p.id end,
                             (select jsonb_agg(d.id order by d.id)
                              from jsonb_array_elements_text(s.department_ids::jsonb) as membership(id)
                              join department d on d.id = membership.id)) as observation
@@ -82,7 +82,8 @@ final class DirectorySyncStore {
                     encode(sha256(convert_to(jsonb_build_array(kind, id, observation)::text, 'UTF8')), 'hex'),
                     '' order by kind, id), ''), 'UTF8')), 'hex') as fingerprint
                 from facts
-                """, run.getTenantId(), run.getId(), run.getTenantId(), run.getId());
+                """, run.getTenantId(), run.getId(),
+                scopes.findById(run.getScopeId()).getImportedPlacements() != null, run.getTenantId(), run.getId());
         return (String) result.getFirst().get("fingerprint");
     }
 

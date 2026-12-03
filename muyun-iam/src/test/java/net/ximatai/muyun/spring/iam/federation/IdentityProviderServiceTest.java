@@ -12,6 +12,7 @@ import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.runtime.PlatformRuntimeMode;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +26,22 @@ class IdentityProviderServiceTest {
     private final ExternalIdentityDao identityDao = mock(ExternalIdentityDao.class);
     private final IdentityProviderService service = new IdentityProviderService(mock(IdentityProviderDao.class),
             List.of(new StrictProtocol()), List.of(), identityDao, name -> "MUYUN_TEST_CLIENT_SECRET".equals(name) ? "s3cr3t" : null, mock(ExternalIdentityAdmissionLocks.class));
+
+    @Test
+    void preservesPlatformApiBaseUrlRequirementForExistingProtocols() {
+        assertThatThrownBy(() -> service.requireLoginProtocolAddresses(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("muyun.iam.federation.api-base-url is required for login protocols: strict");
+        var mockProtocol = new MockExternalLoginProtocol(() -> PlatformRuntimeMode.DEVELOPMENT);
+        var serviceWithMock = new IdentityProviderService(mock(IdentityProviderDao.class),
+                List.of(new StrictProtocol(), mockProtocol), List.of(), identityDao,
+                mock(ExternalIdentityAdmissionLocks.class));
+
+        assertThatThrownBy(() -> serviceWithMock.requireLoginProtocolAddresses(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("muyun.iam.federation.api-base-url is required for login protocols: mock, strict");
+        serviceWithMock.requireLoginProtocolAddresses(URI.create("http://localhost:8080/api/"));
+    }
 
     @Test
     void directoryOnlyProtocolsAlsoLockTheirAuthorityConfigurationOnceBound() {
@@ -76,6 +93,8 @@ class IdentityProviderServiceTest {
     void onlyPlatformSuperAdministratorsMaintainProviders() {
         try (var ignored = CurrentUserContext.use(CurrentUser.tenantUser("u1", "alice", "tenant-a"))) {
             assertThatThrownBy(() -> service.beforePrepareInsert(provider("corp_idp")))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+            assertThatThrownBy(() -> service.editorOptions("corp_idp"))
                     .isInstanceOf(PlatformAccessDeniedException.class);
         }
     }
@@ -152,9 +171,13 @@ class IdentityProviderServiceTest {
         changed.setExternalEnterpriseId("corp-b");
         try (var ignored = systemUser()) {
             when(identityDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
+            assertThat(service.editorOptions(null).protocols())
+                    .containsExactly(new IdentityProviderService.ProtocolOption("strict", false));
+            assertThat(service.editorOptions("corp_idp").identityLocked()).isFalse();
             service.beforeUpdate(changed, existing);
 
             when(identityDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(new ExternalIdentity()));
+            assertThat(service.editorOptions("corp_idp").identityLocked()).isTrue();
             assertThatThrownBy(() -> service.beforeUpdate(changed, existing)).isInstanceOf(PlatformException.class);
             IdentityProvider renamed = provider("corp_idp");
             renamed.setExternalEnterpriseId("corp-a");

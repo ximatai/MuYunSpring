@@ -151,6 +151,7 @@ class ExternalIdentityFederationIT {
         registry.add("muyun.runtime.mode", () -> "development");
         registry.add("muyun.iam.federation.enabled", () -> "true");
         registry.add("muyun.iam.federation.mock.enabled", () -> "true");
+        registry.add("muyun.iam.federation.welink.enabled", () -> "true");
         registry.add("muyun.iam.federation.reclaim.require-reference-protection", () -> "true");
         registry.add("muyun.iam.federation.api-base-url", () -> "http://platform.test/api");
         registry.add("muyun.iam.federation.workbench-url", () -> "http://workbench.test/app/");
@@ -576,6 +577,105 @@ class ExternalIdentityFederationIT {
     @BeforeEach
     void setUpRestTemplate() {
         restTemplate = new TestRestTemplate(new RestTemplateBuilder().rootUri("http://localhost:" + port + "/api"));
+    }
+
+    @Test
+    void standardIdentityProviderSaveKeepsWeLinkBindingsInTheirApplicationScope() {
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?",
+                UserAccountService.PLATFORM_SUPER_ADMIN_USER_ID);
+        var login = post("/iam.auth/login", Map.of("username", "admin", "password", "admin123"), null);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String token = login.getBody().path("token").asText();
+        String path = "/iam.identity_provider";
+        String original = "editor_original";
+        String alias = "editor_alias";
+        String enterprise = "editor-enterprise";
+        String oldNamespace = "welink:old-app";
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(Map.of(
+                "id", original, "title", "Original WeLink", "providerType", "welink",
+                "externalEnterpriseId", enterprise, "clientId", "old-app",
+                "clientSecretEnvironmentVariable", "MUYUN_WELINK_EDITOR_CLIENT_SECRET"));
+        var inserted = post(path + "/insert", payload, token);
+        assertThat(inserted.getStatusCode().is2xxSuccessful()).as("%s", inserted.getBody()).isTrue();
+        assertThat(exchange(HttpMethod.GET, path + "/view/" + original, null, token).getBody()
+                .path("identityNamespace").asText()).isEqualTo(oldNamespace);
+
+        try (var current = CurrentUserContext.use(CurrentUser.systemUser("editor-it", "editor-it"));
+             var tenant = TenantContext.use(TENANT)) {
+            String username = "editor-regression-user";
+            createUser(username);
+            var user = userAccountService.list(Criteria.of().eq("username", username), new PageRequest(0, 1)).getFirst();
+            var binding = new ExternalIdentity();
+            binding.setProviderId(original);
+            binding.setIdentityNamespace(oldNamespace);
+            binding.setExternalEnterpriseId(enterprise);
+            binding.setExternalUserId("same-external-user-id");
+            binding.setUserId(user.getId());
+            binding.setBindingSource(ExternalIdentityBindingSource.SELF_BIND);
+            binding.setBoundAt(Instant.now());
+            externalIdentityService.insert(binding);
+        }
+
+        var mock = post(path + "/insert", Map.of("id", alias, "title", "Mock draft", "providerType", "mock",
+                "configuration", "{\"directory\":\"{\\\"departments\\\":[],\\\"people\\\":[],\\\"failPages\\\":[]}\"}"), token);
+        assertThat(mock.getStatusCode().is2xxSuccessful()).as("%s", mock.getBody()).isTrue();
+        String legacyScalars = "{\"minRequestIntervalMillis\":100,\"pageSize\":40}";
+        payload.put("id", alias);
+        payload.put("version", providerVersion(alias));
+        payload.put("configuration", legacyScalars);
+        var converted = post(path + "/update/" + alias, payload, token);
+        assertThat(converted.getStatusCode().is2xxSuccessful()).as("%s", converted.getBody()).isTrue();
+        var convertedRow = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(convertedRow.path("identityNamespace").asText()).isEqualTo(oldNamespace);
+        assertThat(convertedRow.path("configuration").asText()).isEqualTo(legacyScalars);
+
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "new-app");
+        payload.put("identityNamespace", oldNamespace);
+        var retargeted = post(path + "/update/" + alias, payload, token);
+        assertThat(retargeted.getStatusCode().is2xxSuccessful()).as("%s", retargeted.getBody()).isTrue();
+        var moved = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(moved.path("identityNamespace").asText()).isEqualTo("welink:new-app");
+        // The binding key used by admission now misses under the new app and is intact under the old app.
+        String bindingNamespace = jdbcTemplate.queryForObject("""
+                select identity_namespace from iam_external_identity
+                where tenant_id = ? and external_enterprise_id = ? and external_user_id = ?
+                """, String.class, TENANT, enterprise, "same-external-user-id");
+        assertThat(bindingNamespace).isEqualTo(oldNamespace).isNotEqualTo(moved.path("identityNamespace").asText());
+
+        payload.put("version", providerVersion(original));
+        var boundUpdate = post(path + "/update/" + original, payload, token);
+        assertThat(boundUpdate.getStatusCode()).as("%s", boundUpdate.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        var legacySource = post(path + "/insert", Map.of("id", "editor_legacy_scope", "title", "Legacy scope",
+                "providerType", "mock", "identityNamespace", "welink:occupied", "externalEnterpriseId", enterprise), token);
+        assertThat(legacySource.getStatusCode().is2xxSuccessful()).as("%s", legacySource.getBody()).isTrue();
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "occupied");
+        payload.remove("identityNamespace");
+        var conflicting = post(path + "/update/" + alias, payload, token);
+        assertThat(conflicting.getStatusCode()).as("%s", conflicting.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+        payload.put("id", "editor_legacy_scope");
+        payload.put("version", providerVersion("editor_legacy_scope"));
+        var reused = post(path + "/update/editor_legacy_scope", payload, token);
+        assertThat(reused.getStatusCode()).as("%s", reused.getBody()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        jdbcTemplate.update("update iam_identity_provider set client_secret_environment_variable = null where id = ?", alias);
+        payload.put("id", alias);
+        payload.put("version", providerVersion(alias));
+        payload.put("clientId", "new-app");
+        payload.put("identityNamespace", "welink:new-app");
+        payload.remove("clientSecretEnvironmentVariable");
+        payload.put("title", "Renamed legacy provider");
+        var renamed = post(path + "/update/" + alias, payload, token);
+        assertThat(renamed.getStatusCode().is2xxSuccessful()).as("%s", renamed.getBody()).isTrue();
+        var legacy = exchange(HttpMethod.GET, path + "/view/" + alias, null, token).getBody();
+        assertThat(legacy.path("configuration").asText()).isEqualTo(legacyScalars);
+        assertThat(legacy.path("clientSecretEnvironmentVariable").isNull() || !legacy.has("clientSecretEnvironmentVariable")).isTrue();
+    }
+
+    private int providerVersion(String id) {
+        return jdbcTemplate.queryForObject("select version from iam_identity_provider where id = ?", Integer.class, id);
     }
 
     @Test
@@ -1039,6 +1139,223 @@ class ExternalIdentityFederationIT {
     }
 
     @Test
+    void organizationImportWritesOnlyReviewedNodesAndReusesTheirMappings() throws Exception {
+        String providerId = "organization_import_http";
+        var mapper = new ObjectMapper();
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("organization-import-it", "Test"));
+             var system = TenantContext.system("organization import HTTP fixture")) {
+            var provider = new IdentityProvider();
+            provider.setId(providerId);
+            provider.setTitle(providerId);
+            provider.setProviderType(MockExternalLoginProtocol.PROVIDER_TYPE);
+            provider.setExternalEnterpriseId(providerId);
+            provider.setIdentityNamespace(providerId);
+            var directory = new net.ximatai.muyun.spring.iam.federation.MockExternalDirectoryProtocol.Data(
+                    List.of(new ExternalDirectoryProtocol.Department("enterprise", null, "Company"),
+                            new ExternalDirectoryProtocol.Department("pilot", "enterprise", "Import parent"),
+                            new ExternalDirectoryProtocol.Department("branch", "pilot", "Import branch"),
+                            new ExternalDirectoryProtocol.Department("intermediate", "branch", "Omitted intermediate"),
+                            new ExternalDirectoryProtocol.Department("team", "intermediate", "Import team"),
+                            new ExternalDirectoryProtocol.Department("excluded", "pilot", "Omitted sibling"),
+                            new ExternalDirectoryProtocol.Department("other", "enterprise", "Other division")),
+                    List.of(
+                            new ExternalDirectoryProtocol.Person("mapped-team", "Mapped employee", "OI101", "team", List.of("team", "branch"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-direct", "Direct employee", "OI102", "branch", List.of("branch", "team"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-missing", "Missing primary", "OI103", "excluded", List.of("excluded", "team"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-parent", "Unassigned employee", "OI104", "pilot", List.of("pilot"), "active", null, null)),
+                    List.of());
+            provider.setConfiguration(mapper.writeValueAsString(Map.of("directory", mapper.writeValueAsString(directory))));
+            identityProviderService.insert(provider);
+        }
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?",
+                UserAccountService.PLATFORM_SUPER_ADMIN_USER_ID);
+        var login = post("/iam.auth/login", Map.of("username", "admin", "password", "admin123"), null);
+        String token = login.getBody().path("token").asText();
+        assertThat(token).isNotBlank();
+        String path = "/iam.tenant_identity_policy/initialization/" + TENANT;
+        var source = Map.of("providerId", providerId, "rootId", "pilot");
+        assertThat(exchange(HttpMethod.POST, path + "/organization-root", source, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var root = initializationExchange(HttpMethod.POST, path + "/organization-root", source, token);
+        assertThat(root.getStatusCode()).as("root lookup: %s", root.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(root.getBody().toString()).contains("Company", "Import parent").doesNotContain("Other division");
+        assertThat(initializationExchange(HttpMethod.POST, path + "/organization-tree", source, token).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        for (String department : List.of("pilot", "other")) {
+            var grant = initializationExchange(HttpMethod.POST, path + "/grant",
+                    Map.of("providerId", providerId, "departmentIds", List.of(department), "append", true), token);
+            assertThat(grant.getStatusCode()).as("grant: %s", grant.getBody()).isEqualTo(HttpStatus.OK);
+        }
+        var tree = initializationExchange(HttpMethod.POST, path + "/organization-tree", source, token);
+        assertThat(tree.getStatusCode()).as("visible tree: %s", tree.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(tree.getBody().path("nodes").toString()).contains("Omitted intermediate").doesNotContain("Other division");
+        var invalid = Map.of("providerId", providerId, "rootId", "pilot", "nodes", List.of(
+                Map.of("id", "branch", "kind", "ORGANIZATION"),
+                Map.of("id", "team", "kind", "DEPARTMENT"),
+                Map.of("id", "other", "kind", "ORGANIZATION")));
+        assertThat(initializationExchange(HttpMethod.POST, path + "/organization-preview", invalid, token).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        String localOrganization;
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("organization-import-it", "Test"));
+             var tenant = TenantContext.use(TENANT)) {
+            var organization = new Organization();
+            organization.setCode(providerId);
+            organization.setTitle("Import existing target");
+            localOrganization = organizations.insert(organization);
+        }
+        var invalidHierarchy = Map.of("providerId", providerId, "rootId", "pilot", "nodes", List.of(
+                Map.of("id", "pilot", "kind", "DEPARTMENT", "organizationId", localOrganization),
+                Map.of("id", "branch", "kind", "ORGANIZATION")));
+        var invalidPreview = initializationExchange(HttpMethod.POST, path + "/organization-preview", invalidHierarchy, token);
+        assertThat(invalidPreview.getStatusCode()).as("invalid hierarchy: %s", invalidPreview.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(invalidPreview.getBody().path("fingerprint").isNull()).isTrue();
+        assertThat(invalidPreview.getBody().path("rows").get(1).path("action").asText()).isEqualTo("CONFLICT");
+        var plan = Map.of("providerId", providerId, "rootId", "pilot", "nodes", List.of(
+                Map.of("id", "team", "kind", "DEPARTMENT"),
+                Map.of("id", "branch", "kind", "ORGANIZATION"),
+                Map.of("id", "pilot", "kind", "ORGANIZATION")));
+        var preview = initializationExchange(HttpMethod.POST, path + "/organization-preview", plan, token);
+        assertThat(preview.getStatusCode()).as("preview: %s", preview.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(preview.getBody().path("rows").get(2).path("parentId").asText()).isEqualTo("branch");
+        String fingerprint = preview.getBody().path("fingerprint").asText();
+        assertThat(fingerprint).isNotBlank();
+        assertThat(count("iam_directory_organization_import_mapping", "provider_id", providerId)).isZero();
+        var changedPlan = Map.of("providerId", providerId, "rootId", "pilot", "nodes", List.of(
+                Map.of("id", "pilot", "kind", "ORGANIZATION", "title", "Changed after preview"),
+                Map.of("id", "branch", "kind", "ORGANIZATION"),
+                Map.of("id", "team", "kind", "DEPARTMENT")));
+        var stale = initializationExchange(HttpMethod.POST, path + "/organization-import",
+                Map.of("selection", changedPlan, "fingerprint", fingerprint), token);
+        assertThat(stale.getStatusCode().is4xxClientError()).as("stale preview: %s", stale.getBody()).isTrue();
+        assertThat(count("iam_directory_organization_import_mapping", "provider_id", providerId)).isZero();
+        var applied = initializationExchange(HttpMethod.POST, path + "/organization-import",
+                Map.of("selection", plan, "fingerprint", fingerprint), token);
+        assertThat(applied.getStatusCode()).as("apply: %s", applied.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(applied.getBody().path("createdOrganizations").asInt()).isEqualTo(2);
+        assertThat(applied.getBody().path("createdDepartments").asInt()).isEqualTo(1);
+        assertThat(count("iam_directory_organization_import_mapping", "provider_id", providerId)).isEqualTo(3);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isZero();
+        String nestedOrganization = jdbcTemplate.queryForObject(
+                "select id from iam_organization where title = 'Import branch'", String.class);
+        assertThat(jdbcTemplate.queryForObject(
+                "select parent_id from iam_organization where id = ?", String.class, nestedOrganization))
+                .isEqualTo(jdbcTemplate.queryForObject(
+                        "select id from iam_organization where title = 'Import parent'", String.class));
+        assertThat(jdbcTemplate.queryForObject(
+                "select organization_id from iam_department where title = 'Import team'", String.class))
+                .isEqualTo(nestedOrganization);
+        var again = initializationExchange(HttpMethod.POST, path + "/organization-preview", plan, token);
+        assertThat(again.getStatusCode()).as("second preview: %s", again.getBody()).isEqualTo(HttpStatus.OK);
+        var repeated = initializationExchange(HttpMethod.POST, path + "/organization-import",
+                Map.of("selection", plan, "fingerprint", again.getBody().path("fingerprint").asText()), token);
+        assertThat(repeated.getStatusCode()).as("reuse: %s", repeated.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(repeated.getBody().path("reused").asInt()).isEqualTo(3);
+        String positionId;
+        String roleId;
+        String receivingId;
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("organization-import-it", "Test"));
+             var tenant = TenantContext.use(TENANT)) {
+            var category = new PositionCategory(); category.setCode(providerId); category.setTitle("Import category");
+            categories.insert(category);
+            var position = new Position(); position.setCode(providerId); position.setTitle("Import position"); position.setCategoryId(category.getId());
+            positionId = positions.insert(position);
+            var role = new Role(); role.setTitle("Import ordinary member");
+            roleId = roles.insert(role);
+            var receiver = new Department();
+            receiver.setTitle("Import direct receiving");
+            receiver.setCode(providerId);
+            receiver.setOrganizationId(nestedOrganization);
+            receivingId = departments.insert(receiver);
+        }
+        var importedOptions = initializationExchange(HttpMethod.POST, path + "/imported-options", source, token);
+        assertThat(importedOptions.getStatusCode()).as("imported options: %s", importedOptions.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(importedOptions.getBody().path("receivingDepartments").toString()).contains(receivingId);
+        String departmentId = jdbcTemplate.queryForObject("select id from iam_department where title='Import team'", String.class);
+        var staging = Map.<String, Object>of("providerId", providerId, "departmentId", "pilot", "positionId", positionId,
+                "roleId", roleId, "receivingDepartments", Map.of(nestedOrganization, receivingId));
+        String policyId = directoryJobReceipt(path + "/stage-imported", staging, token, MediaType.TEXT_PLAIN, TENANT);
+        String policyPath = "/iam.tenant_identity_policy/" + policyId;
+        String previewJob = directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
+        assertCanOpenDirectoryJob(previewJob, token);
+        var report = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
+        assertThat(report.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(2);
+        var confirmation = Map.of("scopeId", report.path("scopeId").asText(), "runId", report.path("runId").asText());
+        var pageRequest = new java.util.HashMap<String, Object>(confirmation);
+        pageRequest.putAll(Map.of("policyId", policyId, "page", 1, "size", 25, "outcome", "UNPLACED"));
+        var reviewed = initializationExchange(HttpMethod.POST, path + "/imported-people", pageRequest, token);
+        assertThat(reviewed.getStatusCode()).as("person preview: %s", reviewed.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(reviewed.getBody().path("total").asInt()).isEqualTo(2);
+        assertThat(reviewed.getBody().path("records").toString()).contains("PRIMARY_NOT_IMPORTED", "DIRECT_UNASSIGNED");
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isZero();
+        String job = directoryJobReceipt(policyPath + "/confirmScope", confirmation, token, MediaType.TEXT_PLAIN, TENANT);
+        assertCanOpenDirectoryJob(job, token);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        assertThat(count("iam_directory_department_mapping", "provider_id", providerId)).isZero();
+        assertThat(jdbcTemplate.queryForList("select department_id from iam_employee_position where source_provider_id = ?",
+                String.class, providerId)).containsExactlyInAnyOrder(departmentId, receivingId, departmentId);
+        assertThat(count("iam_employment_role_grant", "source_provider_id", providerId)).isEqualTo(2);
+        assertThat(directoryJobReceipt(policyPath + "/confirmScope", confirmation, token, MediaType.TEXT_PLAIN, TENANT))
+                .isEqualTo(job);
+        String sync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
+        assertCanOpenDirectoryJob(sync, token);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        String planId;
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("organization-import-it", "Test"));
+             var tenant = TenantContext.use(TENANT)) {
+            var policy = tenantIdentityPolicyService.select(policyId);
+            policy.setSyncExpression("0 */5 * * * *");
+            policy.setSyncZoneId("Asia/Shanghai");
+            policy.setSyncEnabled(true);
+            tenantIdentityPolicyService.update(policy);
+            planId = tenantIdentityPolicyService.select(policyId).getSyncPlanId();
+        }
+        assertThat(planId).isNotBlank();
+        assertThat(directoryJobReceipt(path + "/stage-imported", staging, token, MediaType.TEXT_PLAIN, TENANT)).isEqualTo(policyId);
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT), token);
+        var revision = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
+        assertThat(revision.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(2);
+        assertThat(revision.path("baseScopeId").asText()).isEqualTo(confirmation.get("scopeId"));
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/confirmScope",
+                Map.of("scopeId", revision.path("scopeId").asText(), "runId", revision.path("runId").asText()),
+                token, MediaType.TEXT_PLAIN, TENANT), token);
+        jdbcTemplate.update("update platform_job_plan set next_fire_at = now() - interval '1 second' where id=?", planId);
+        jobs.scan();
+        String scheduled = jdbcTemplate.queryForObject(
+                "select id from platform_job_run where plan_id=? and trigger_type='SCHEDULE' and status='PENDING'", String.class, planId);
+        assertCanOpenDirectoryJob(scheduled, token);
+        var scheduledRun = exchange(HttpMethod.GET, "/platform.job_run/view/" + scheduled, null, token).getBody();
+        var scheduledCounts = mapper
+                .readTree(scheduledRun.path("statisticsJson").asText());
+        assertThat(scheduledCounts.path("people").asInt(-1)).isEqualTo(4);
+        assertThat(scheduledCounts.path("accountsCreated").asInt(-1)).isZero();
+        assertThat(scheduledCounts.path("accountsReused").asInt(-1)).isEqualTo(2);
+        assertThat(scheduledCounts.path("peopleSkipped").asInt(-1)).isEqualTo(2);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        String settingsPath = policyPath + "/imported-settings";
+        var settings = initializationExchange(HttpMethod.GET, settingsPath, null, token);
+        assertThat(settings.getStatusCode()).as("settings: %s", settings.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(settings.getBody().path("nodes").toString()).contains("Import parent", "Import branch", "Import team");
+        assertThat(settings.getBody().path("recentRun").path("id").asText()).isEqualTo(scheduled);
+        assertThat(settings.getBody().path("recentRun").path("trigger").asText()).isEqualTo("SCHEDULE");
+        assertThat(settings.getBody().path("nextRun").isTextual()).isTrue();
+        var draft = initializationExchange(HttpMethod.POST, settingsPath + "/next-run",
+                Map.of("expression", "0 0 6 * * MON-FRI"), token);
+        assertThat(draft.getStatusCode()).as("schedule estimate: %s", draft.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(draft.getBody().path("nextRun").isTextual()).isTrue();
+        var change = Map.of("version", settings.getBody().path("version").asInt(), "loginEnabled", true,
+                "syncEnabled", false, "expression", "0 0 6 * * MON-FRI");
+        var changed = initializationExchange(HttpMethod.POST, settingsPath, change, token);
+        assertThat(changed.getStatusCode()).as("save settings: %s", changed.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(changed.getBody().path("loginEnabled").asBoolean()).isTrue();
+        assertThat(changed.getBody().path("syncEnabled").asBoolean()).isFalse();
+        assertThat(changed.getBody().path("nextRun").isNull()).isTrue();
+        assertThat(initializationExchange(HttpMethod.POST, settingsPath, change, token).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exchange(HttpMethod.GET, settingsPath, null, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     void tenantInitializationHttpRequiresPlatformAdminAndUsesReviewedRawReceipts() throws Exception {
         String providerId = "initialization_http";
         String otherTenantId = "initialization_other_it";
@@ -1085,6 +1402,13 @@ class ExternalIdentityFederationIT {
         assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
         String systemToken = login.getBody().path("token").asText();
         assertThat(systemToken).isNotBlank();
+        String editorOptionsPath = "/iam.identity_provider/editor-options";
+        var editorOptions = exchange(HttpMethod.GET, editorOptionsPath, null, systemToken);
+        assertThat(editorOptions.getStatusCode()).as("identity provider editor: %s", editorOptions.getBody())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(editorOptions.getBody().path("protocols").toString()).contains("\"type\":\"mock\"");
+        assertThat(exchange(HttpMethod.GET, editorOptionsPath, null, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
         String path = "/iam.tenant_identity_policy/initialization/" + TENANT;
         assertThat(exchange(HttpMethod.GET, path + "/providers", null, passwordLogin("alice")).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
@@ -1120,9 +1444,17 @@ class ExternalIdentityFederationIT {
         assertCanOpenDirectoryJob(applied, systemToken);
         assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(1);
         assertThat(count("iam_external_identity", "external_user_id", "sibling-person")).isZero();
+        var supplementalGrant = initializationExchange(HttpMethod.POST, path + "/grant",
+                Map.of("providerId", providerId, "departmentIds", List.of("sibling"), "append", true), systemToken);
+        assertThat(supplementalGrant.getStatusCode()).as("supplemental grant: %s", supplementalGrant.getBody())
+                .isEqualTo(HttpStatus.OK);
+        var supplementalTree = initializationExchange(HttpMethod.POST, path + "/organization-tree",
+                Map.of("providerId", providerId, "rootId", "sibling"), systemToken);
+        assertThat(supplementalTree.getStatusCode()).isEqualTo(HttpStatus.OK);
         try (var actor = CurrentUserContext.use(CurrentUser.systemUser("initialization-it", "Test"));
              var tenant = TenantContext.use(TENANT)) {
             var policy = tenantIdentityPolicyService.select(policyId);
+            assertThat(policy.getSyncScopeId()).isEqualTo(preview.getBody().path("scopeId").asText());
             assertThat(policy.getLoginEnabled()).isFalse();
             assertThat(policy.getBindingEnabled()).isFalse();
             policy.setLoginEnabled(true);

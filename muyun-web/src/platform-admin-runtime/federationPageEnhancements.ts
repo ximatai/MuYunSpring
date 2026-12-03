@@ -1,9 +1,35 @@
 import { defineComponent, h, type Component, type PropType } from 'vue';
 import type { ModulePageDrawerContext, ModulePageEnhancement } from '@muyun/dynamic-page-runtime';
 import DirectoryPolicyDrawer from './federation/DirectoryPolicyDrawer.vue';
+import ImportedDirectoryPolicyDrawer from './federation/ImportedDirectoryPolicyDrawer.vue';
 import ExternalIdentityReclaimDrawer from './federation/ExternalIdentityReclaimDrawer.vue';
 import JoinApplicationReviewDrawer from './federation/JoinApplicationReviewDrawer.vue';
 import DirectorySyncSummary from './federation/DirectorySyncSummary.vue';
+import IdentityProviderFields from './federation/IdentityProviderFields.vue';
+
+export const identityProviderPageEnhancement: ModulePageEnhancement = {
+  id: 'iam-identity-provider-fields',
+  target: { moduleAlias: 'iam.identity_provider' },
+  form: {
+    contributions: [
+      {
+        key: 'identity-provider-fields',
+        component: IdentityProviderFields,
+        location: { surface: 'record-card', section: 'before-fields' },
+      },
+    ],
+    fieldPolicies: [
+      'id',
+      'title',
+      'providerType',
+      'externalEnterpriseId',
+      'identityNamespace',
+      'clientId',
+      'clientSecretEnvironmentVariable',
+      'configuration',
+    ].map((fieldName) => ({ fieldName, visible: () => false })),
+  },
+};
 
 function actionSurface(component: Component, action: string) {
   return defineComponent({
@@ -40,6 +66,23 @@ export const tenantIdentityPolicyPageEnhancement: ModulePageEnhancement = {
   target: { moduleAlias: 'iam.tenant_identity_policy' },
   detail: {
     actions: [
+      {
+        key: 'imported-directory-policy-settings',
+        actionCode: 'viewImportedSettings',
+        title: '配置登录与同步',
+        titleKey: 'platform.imported-policy.title',
+        state: (record, context) => ({
+          visible: context?.module.can('viewImportedSettings', String(record.id)) === true,
+        }),
+        run: ({ openDrawer }) =>
+          openDrawer({
+            title: '配置登录与同步',
+            titleKey: 'platform.imported-policy.title',
+            width: 'wide',
+            dismissal: 'explicit',
+            component: ImportedDirectoryPolicyDrawer,
+          }),
+      },
       {
         key: 'directory-preview',
         actionCode: 'preview',

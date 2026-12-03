@@ -19,6 +19,64 @@ const ReferenceDetailBrowserStub = defineComponent({
   template: '<section />',
 });
 
+it('honors record form validity before saving from the workspace', async () => {
+  const request = vi.fn(async ({ path }: { path: string }) => {
+    if (path.endsWith('/context')) {
+      return {
+        moduleAlias: 'test.workspace',
+        abilities: ['crud'],
+        actions: [
+          { actionCode: 'view', authorized: true },
+          { actionCode: 'update', authorized: true },
+        ],
+        uiDescriptor: { page: { detail: {} } },
+      };
+    }
+    if (path.endsWith('/actions/r'))
+      return { recordId: 'r', actions: [{ actionCode: 'update', available: true }] };
+    if (path.endsWith('/view/r') || path.endsWith('/update/r'))
+      return { id: 'r', version: 1, title: 'Record' };
+    throw new Error(`unexpected request: ${path}`);
+  });
+  const context = createModuleContext({ http: { request } as HttpClient, moduleAlias: 'test.workspace' });
+  const wrapper = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ModuleContextProvider, { context }, () => h(DynamicModuleWorkspaceDetailView, { recordId: 'r' })),
+    }),
+    {
+      global: {
+        stubs: {
+          RecordDetailPanel: defineComponent({
+            setup:
+              (_, { slots }) =>
+              () =>
+                h('section', [slots.actions?.(), slots.default?.()]),
+          }),
+          RecordFormSurface: true,
+          ModuleRecordDetailActions: true,
+          ModuleReferenceRecordDetailBrowser: true,
+        },
+      },
+    },
+  );
+  await flushPromises();
+  const actions = wrapper.getComponent({ name: 'ModuleRecordDetailActions' });
+  actions.vm.$emit('edit');
+  await flushPromises();
+  const form = wrapper.getComponent({ name: 'RecordFormSurface' });
+  form.vm.$emit('validity-change', { valid: false });
+  actions.vm.$emit('save');
+  await flushPromises();
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ path: '/test.workspace/update/r' }));
+  expect(form.props('validationRequestKey')).toBe(1);
+
+  form.vm.$emit('validity-change', { valid: true });
+  actions.vm.$emit('save');
+  await flushPromises();
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: '/test.workspace/update/r' }));
+});
+
 it('reports nested reference record edits and mutations through the workspace state host', async () => {
   let reportedDirty: (() => boolean) | undefined;
   let reportedBusy: (() => boolean) | undefined;

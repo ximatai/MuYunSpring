@@ -4,6 +4,7 @@ import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.spring.ability.TransactionScopeSupport;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Objects;
 
 /** Short admission locks shared with ordinary row updates/deletes; never held during provider I/O. */
@@ -26,12 +27,37 @@ final class ExternalIdentityAdmissionLocks {
         database.query("select id from iam_identity_provider where id = ? for update", providerId);
     }
 
-    boolean configuration(String tenantId, String providerId) {
+    List<NamespaceSource> namespaceSources(String providerId, String enterpriseId, String namespace) {
         requireTransaction();
+        // The target scope may be empty and cannot be protected by locking an existing provider row.
+        database.query("select pg_advisory_xact_lock(hashtextextended(?, 0))", "iam:provider-namespace:" + namespace);
+        return database.query("""
+                select provider_type, client_id from iam_identity_provider
+                where id <> ? and coalesce(nullif(identity_namespace, ''), id) = ?
+                    and (cast(? as varchar) is null or external_enterprise_id is null or external_enterprise_id = ?)
+                union
+                select p.provider_type, p.client_id from iam_external_identity b
+                left join iam_identity_provider p on p.id = b.provider_id
+                where b.provider_id <> ? and b.identity_namespace = ?
+                    and (cast(? as varchar) is null or b.external_enterprise_id = ?)
+                """, providerId, namespace, enterpriseId, enterpriseId,
+                providerId, namespace, enterpriseId, enterpriseId).stream()
+                .map(row -> new NamespaceSource((String) row.get("provider_type"), (String) row.get("client_id")))
+                .toList();
+    }
+
+    record NamespaceSource(String type, String clientId) { }
+
+    boolean configuration(String tenantId, String providerId) {
         // Concurrent admissions may share configuration, while edits and disablement must wait.
-        if (database.query("select id from iam_identity_provider where id = ? for share", providerId).isEmpty()) return false;
+        if (!provider(providerId)) return false;
         return !database.query("select id from iam_tenant_identity_policy where tenant_id = ? and provider_id = ? for share",
                 tenantId, providerId).isEmpty();
+    }
+
+    boolean provider(String providerId) {
+        requireTransaction();
+        return !database.query("select id from iam_identity_provider where id = ? for share", providerId).isEmpty();
     }
 
     boolean identity(String tenantId, String namespace, VerifiedExternalIdentity identity) {

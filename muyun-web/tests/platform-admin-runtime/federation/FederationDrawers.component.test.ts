@@ -342,8 +342,12 @@ it.each(['FAILED', 'PARTIAL', 'RUNNING'])(
 );
 
 it('resolves federation page titles from the shipped Chinese and English resources', () => {
-  const impact = tenantIdentityPolicyPageEnhancement.detail!.actions![2]!;
-  const summary = directorySyncRunPageEnhancement.detail!.sections![0]!;
+  const impact = tenantIdentityPolicyPageEnhancement.detail!.actions!.find(
+    (action) => action.actionCode === 'scopeImpact',
+  )!;
+  const summary = directorySyncRunPageEnhancement.detail!.sections!.find(
+    (section) => section.key === 'directory-results',
+  )!;
   const chinese = createLanguageContext({ languageTag: 'zh-CN' });
   const english = createLanguageContext({ languageTag: 'en' });
   expect(chinese.t(impact.titleKey!)).toBe('查看范围变更影响');

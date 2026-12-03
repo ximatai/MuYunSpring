@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.GetMapping;
 import java.util.List;
 import net.ximatai.muyun.spring.iam.federation.DirectorySyncConfiguration;
+import net.ximatai.muyun.spring.iam.federation.DirectoryOrganizationImportService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -38,6 +39,64 @@ public class TenantIdentityPolicyWebController
         extends StaticModuleWebControllerAdapter<TenantIdentityPolicyService>
         implements CrudWeb<TenantIdentityPolicy, TenantIdentityPolicyService>,
                 StaticModuleUiContributor {
+    private final DirectoryOrganizationImportService organizationImport;
+
+    public TenantIdentityPolicyWebController(DirectoryOrganizationImportService organizationImport) {
+        this.organizationImport = organizationImport;
+    }
+
+    @PostMapping("/initialization/{tenantId}/organization-root")
+    @CustomActionEndpoint(value = "verifyOrganizationImportRoot", title = "Verify organization import root", level = PlatformActionLevel.LIST)
+    public Object verifyOrganizationImportRoot(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Source source) {
+        return organizationImport.verifyRoot(tenantId, source);
+    }
+
+    @PostMapping("/initialization/{tenantId}/organization-tree")
+    @CustomActionEndpoint(value = "readOrganizationImportTree", title = "Read approved organization tree", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Tree readOrganizationImportTree(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Source source) {
+        return organizationImport.tree(tenantId, source);
+    }
+
+    @PostMapping("/initialization/{tenantId}/organization-preview")
+    @CustomActionEndpoint(value = "previewOrganizationImport", title = "Preview organization import", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Preview previewOrganizationImport(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Selection selection) {
+        return organizationImport.preview(tenantId, selection);
+    }
+
+    public record OrganizationImportConfirmation(DirectoryOrganizationImportService.Selection selection, String fingerprint) {}
+
+    public record ImportedSource(String providerId, String rootId) {}
+
+    @PostMapping("/initialization/{tenantId}/imported-options")
+    @CustomActionEndpoint(value = "importedInitializationOptions", title = "Imported personnel placement options", level = PlatformActionLevel.LIST)
+    public Object importedInitializationOptions(@PathVariable String tenantId, @RequestBody ImportedSource request) {
+        return service().importedInitializationOptions(tenantId, request.providerId(), request.rootId());
+    }
+
+    @PostMapping("/initialization/{tenantId}/stage-imported")
+    @CustomActionEndpoint(value = "stageImportedInitialization", title = "Stage imported personnel initialization", level = PlatformActionLevel.LIST)
+    public String stageImportedInitialization(@PathVariable String tenantId,
+            @RequestBody TenantIdentityPolicyService.ImportedInitializationRequest request) {
+        return service().stageImportedInitialization(tenantId, request);
+    }
+
+    @PostMapping("/initialization/{tenantId}/imported-people")
+    @CustomActionEndpoint(value = "importedInitializationPeople", title = "Review imported personnel initialization", level = PlatformActionLevel.LIST)
+    public DirectorySyncConfiguration.ImportedPeoplePage importedPeople(@PathVariable String tenantId,
+            @RequestBody TenantIdentityPolicyService.ImportedPeopleRequest request) {
+        return service().importedPeople(tenantId, request);
+    }
+
+    @PostMapping("/initialization/{tenantId}/organization-import")
+    @CustomActionEndpoint(value = "confirmOrganizationImport", title = "Confirm organization import", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Result confirmOrganizationImport(@PathVariable String tenantId,
+            @RequestBody OrganizationImportConfirmation request) {
+        return organizationImport.apply(tenantId, request.selection(), request.fingerprint());
+    }
+
     @PostMapping("/{id}/preview")
     @CustomActionEndpoint(
             value = "preview",
@@ -45,6 +104,27 @@ public class TenantIdentityPolicyWebController
             level = PlatformActionLevel.RECORD)
     public String preview(@PathVariable String id) {
         return webScope(() -> service().synchronize(id, true));
+    }
+
+    @GetMapping("/{id}/imported-settings")
+    @CustomActionEndpoint(value = "viewImportedSettings", title = "查看组织映射策略", level = PlatformActionLevel.RECORD)
+    public DirectorySyncConfiguration.ImportedPolicySettings importedSettings(@PathVariable String id) {
+        return webScope(() -> service().importedSettings(id));
+    }
+
+    @PostMapping("/{id}/imported-settings")
+    @CustomActionEndpoint(value = "updateImportedSettings", title = "保存组织映射策略", level = PlatformActionLevel.RECORD)
+    public DirectorySyncConfiguration.ImportedPolicySettings updateImportedSettings(@PathVariable String id,
+            @RequestBody TenantIdentityPolicyService.ImportedSettingsChange request) {
+        return webScope(() -> service().updateImportedSettings(id, request));
+    }
+
+    public record ScheduleCandidate(String expression) {}
+
+    @PostMapping("/{id}/imported-settings/next-run")
+    @CustomActionEndpoint(value = "previewImportedSchedule", title = "预览组织映射同步计划", level = PlatformActionLevel.RECORD)
+    public Map<String, java.time.Instant> previewImportedSchedule(@PathVariable String id, @RequestBody ScheduleCandidate request) {
+        return webScope(() -> service().previewImportedSchedule(id, request.expression()));
     }
 
     @PostMapping("/{id}/synchronize")
@@ -76,7 +156,7 @@ public class TenantIdentityPolicyWebController
     }
 
     public record InitializationSource(String providerId) {}
-    public record InitializationGrant(String providerId, List<String> departmentIds) {}
+    public record InitializationGrant(String providerId, List<String> departmentIds, Boolean append) {}
     public record InitializationTargets(String target, String organizationId, String keyword, int page, int size) {}
     public record InitializationCancellation(String policyId, String scopeId) {}
 
@@ -90,7 +170,11 @@ public class TenantIdentityPolicyWebController
     @PostMapping("/initialization/{tenantId}/grant")
     @CustomActionEndpoint(value = "grantInitializationRoots", title = "Approve directory roots", level = PlatformActionLevel.LIST)
     public void grantInitializationRoots(@PathVariable String tenantId, @RequestBody InitializationGrant request) {
-        service().grantInitializationRoots(tenantId, request.providerId(), request.departmentIds());
+        if (Boolean.TRUE.equals(request.append())) {
+            service().grantInitializationRoots(tenantId, request.providerId(), request.departmentIds(), true);
+        } else {
+            service().grantInitializationRoots(tenantId, request.providerId(), request.departmentIds());
+        }
     }
 
     @PostMapping("/initialization/{tenantId}/targets")

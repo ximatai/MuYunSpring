@@ -7,6 +7,8 @@ import type {
 } from '@muyun/dynamic-page-runtime';
 import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSection.vue';
 import TenantIdentityInitializationDrawer from './tenant/TenantIdentityInitializationDrawer.vue';
+import TenantOrganizationImportDrawer from './tenant/TenantOrganizationImportDrawer.vue';
+import TenantImportedPersonnelDrawer from './tenant/TenantImportedPersonnelDrawer.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
 
 /**
@@ -52,6 +54,40 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
   },
   detail: {
     actions: [
+      {
+        key: 'tenant-initialize-imported-personnel',
+        title: '按组织映射开户',
+        titleKey: 'platform.directory-import.initialize-personnel',
+        state: (record, context) => ({
+          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
+        }),
+        run({ openDrawer }) {
+          openDrawer({
+            title: '按组织映射开户',
+            titleKey: 'platform.directory-import.initialize-personnel',
+            dismissal: 'explicit',
+            width: 'wide',
+            component: TenantImportedPersonnelDrawer,
+          });
+        },
+      },
+      {
+        key: 'tenant-import-external-organization',
+        title: '导入外部组织',
+        titleKey: 'platform.directory-import.title',
+        state: (record, context) => ({
+          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
+        }),
+        run({ openDrawer }) {
+          openDrawer({
+            title: '导入外部组织',
+            titleKey: 'platform.directory-import.title',
+            dismissal: 'explicit',
+            width: 'wide',
+            component: TenantOrganizationImportDrawer,
+          });
+        },
+      },
       {
         key: 'tenant-initialize-external-identity',
         title: '初始化外部身份',

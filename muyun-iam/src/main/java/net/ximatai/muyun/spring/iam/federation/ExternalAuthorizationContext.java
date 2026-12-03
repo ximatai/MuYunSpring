@@ -17,7 +17,8 @@ import java.util.Objects;
  *                     for it
  * @param callbackUri  registered workbench address the provider returns the browser to; must match between
  *                     authorization and verification
- * @param apiBaseUri   public base address of the platform HTTP API, for protocols that serve their own pages
+ * @param apiBaseUri   public base address of the platform HTTP API; {@code null} when omitted and no
+ *                     installed login protocol requires it
  */
 public record ExternalAuthorizationContext(String state, String codeVerifier, URI callbackUri, URI apiBaseUri) {
     /** The only PKCE challenge method the platform issues. */
@@ -26,7 +27,6 @@ public record ExternalAuthorizationContext(String state, String codeVerifier, UR
     public ExternalAuthorizationContext {
         Objects.requireNonNull(codeVerifier, "codeVerifier");
         Objects.requireNonNull(callbackUri, "callbackUri");
-        Objects.requireNonNull(apiBaseUri, "apiBaseUri");
     }
 
     /** PKCE S256 challenge of {@link #codeVerifier()}: base64url without padding of its SHA-256 digest. */

@@ -1,0 +1,852 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
+import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
+import type { WebActionResultEnvelope } from '@muyun/web-contracts';
+import { useCurrentUserContext } from '../currentUserContext';
+import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
+import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
+import {
+  DrawerOperationBar,
+  ReferencePicker,
+  presentPlatformError,
+  type ReferencePickerProvider,
+} from '@muyun/platform-components';
+import { UiButton, UiInput, UiSelect, UiTree, type UiTreeNode } from '@muyun/vue-ui-antdv';
+
+type Option = { id: string; title: string };
+type Source = {
+  policyId?: string;
+  departments: Option[];
+  initialized: boolean;
+  scopeId?: string;
+  jobId?: string;
+  completedJobId?: string;
+  imported?: boolean;
+  discardable?: boolean;
+  selection?: { position?: string; role?: string };
+  importedRequest?: {
+    departmentId: string;
+    positionId: string;
+    roleId: string;
+    receivingDepartments: Record<string, string>;
+  };
+};
+type Placement = {
+  externalId: string;
+  organizationId: string;
+  organization: string;
+  departmentId?: string;
+  department?: string;
+  direct: boolean;
+  organizationParentId?: string;
+  departmentParentId?: string;
+};
+type Options = { targets: Placement[]; receivingDepartments: Placement[] };
+type Approval = { scopeId: string; runId: string };
+type Filter = { primaryIds?: string[]; outcome?: string; reason?: string };
+type Count = { primaryId?: string; outcome: string; reason: string; total: number };
+type Person = {
+  id: string;
+  title: string;
+  employeeNumber?: string;
+  primaryId?: string;
+  outcome: string;
+  reason: string;
+  memberships: string[];
+};
+type People = {
+  records: Person[];
+  total: number;
+  counts: Count[];
+  targets: Placement[];
+  sourceDepartments: (Option & { parentId?: string })[];
+};
+type Group = { node: UiTreeNode; filter: Filter; total: number };
+
+const props = defineProps<{ context: ModulePageDrawerContext }>();
+const { t } = useLanguageContext();
+const text = (key: string, args?: Record<string, unknown>) =>
+  t('platform.imported-personnel.' + key, undefined, args);
+const currentUser = useCurrentUserContext();
+const tenantId = String(props.context.record?.id ?? '');
+const http = withHttpHeaders(props.context.module.http, { 'X-MuYun-Tenant-Id': tenantId });
+const prefix = '/iam.tenant_identity_policy/initialization/' + encodeURIComponent(tenantId);
+const providers = ref<Option[]>([]);
+const providerId = ref<string>();
+const rootId = ref<string>();
+const source = ref<Source>();
+const options = ref<Options>();
+const position = ref<string>();
+const role = ref<string>();
+const receiving = ref<Record<string, string>>({});
+const previewJob = ref<string>();
+const formalJob = ref<string>();
+const approval = ref<Approval>();
+const people = ref<People>();
+const selected = ref('all');
+const expanded = ref(['hold', 'pending', 'missing', 'placed', 'assigned']);
+const keyword = ref('');
+const page = ref(1);
+const busy = ref(false);
+const jobBrowser = ref<InstanceType<typeof DirectoryJobBrowser>>();
+let active = true;
+onBeforeUnmount(() => {
+  active = false;
+});
+watch(
+  () => currentUser?.value?.userId,
+  (_, previous) => {
+    if (previous === undefined) return;
+    active = false;
+    busy.value = false;
+    source.value = undefined;
+    providers.value = [];
+    options.value = undefined;
+    resetReview();
+    jobBrowser.value?.dispose();
+  },
+  { flush: 'sync' },
+);
+watchEffect(() => props.context.setCloseBlocked(busy.value));
+
+async function request<T>(path: string, body?: object, receipt = false) {
+  const result = await http.request<T | WebActionResultEnvelope<T>>({
+    path,
+    method: body ? 'POST' : 'GET',
+    ...(body ? { body } : {}),
+    ...(receipt ? { headers: { Accept: 'text/plain' } } : {}),
+  });
+  return actionResultData(result);
+}
+const call = <T,>(action: string, body?: object, receipt = false) =>
+  request<T>(prefix + '/' + action, body, receipt);
+const policyAction = <T,>(id: string, action: string, body: object = {}, receipt = false) =>
+  request<T>('/iam.tenant_identity_policy/' + encodeURIComponent(id) + '/' + action, body, receipt);
+
+async function run(work: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await work();
+  } catch (error) {
+    if (active) presentPlatformError(error, { source: 'imported-personnel-initialization', phase: 'action' });
+  } finally {
+    if (active) busy.value = false;
+  }
+}
+function asOptions(items: Option[]) {
+  return items.map(({ id, title }) => ({ value: id, label: title }));
+}
+function picker(target: 'position' | 'role'): ReferencePickerProvider {
+  const cache = new Map<string, Option>();
+  return {
+    identity: {
+      targetModuleAlias: 'iam.' + target,
+      source: { kind: 'targetReference', id: tenantId + ':' + target },
+    },
+    async searchPage({ keyword, pageNum, pageSize }) {
+      const result = await call<{ records: Option[]; total: number }>('targets', {
+        target,
+        keyword,
+        page: pageNum,
+        size: pageSize,
+      });
+      for (const item of result.records) cache.set(item.id, item);
+      return result;
+    },
+    async resolve(ids) {
+      return ids.flatMap((id) => {
+        const cached = cache.get(id);
+        if (cached) return [cached];
+        const title = source.value?.selection?.[target];
+        const selectedId = source.value?.importedRequest?.[target === 'position' ? 'positionId' : 'roleId'];
+        return id === selectedId && title ? [{ id, title }] : [];
+      });
+    },
+  };
+}
+const positions = picker('position');
+const roles = picker('role');
+const receipt = computed(() => formalJob.value ?? source.value?.jobId);
+const directOrganizations = computed(() => {
+  const groups = new Map<string, { id: string; title: string }>();
+  for (const target of options.value?.targets ?? [])
+    if (target.direct)
+      groups.set(target.organizationId, { id: target.organizationId, title: target.organization });
+  return [...groups.values()];
+});
+function resetReview() {
+  people.value = undefined;
+  approval.value = undefined;
+  selected.value = 'all';
+  previewJob.value = undefined;
+  formalJob.value = undefined;
+  keyword.value = '';
+  page.value = 1;
+}
+async function loadProvider(id: string) {
+  providerId.value = id;
+  rootId.value = undefined;
+  options.value = undefined;
+  receiving.value = {};
+  resetReview();
+  const next = await call<Source>('state', { providerId: id });
+  if (!active) return;
+  source.value = next;
+  if (next.importedRequest) {
+    rootId.value = next.importedRequest.departmentId;
+    position.value = next.importedRequest.positionId;
+    role.value = next.importedRequest.roleId;
+    receiving.value = next.importedRequest.receivingDepartments;
+  }
+  if (next.scopeId && next.imported && !next.jobId) await refresh();
+  else if (next.initialized && next.imported && !next.scopeId && rootId.value)
+    await readOptions(rootId.value);
+  else if (!next.initialized && !next.scopeId && next.departments.length === 1)
+    await loadRoot(next.departments[0]!.id);
+}
+async function loadRoot(id: string) {
+  rootId.value = id;
+  options.value = undefined;
+  receiving.value = {};
+  resetReview();
+  await readOptions(id);
+}
+async function readOptions(id: string) {
+  const next = await call<Options>('imported-options', { providerId: providerId.value, rootId: id });
+  if (active) options.value = next;
+}
+onMounted(
+  () =>
+    void run(async () => {
+      if (currentUser?.value && !currentUser.value.system) return;
+      const next = await call<Option[]>('providers');
+      if (!active) return;
+      providers.value = next;
+      if (next.length === 1) await loadProvider(next[0]!.id);
+    }),
+);
+async function start() {
+  resetReview();
+  const id = await call<string>(
+    'stage-imported',
+    {
+      providerId: providerId.value,
+      departmentId: rootId.value,
+      positionId: position.value,
+      roleId: role.value,
+      receivingDepartments: receiving.value,
+    },
+    true,
+  );
+  if (!active) return;
+  source.value = await call<Source>('state', { providerId: providerId.value });
+  if (active) previewJob.value = await policyAction<string>(id, 'preview', {}, true);
+}
+async function refresh() {
+  const id = source.value?.policyId;
+  if (!id) return;
+  const report = await policyAction<Partial<Approval>>(id, 'scopeImpact');
+  if (active && report?.scopeId && report.runId) {
+    approval.value = { scopeId: report.scopeId, runId: report.runId };
+    await readPeople();
+  }
+}
+async function refreshStatus() {
+  if (!providerId.value) return;
+  await loadProvider(providerId.value);
+}
+async function readPeople(filter: Filter = groups.value.get(selected.value)?.filter ?? {}) {
+  if (!approval.value) return;
+  const next = await call<People>('imported-people', {
+    policyId: source.value?.policyId,
+    ...approval.value,
+    ...filter,
+    keyword: keyword.value.trim() || undefined,
+    page: page.value,
+    size: 25,
+  });
+  if (active) people.value = next;
+}
+async function reviewGroup(key: string) {
+  selected.value = key;
+  keyword.value = '';
+  page.value = 1;
+  await readPeople();
+}
+async function cancelPreview() {
+  const current = source.value;
+  if (!current?.scopeId) return;
+  await call('cancel', { policyId: current.policyId, scopeId: current.scopeId });
+  if (!active) return;
+  source.value = await call<Source>('state', { providerId: providerId.value });
+  if (rootId.value && !options.value) await readOptions(rootId.value);
+  resetReview();
+}
+async function confirm() {
+  if (!approval.value || !source.value?.policyId) return;
+  formalJob.value = await policyAction<string>(source.value.policyId, 'confirmScope', approval.value, true);
+}
+const outcomeLabel = (outcome: string) => text('outcome.' + outcome);
+const reasonLabel = (reason: string) => text('reason.' + reason);
+const placementById = computed(
+  () => new Map(people.value?.targets.map((target) => [target.externalId, target])),
+);
+const directoryById = computed(() => new Map(people.value?.sourceDepartments.map((row) => [row.id, row])));
+function sourcePath(id?: string) {
+  if (!id) return text('no-primary');
+  const titles: string[] = [];
+  const seen = new Set<string>();
+  for (
+    let current = directoryById.value.get(id);
+    current && !seen.has(current.id);
+    current = directoryById.value.get(current.parentId ?? '')
+  ) {
+    titles.unshift(current.title);
+    seen.add(current.id);
+  }
+  return titles.join(' / ') || id;
+}
+function placed(row: { outcome: string }) {
+  return row.outcome === 'CREATED' || row.outcome === 'REUSED';
+}
+function targetTitle(target?: Placement) {
+  return target?.department ? target.organization + ' / ' + target.department : '—';
+}
+const totals = computed(() => {
+  const counts = { CREATED: 0, REUSED: 0, PENDING: 0, SKIPPED: 0, CONFLICT: 0 };
+  for (const row of people.value?.counts ?? []) {
+    const key = row.reason === 'DIRECT_UNASSIGNED' ? 'PENDING' : (row.outcome as keyof typeof counts);
+    if (key in counts) counts[key] += row.total;
+  }
+  return counts;
+});
+const groups = computed(() => {
+  const index = new Map<string, Group>();
+  const count = (accept: (row: Count) => boolean) =>
+    (people.value?.counts ?? []).filter(accept).reduce((sum, row) => sum + row.total, 0);
+  const add = (key: string, title: string, filter: Filter, total: number, children?: UiTreeNode[]) => {
+    const node = { key, title, tag: String(total), children };
+    index.set(key, { node, filter, total });
+    return node;
+  };
+  const missing = [
+    ...new Set(
+      people.value?.counts
+        .filter((row) => row.reason === 'PRIMARY_NOT_IMPORTED')
+        .map((row) => row.primaryId ?? '') ?? [],
+    ),
+  ];
+  const missingNodes = missing.filter(Boolean).map((id) =>
+    add(
+      'missing:' + id,
+      sourcePath(id),
+      {
+        reason: 'PRIMARY_NOT_IMPORTED',
+        primaryIds: [id],
+      },
+      count((row) => row.reason === 'PRIMARY_NOT_IMPORTED' && row.primaryId === id),
+    ),
+  );
+  const direct = (reason: string) => {
+    const byOrg = new Map<string, { title: string; ids: string[] }>();
+    for (const target of placementById.value.values()) {
+      if (!target.direct) continue;
+      const group = byOrg.get(target.organizationId) ?? { title: target.organization, ids: [] };
+      group.ids.push(target.externalId);
+      byOrg.set(target.organizationId, group);
+    }
+    return [...byOrg].flatMap(([id, item]) => {
+      const total = count((row) => row.reason === reason && item.ids.includes(row.primaryId ?? ''));
+      return total ? [add(reason + ':' + id, item.title, { reason, primaryIds: item.ids }, total)] : [];
+    });
+  };
+  const pendingNodes = direct('DIRECT_UNASSIGNED');
+  const assignedNodes = direct('DIRECT_ASSIGNED');
+  const otherReasons = ['PRIMARY_UNKNOWN', 'NOT_ACTIVE', 'PLACEMENT_UNAVAILABLE'].flatMap((reason) => {
+    const total = count((row) => row.reason === reason);
+    return total ? [add(reason, reasonLabel(reason), { reason }, total)] : [];
+  });
+  const hold = add(
+    'hold',
+    text('unplaced'),
+    { outcome: 'UNPLACED' },
+    totals.value.PENDING + totals.value.SKIPPED + totals.value.CONFLICT,
+    [
+      add(
+        'pending',
+        text('direct-unassigned'),
+        { reason: 'DIRECT_UNASSIGNED' },
+        totals.value.PENDING,
+        pendingNodes,
+      ),
+      add(
+        'missing',
+        text('missing-department'),
+        { reason: 'PRIMARY_NOT_IMPORTED' },
+        count((row) => row.reason === 'PRIMARY_NOT_IMPORTED'),
+        missingNodes,
+      ),
+      add('conflict', text('conflict'), { outcome: 'CONFLICT' }, totals.value.CONFLICT),
+      ...otherReasons,
+    ],
+  );
+  const targets = [...placementById.value.values()].filter((target) => target.departmentId);
+  const byKey = new Map<string, { key: string; title: string; parent?: string; ids: string[] }>();
+  for (const target of placementById.value.values()) {
+    const orgKey = 'org:' + target.organizationId;
+    if (!byKey.has(orgKey))
+      byKey.set(orgKey, {
+        key: orgKey,
+        title: target.organization,
+        parent: 'org:' + target.organizationParentId,
+        ids: [],
+      });
+    if (!target.departmentId) continue;
+    const key = 'department:' + target.departmentId;
+    const department = byKey.get(key) ?? {
+      key,
+      title: target.department!,
+      parent: 'department:' + target.departmentParentId,
+      ids: [],
+    };
+    if (!byKey.has(key)) byKey.set(key, department);
+    department.ids.push(target.externalId);
+  }
+  const children = new Map<string, string[]>();
+  for (const item of byKey.values()) {
+    const target = targets.find((entry) => 'department:' + entry.departmentId === item.key);
+    const parent =
+      item.parent && byKey.has(item.parent)
+        ? item.parent
+        : target
+          ? 'org:' + target.organizationId
+          : 'placed';
+    const list = children.get(parent) ?? [];
+    list.push(item.key);
+    children.set(parent, list);
+  }
+  function place(key: string): { ids: string[]; node: UiTreeNode } {
+    const item = byKey.get(key)!;
+    const nested = (children.get(key) ?? []).map(place);
+    const ids = [...item.ids, ...nested.flatMap((child) => child.ids)];
+    const total = count((row) => placed(row) && ids.includes(row.primaryId ?? ''));
+    return {
+      ids,
+      node: add(
+        key,
+        item.title,
+        { outcome: 'PLACED', primaryIds: ids },
+        total,
+        nested.map((child) => child.node),
+      ),
+    };
+  }
+  const assignedTotal = assignedNodes.reduce((sum, node) => sum + Number(node.tag), 0);
+  const nodes = [
+    add(
+      'all',
+      text('all-people'),
+      {},
+      count(() => true),
+    ),
+    hold,
+    ...(assignedTotal
+      ? [
+          add(
+            'assigned',
+            text('direct-assigned'),
+            { reason: 'DIRECT_ASSIGNED' },
+            assignedTotal,
+            assignedNodes,
+          ),
+        ]
+      : []),
+    add(
+      'placed',
+      text('placed'),
+      { outcome: 'PLACED' },
+      totals.value.CREATED + totals.value.REUSED,
+      (children.get('placed') ?? []).map((key) => place(key).node),
+    ),
+  ];
+  return Object.assign(index, { nodes });
+});
+</script>
+
+<template>
+  <div class="imported-personnel" :aria-busy="busy">
+    <div class="workspace">
+      <section class="settings">
+        <h3>{{ text('placement') }}</h3>
+        <div v-if="people" class="tree">
+          <UiTree
+            v-model:expanded-keys="expanded"
+            :nodes="groups.nodes"
+            :selected-key="selected"
+            @select="!busy && run(() => reviewGroup($event.key))"
+          />
+        </div>
+        <div v-else class="fields">
+          <label for="imported-source">{{ text('source') }}</label>
+          <UiSelect
+            id="imported-source"
+            :value="providerId"
+            :options="asOptions(providers)"
+            :disabled="busy"
+            :allow-clear="false"
+            @update:value="run(() => loadProvider(String($event)))"
+          />
+          <label for="imported-root">{{ text('approved-root') }}</label>
+          <UiSelect
+            id="imported-root"
+            :value="rootId"
+            :options="asOptions(source?.departments ?? [])"
+            :disabled="busy || !source || Boolean(source.scopeId) || source.initialized"
+            :allow-clear="false"
+            @update:value="run(() => loadRoot(String($event)))"
+          />
+        </div>
+        <div v-if="options?.targets.length && !source?.scopeId" class="fields">
+          <label for="imported-position">{{ text('default-position') }}</label>
+          <ReferencePicker
+            id="imported-position"
+            :provider="positions"
+            :value="position"
+            :disabled="busy"
+            @update:value="position = typeof $event === 'string' ? $event : undefined"
+          />
+          <label for="imported-role">{{ text('employment-role') }}</label>
+          <ReferencePicker
+            id="imported-role"
+            :provider="roles"
+            :value="role"
+            :disabled="busy"
+            @update:value="role = typeof $event === 'string' ? $event : undefined"
+          />
+        </div>
+      </section>
+      <section class="review">
+        <h3>{{ text('preview') }}</h3>
+        <p v-if="receipt" role="status">{{ text('job-submitted') }}</p>
+        <template v-else-if="people">
+          <p v-if="source?.selection?.position || source?.selection?.role" class="plan-settings">
+            {{ source.selection.position }} · {{ source.selection.role }}
+          </p>
+          <dl class="metrics">
+            <div v-for="(total, key) in totals" :key="key">
+              <dt>{{ outcomeLabel(key) }}</dt>
+              <dd>{{ total }}</dd>
+            </div>
+          </dl>
+          <div class="list-tools">
+            <strong>{{
+              text('group-count', {
+                group: groups.get(selected)?.node.title,
+                matched: people.total,
+                total: groups.get(selected)?.total,
+              })
+            }}</strong>
+            <UiInput
+              v-model:value="keyword"
+              :aria-label="text('search-people')"
+              :placeholder="text('search-placeholder')"
+              :disabled="busy"
+              allow-clear
+              @keydown.enter.prevent="
+                run(() => {
+                  page = 1;
+                  return readPeople();
+                })
+              "
+            />
+            <UiButton
+              :disabled="busy"
+              @click="
+                run(() => {
+                  page = 1;
+                  return readPeople();
+                })
+              "
+              >{{ text('search') }}</UiButton
+            >
+          </div>
+          <div class="results" role="region" :aria-label="text('preview-details')" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <th>{{ text('source-column') }}</th>
+                  <th>{{ text('placement-column') }}</th>
+                  <th>{{ text('outcome-column') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="person in people.records" :key="person.id">
+                  <td>
+                    <strong>{{ person.title }}</strong
+                    ><small>{{ person.employeeNumber || person.id }}</small
+                    ><small>{{ sourcePath(person.primaryId) }}</small>
+                  </td>
+                  <td>
+                    {{ placed(person) ? targetTitle(placementById.get(person.primaryId ?? '')) : '—' }}
+                    <small
+                      v-for="membership in person.memberships.filter(
+                        (id) =>
+                          id !== person.primaryId &&
+                          placementById.get(id)?.departmentId &&
+                          !placementById.get(id)?.direct,
+                      )"
+                      :key="membership"
+                    >
+                      {{ text(placed(person) ? 'secondary' : 'secondary-source') }} ·
+                      {{ targetTitle(placementById.get(membership)) }}
+                    </small>
+                  </td>
+                  <td>
+                    <strong>{{
+                      outcomeLabel(person.reason === 'DIRECT_UNASSIGNED' ? 'PENDING' : person.outcome)
+                    }}</strong>
+                    <small>{{ reasonLabel(person.reason) }}</small>
+                  </td>
+                </tr>
+                <tr v-if="!people.records.length">
+                  <td colspan="3">{{ text('no-people') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pager">
+            <span>{{ text('page', { page, total: Math.max(1, Math.ceil(people.total / 25)) }) }}</span>
+            <UiButton
+              size="small"
+              :disabled="busy || page <= 1"
+              @click="
+                run(() => {
+                  page--;
+                  return readPeople();
+                })
+              "
+              >{{ text('previous-page') }}</UiButton
+            >
+            <UiButton
+              size="small"
+              :disabled="busy || page * 25 >= people.total"
+              @click="
+                run(() => {
+                  page++;
+                  return readPeople();
+                })
+              "
+              >{{ text('next-page') }}</UiButton
+            >
+          </div>
+        </template>
+        <p v-else-if="source?.scopeId && !source.imported">{{ text('other-draft') }}</p>
+        <p v-else-if="source?.scopeId">{{ text('awaiting-preview') }}</p>
+        <p v-else-if="source?.initialized && !source.imported">{{ text('other-active-scope') }}</p>
+        <template v-else-if="options?.targets.length">
+          <p>{{ text('receiving-help') }}</p>
+          <div v-for="organization in directOrganizations" :key="organization.id" class="receiving">
+            <label :for="'receive-' + organization.id">{{
+              text('receiving-department', { organization: organization.title })
+            }}</label>
+            <UiSelect
+              :id="'receive-' + organization.id"
+              :value="receiving[organization.id]"
+              :placeholder="text('defer-provisioning')"
+              :disabled="busy"
+              :options="
+                options.receivingDepartments
+                  .filter((department) => department.organizationId === organization.id)
+                  .map((department) => ({ value: department.departmentId!, label: department.department! }))
+              "
+              @update:value="
+                typeof $event === 'string'
+                  ? (receiving[organization.id] = $event)
+                  : delete receiving[organization.id]
+              "
+            />
+          </div>
+        </template>
+        <p v-else-if="options">{{ text('no-mappings') }}</p>
+        <p v-else>{{ text('select-source-and-root') }}</p>
+      </section>
+    </div>
+    <DrawerOperationBar>
+      <UiButton
+        v-if="source?.completedJobId && !receipt"
+        :disabled="busy"
+        @click="jobBrowser?.openSummary(source.completedJobId)"
+        >{{ text('view-last-job') }}</UiButton
+      >
+      <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)">{{
+        text('view-preview-job')
+      }}</UiButton>
+      <UiButton
+        v-if="source?.scopeId && source.imported && (!receipt || source.discardable)"
+        :disabled="busy"
+        @click="run(cancelPreview)"
+        >{{ text('back-to-settings') }}</UiButton
+      >
+      <UiButton
+        v-if="source?.scopeId && source.imported && !approval && !receipt"
+        :loading="busy"
+        @click="run(refresh)"
+        >{{ text('refresh-preview') }}</UiButton
+      >
+      <UiButton
+        v-if="
+          options?.targets.length && !source?.scopeId && (!source?.initialized || source.imported) && !receipt
+        "
+        type="primary"
+        :disabled="!position || !role"
+        :loading="busy"
+        @click="run(start)"
+        >{{ text('start-preview') }}</UiButton
+      >
+      <UiButton
+        v-if="approval && people && !receipt"
+        type="primary"
+        :loading="busy"
+        :disabled="totals.CREATED + totals.REUSED === 0"
+        @click="run(confirm)"
+        >{{ text('confirm-provisioning') }}</UiButton
+      >
+      <UiButton v-if="receipt" type="primary" @click="jobBrowser?.openSummary(receipt)">{{
+        text('view-job')
+      }}</UiButton>
+      <UiButton v-if="receipt" :disabled="busy" @click="run(refreshStatus)">{{
+        text('refresh-status')
+      }}</UiButton>
+    </DrawerOperationBar>
+    <DirectoryJobBrowser ref="jobBrowser" :http="http" show-record-fields />
+  </div>
+</template>
+
+<style scoped>
+.imported-personnel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 12px;
+  height: min(690px, 77dvh);
+  padding: 12px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(180px, 28%) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+}
+.settings,
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px;
+  border: 1px solid var(--muyun-border);
+  border-radius: 6px;
+}
+.tree {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.tree :deep(.ui-tree) {
+  flex: 1;
+  scrollbar-width: thin;
+}
+h3,
+p,
+dl,
+dd {
+  margin: 0;
+}
+.fields,
+.receiving {
+  display: grid;
+  align-items: center;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 8px;
+}
+.receiving {
+  padding: 6px 0;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.metrics div {
+  border: 1px solid var(--muyun-border-subtle);
+  border-radius: 4px;
+  padding: 5px 7px;
+}
+.metrics dt,
+small {
+  color: var(--muyun-text-muted);
+  font-size: 12px;
+}
+.plan-settings {
+  color: var(--muyun-text-muted);
+  font-size: 12px;
+}
+.metrics dd {
+  font-size: 20px;
+  font-weight: 600;
+}
+.list-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(120px, 30%) auto;
+  align-items: center;
+  gap: 6px;
+}
+.results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+table {
+  width: 100%;
+  border-spacing: 0;
+}
+th,
+td {
+  border-bottom: 1px solid var(--muyun-border-subtle);
+  padding: 6px;
+  text-align: left;
+  vertical-align: top;
+}
+th {
+  position: sticky;
+  top: 0;
+  background: var(--muyun-surface-muted);
+}
+td small {
+  display: block;
+  margin-top: 2px;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  .imported-personnel {
+    height: auto;
+  }
+  .tree {
+    max-height: 35dvh;
+  }
+  .results {
+    max-height: 45dvh;
+  }
+}
+</style>

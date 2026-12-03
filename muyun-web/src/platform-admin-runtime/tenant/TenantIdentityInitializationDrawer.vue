@@ -24,6 +24,7 @@ type SourceState = {
   departments: Option[];
   scopeId?: string;
   jobId?: string;
+  imported?: boolean;
   selection?: Partial<Record<'department' | Target, string>>;
 };
 type Impact = { scopeId?: string; runId?: string; statistics?: Record<string, number> };
@@ -68,6 +69,7 @@ const ready = computed(
 );
 const approvedReport = computed(
   () =>
+    !state.value?.imported &&
     impact.value?.scopeId === state.value?.scopeId &&
     Boolean(impact.value?.runId) &&
     Number.isSafeInteger(impact.value?.statistics?.expectedAccountsCreated) &&
@@ -362,7 +364,8 @@ watchEffect(() => {
         {{ t('platform.federation.initialization-no-providers', '暂无可用的通讯录身份源。') }}
       </p>
 
-      <template v-if="state?.initialized">
+      <p v-if="state?.imported" role="status">此身份源采用导入的组织映射，请打开「按组织映射开户」。</p>
+      <template v-else-if="state?.initialized">
         <p role="status">
           {{
             t(

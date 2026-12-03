@@ -27,6 +27,7 @@ import net.ximatai.muyun.spring.platform.job.JobFailure;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +104,9 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
     public void beforeInsert(IdentityProvider provider) {
         requireSystemAdministrator();
         validate(provider);
+        requireApplicationCredentials(provider);
+        applyApplicationNamespace(provider, null);
+        requireCompatibleNamespace(provider);
     }
 
     @Override
@@ -117,12 +121,104 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
                     "iam.rejection.identity-provider.identity-scope-is-locked-by-bindings",
                     "identity scope cannot change while bindings exist"), Map.of());
         }
+        if (existing == null
+                || !Objects.equals(existing.getProviderType(), provider.getProviderType())
+                || !Objects.equals(existing.getExternalEnterpriseId(), provider.getExternalEnterpriseId())
+                || !Objects.equals(existing.getClientId(), provider.getClientId())
+                || !Objects.equals(existing.getClientSecretEnvironmentVariable(), provider.getClientSecretEnvironmentVariable())) {
+            requireApplicationCredentials(provider);
+        }
+        if (existing == null || namespaceAssignmentChanged(existing, provider)) {
+            applyApplicationNamespace(provider, existing);
+            if (existing == null || namespaceAssignmentChanged(existing, provider)) {
+                requireCompatibleNamespace(provider);
+            }
+        }
     }
 
     @Override
     public void beforeDelete(String id) {
         requireSystemAdministrator();
         admissionLocks.providerMutation(id);
+    }
+
+    public EditorOptions editorOptions(String providerId) {
+        requireSystemAdministrator();
+        var types = new java.util.TreeSet<>(protocols.keySet());
+        types.addAll(directories.keySet());
+        return new EditorOptions(
+                types.stream().map(type -> new ProtocolOption(type, needsApplicationCredentials(type))).toList(),
+                providerId != null && !providerId.isBlank() && hasBindings(providerId));
+    }
+
+    public record EditorOptions(List<ProtocolOption> protocols, boolean identityLocked) { }
+
+    public record ProtocolOption(String type, boolean requiresApplicationCredentials) { }
+
+    private boolean needsApplicationCredentials(String type) {
+        ExternalLoginProtocol protocol = protocols.get(type);
+        return protocol != null && protocol.requiresEnterpriseApplicationCredentials();
+    }
+
+    private String applicationNamespace(String type, String clientId) {
+        ExternalLoginProtocol protocol = type == null ? null : protocols.get(type);
+        return protocol == null ? null : protocol.applicationIdentityNamespace(clientId);
+    }
+
+    private void applyApplicationNamespace(IdentityProvider provider, IdentityProvider existing) {
+        String derived = applicationNamespace(provider.getProviderType(), provider.getClientId());
+        String requested = provider.getIdentityNamespace();
+        String previous = existing == null ? null : existing.effectiveIdentityNamespace();
+        if (derived == null) {
+            if (existing != null && requested != null && requested.equals(previous)
+                    && !Objects.equals(existing.getProviderType(), provider.getProviderType())
+                    && applicationNamespace(existing.getProviderType(), existing.getClientId()) != null) {
+                provider.setIdentityNamespace(null);
+            }
+            return;
+        }
+        if (existing != null && applicationChanged(existing, provider) && derived.equals(previous)) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "iam.rejection.identity-provider.previous-application-namespace",
+                    "the new application cannot reuse the previous identity namespace"), Map.of());
+        }
+        if (requested != null && !requested.equals(derived)
+                && !requested.equals(previous)) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "iam.rejection.identity-provider.application-namespace-is-derived",
+                    "the identity namespace is derived from the application Client ID"), Map.of());
+        }
+        provider.setIdentityNamespace(derived);
+    }
+
+    private void requireCompatibleNamespace(IdentityProvider provider) {
+        String enterprise = provider.getExternalEnterpriseId();
+        String type = provider.getProviderType();
+        String clientId = provider.getClientId();
+        boolean applicationScoped = applicationNamespace(type, clientId) != null;
+        var sources = admissionLocks.namespaceSources(provider.getId(), enterprise, provider.effectiveIdentityNamespace());
+        for (var source : sources) {
+            if ((applicationScoped || applicationNamespace(source.type(), source.clientId()) != null)
+                    && (!type.equals(source.type()) || !Objects.equals(clientId, source.clientId()))) {
+                throw PlatformErrors.badRequestText(TextReference.code(
+                        "iam.rejection.identity-provider.application-namespace-conflict",
+                        "this enterprise and identity namespace already belong to a different application"), Map.of());
+            }
+        }
+    }
+
+    private void requireApplicationCredentials(IdentityProvider provider) {
+        if (!needsApplicationCredentials(provider.getProviderType())) return;
+        if (isBlank(provider.getExternalEnterpriseId()) || isBlank(provider.getClientId())
+                || isBlank(provider.getClientSecretEnvironmentVariable())) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "iam.rejection.identity-provider.enterprise-application-credentials-required",
+                    "external enterprise ID, application Client ID and secret environment variable are required"), Map.of());
+        }
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /** Resolves an enabled provider whose protocol is installed, regardless of the caller's tenant. */
@@ -143,6 +239,19 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
         return protocols.get(provider.getProviderType());
     }
 
+    void requireLoginProtocolAddresses(URI apiBaseUrl) {
+        if (apiBaseUrl != null) return;
+        var requiringProtocols = protocols.values().stream()
+                .filter(ExternalLoginProtocol::requiresPlatformApiBaseUrl)
+                .map(ExternalLoginProtocol::providerType)
+                .sorted()
+                .toList();
+        if (!requiringProtocols.isEmpty()) {
+            throw new IllegalStateException("muyun.iam.federation.api-base-url is required for login protocols: "
+                    + String.join(", ", requiringProtocols));
+        }
+    }
+
     /** Read-only view handed to the provider's protocol, with the client secret resolved at call time. */
     IdentityProviderDescriptor descriptorOf(IdentityProvider provider) {
         String variable = provider.getClientSecretEnvironmentVariable();
@@ -157,16 +266,23 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
     void requireDirectoryAuthority(String tenantId, IdentityProviderDescriptor expected) {
         if (!admissionLocks.configuration(tenantId, expected.id()))
             throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);
+        requireCurrentAuthority(expected);
+    }
+
+    void requireDirectoryProviderAuthority(IdentityProviderDescriptor expected) {
+        if (!admissionLocks.provider(expected.id()))
+            throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);
+        requireCurrentAuthority(expected);
+    }
+
+    private void requireCurrentAuthority(IdentityProviderDescriptor expected) {
         var current = findUsable(expected.id()).map(this::descriptorOf).orElse(null);
         if (!expected.sameAuthority(current))
             throw new JobFailure("DIRECTORY_CONFIGURATION_CHANGED", false);
     }
 
     private boolean identityScopeChanged(IdentityProvider existing, IdentityProvider provider) {
-        if (!Objects.equals(existing.effectiveIdentityNamespace(), provider.effectiveIdentityNamespace())
-                || !Objects.equals(existing.getExternalEnterpriseId(), provider.getExternalEnterpriseId())
-                || !Objects.equals(existing.getProviderType(), provider.getProviderType())
-                || !Objects.equals(existing.getClientId(), provider.getClientId())) {
+        if (namespaceAssignmentChanged(existing, provider)) {
             return true;
         }
         ExternalLoginProtocol protocol = protocols.get(provider.getProviderType());
@@ -178,6 +294,17 @@ public class IdentityProviderService extends StandardBusinessService<IdentityPro
         Map<String, String> after = configurationOf(provider.getConfiguration());
         return keys.stream()
                 .anyMatch(key -> !Objects.equals(before.get(key), after.get(key)));
+    }
+
+    private static boolean namespaceAssignmentChanged(IdentityProvider existing, IdentityProvider provider) {
+        return !Objects.equals(existing.effectiveIdentityNamespace(), provider.effectiveIdentityNamespace())
+                || !Objects.equals(existing.getExternalEnterpriseId(), provider.getExternalEnterpriseId())
+                || applicationChanged(existing, provider);
+    }
+
+    private static boolean applicationChanged(IdentityProvider existing, IdentityProvider provider) {
+        return !Objects.equals(existing.getProviderType(), provider.getProviderType())
+                || !Objects.equals(existing.getClientId(), provider.getClientId());
     }
 
     private void validate(IdentityProvider provider) {

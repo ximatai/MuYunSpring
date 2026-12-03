@@ -19,6 +19,7 @@ import {
   joinApplicationPageEnhancement,
   directorySyncRunPageEnhancement,
   externalIdentityReclaimPageEnhancement,
+  identityProviderPageEnhancement,
 } from './federationPageEnhancements';
 
 configureWorkspaceViewContributions('platform-admin-runtime', workspaceViewContributions);
@@ -41,6 +42,7 @@ configureModulePageEnhancementContributions('platform-admin-runtime', [
   joinApplicationPageEnhancement,
   directorySyncRunPageEnhancement,
   externalIdentityReclaimPageEnhancement,
+  identityProviderPageEnhancement,
 ]);
 
 export {

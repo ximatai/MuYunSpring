@@ -78,7 +78,6 @@ class WeLinkFederationIT {
         p.add("muyun.iam.federation.welink.enabled", () -> "true");
         p.add("muyun.iam.federation.welink.allow-http-loopback", () -> "true");
         p.add("muyun.iam.federation.workbench-url", () -> "https://workbench.test/app/");
-        p.add("muyun.iam.federation.api-base-url", () -> "https://platform.test/api/");
     }
     @Autowired net.ximatai.muyun.spring.starter.configuration.platform.JobNodeExecutor executor;
     @Autowired TenantService tenants;
@@ -113,7 +112,12 @@ class WeLinkFederationIT {
                     .hasMessageContaining("official origin");
             assertThat(providerRows.findById(provider.getId())).isNull();
             provider.setConfiguration(null);
+            assertThatThrownBy(() -> providers.insert(provider))
+                    .hasMessageContaining("external enterprise ID, application Client ID and secret environment variable are required");
+            provider.setExternalEnterpriseId("test-enterprise");
+            provider.setClientId("test-client");
             providers.insert(provider);
+            assertThat(provider.getIdentityNamespace()).isEqualTo("welink:test-client");
             provider.setClientSecretEnvironmentVariable("DATABASE_PASSWORD");
             assertThatThrownBy(() -> providers.update(provider))
                     .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformException.class)
@@ -138,7 +142,7 @@ class WeLinkFederationIT {
             tenants.insert(tenant);
             var provider = new IdentityProvider();
             provider.setId("welink_it"); provider.setTitle("WeLink"); provider.setProviderType("welink");
-            provider.setIdentityNamespace("welink-test-app"); provider.setExternalEnterpriseId("test-enterprise");
+            provider.setExternalEnterpriseId("test-enterprise");
             provider.setClientId("test-client"); provider.setClientSecretEnvironmentVariable("MUYUN_WELINK_IT_CLIENT_SECRET");
             provider.setConfiguration(new ObjectMapper().writeValueAsString(Map.of("apiBaseUrl",
                     "http://127.0.0.1:" + vendor.getAddress().getPort(), "departedStatuses", "6")));

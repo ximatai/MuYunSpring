@@ -3,6 +3,8 @@ package net.ximatai.muyun.spring.iam.web;
 import net.ximatai.muyun.spring.iam.federation.ConditionalOnExternalIdentityFederation;
 import net.ximatai.muyun.spring.iam.federation.IdentityProvider;
 import net.ximatai.muyun.spring.iam.federation.IdentityProviderService;
+import net.ximatai.muyun.spring.common.platform.CustomActionEndpoint;
+import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
 import net.ximatai.muyun.spring.platform.web.CrudWeb;
 import net.ximatai.muyun.spring.platform.web.ModuleUiDefinition;
@@ -14,6 +16,8 @@ import net.ximatai.muyun.spring.platform.web.UiFormula;
 import net.ximatai.muyun.spring.web.SystemScope;
 import net.ximatai.muyun.spring.web.WebSupport;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Platform super-administrator catalogue of external identity providers. */
@@ -27,12 +31,29 @@ public class IdentityProviderWebController extends WebSupport<IdentityProviderSe
         CrudWeb<IdentityProvider, IdentityProviderService>,
         SystemScope<IdentityProviderService>,
         StaticModuleUiContributor {
+    @GetMapping("/editor-options")
+    @CustomActionEndpoint(value = "editorOptions", title = "Identity provider editor options", level = PlatformActionLevel.LIST)
+    public IdentityProviderService.EditorOptions editorOptions(@RequestParam(required = false) String providerId) {
+        return webScope(() -> service().editorOptions(providerId));
+    }
+
     @Override
     public ModuleUiDefinition moduleUiDefinition() {
         return ModuleUiDefinition.builder(IdentityProviderService.MODULE_ALIAS)
                 .page(PageTemplates.flatManagement(page -> page
                         .explorer(explorer -> explorer.title("外部身份源").titleField("title").secondaryField("id"))
-                        .detail(detail -> detail.editor(form -> form.title("外部身份源")
+                        .detail(detail -> detail.display(view -> view
+                                .group("identity", "身份源信息", null, group -> group
+                                        .field("id", field -> field.label("身份源编码"))
+                                        .field("title", field -> field.label("身份源名称"))
+                                        .field("providerType", field -> field.label("协议类型"))
+                                        .field("externalEnterpriseId", field -> field.label("外部企业标识"))
+                                        .field("identityNamespace", field -> field.label("身份命名空间").columnSpan(2)))
+                                .group("credentials", "应用凭据", null, group -> group
+                                        .field("clientId", field -> field.label("应用 Client ID").columnSpan(2))
+                                        .field("clientSecretEnvironmentVariable", field -> field.label("密钥环境变量名").columnSpan(2)))
+                                .field("enabled", field -> field.label("启用状态").enabledStatus()))
+                                .editor(form -> form.title("外部身份源")
                                 .group("identity", "身份源信息", "协议类型与企业标识决定外部身份的归属。", group -> group
                                         .field("id", field -> field.label("身份源编码").required()
                                                 .enabledWhen(UiFormula.booleanExpression("!(PRESENT({version}))")))

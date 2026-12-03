@@ -39,11 +39,13 @@ function mountPolicy(http: HttpClient) {
         reload: () => {},
         closeDetail: () => {},
       });
-      tenantIdentityPolicyPageEnhancement.detail!.actions![2]!.run({
-        module: context,
-        record: { id: 'policy' },
-        openDrawer: (drawer: ModulePageDrawer) => runtime.openDrawer(drawer, { id: 'policy' }),
-      } as never);
+      tenantIdentityPolicyPageEnhancement
+        .detail!.actions!.find((action) => action.key === 'directory-scope-impact')!
+        .run({
+          module: context,
+          record: { id: 'policy' },
+          openDrawer: (drawer: ModulePageDrawer) => runtime.openDrawer(drawer, { id: 'policy' }),
+        } as never);
       return () =>
         h(UiThemeProvider, {}, () =>
           h(UiSidePanelHost, { style: 'height: 100vh' }, () =>
