@@ -143,6 +143,7 @@ class ExternalIdentityFederationIT {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
+        registry.add("muyun.iam.federation.organization-browse-roots", () -> TENANT + "/organization_import_http/pilot");
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
@@ -1151,6 +1152,18 @@ class ExternalIdentityFederationIT {
             provider.setProviderType(MockExternalLoginProtocol.PROVIDER_TYPE);
             provider.setExternalEnterpriseId(providerId);
             provider.setIdentityNamespace(providerId);
+            var people = new java.util.ArrayList<>(List.of(
+                            new ExternalDirectoryProtocol.Person("mapped-team", "Mapped employee", "OI101", "team", List.of("team", "branch"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-direct", "Direct employee", "OI102", "branch", List.of("branch", "team"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-missing", "Missing primary", "OI103", "excluded", List.of("excluded", "team"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-parent", "Unassigned employee", "OI104", "pilot", List.of("pilot"), "active", null, null),
+                            new ExternalDirectoryProtocol.Person("mapped-other", "Added employee", "OI105", "other", List.of("other"), "active", null, null)));
+            for (int index = 0; index < 42; index++)
+                people.add(new ExternalDirectoryProtocol.Person("original-" + index, "Original " + index,
+                        "ORIG-" + index, "team", List.of("team"), "active", null, null));
+            for (int index = 0; index < 4; index++)
+                people.add(new ExternalDirectoryProtocol.Person("additional-" + index, "Additional " + index,
+                        "ADD-" + index, "other", List.of("other"), "active", null, null));
             var directory = new net.ximatai.muyun.spring.iam.federation.MockExternalDirectoryProtocol.Data(
                     List.of(new ExternalDirectoryProtocol.Department("enterprise", null, "Company"),
                             new ExternalDirectoryProtocol.Department("pilot", "enterprise", "Import parent"),
@@ -1159,11 +1172,7 @@ class ExternalIdentityFederationIT {
                             new ExternalDirectoryProtocol.Department("team", "intermediate", "Import team"),
                             new ExternalDirectoryProtocol.Department("excluded", "pilot", "Omitted sibling"),
                             new ExternalDirectoryProtocol.Department("other", "enterprise", "Other division")),
-                    List.of(
-                            new ExternalDirectoryProtocol.Person("mapped-team", "Mapped employee", "OI101", "team", List.of("team", "branch"), "active", null, null),
-                            new ExternalDirectoryProtocol.Person("mapped-direct", "Direct employee", "OI102", "branch", List.of("branch", "team"), "active", null, null),
-                            new ExternalDirectoryProtocol.Person("mapped-missing", "Missing primary", "OI103", "excluded", List.of("excluded", "team"), "active", null, null),
-                            new ExternalDirectoryProtocol.Person("mapped-parent", "Unassigned employee", "OI104", "pilot", List.of("pilot"), "active", null, null)),
+                    people,
                     List.of());
             provider.setConfiguration(mapper.writeValueAsString(Map.of("directory", mapper.writeValueAsString(directory))));
             identityProviderService.insert(provider);
@@ -1180,6 +1189,15 @@ class ExternalIdentityFederationIT {
         var root = initializationExchange(HttpMethod.POST, path + "/organization-root", source, token);
         assertThat(root.getStatusCode()).as("root lookup: %s", root.getBody()).isEqualTo(HttpStatus.OK);
         assertThat(root.getBody().toString()).contains("Company", "Import parent").doesNotContain("Other division");
+        assertThat(initializationExchange(HttpMethod.POST, path + "/organization-tree", source, token).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        var browsed = initializationExchange(HttpMethod.POST, path + "/organization-browse", source, token);
+        assertThat(browsed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(browsed.getBody().path("nodes").toString()).contains("Import team").doesNotContain("Other division");
+        assertThat(initializationExchange(HttpMethod.POST, path + "/organization-browse",
+                Map.of("providerId", providerId, "rootId", "other"), token).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(exchange(HttpMethod.POST, path + "/organization-browse", source, passwordLogin("alice")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(initializationExchange(HttpMethod.POST, path + "/organization-tree", source, token).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
         for (String department : List.of("pilot", "other")) {
@@ -1251,6 +1269,10 @@ class ExternalIdentityFederationIT {
                 Map.of("selection", plan, "fingerprint", again.getBody().path("fingerprint").asText()), token);
         assertThat(repeated.getStatusCode()).as("reuse: %s", repeated.getBody()).isEqualTo(HttpStatus.OK);
         assertThat(repeated.getBody().path("reused").asInt()).isEqualTo(3);
+        var mappedTree = initializationExchange(HttpMethod.POST, path + "/organization-tree", source, token).getBody();
+        assertThat(mappedTree.path("mappings").path("pilot").path("kind").asText()).isEqualTo("ORGANIZATION");
+        assertThat(mappedTree.path("mappings").path("team").path("targetTitle").asText()).isEqualTo("Import team");
+        assertThat(mappedTree.path("mappings").has("other")).isFalse();
         String positionId;
         String roleId;
         String receivingId;
@@ -1279,7 +1301,7 @@ class ExternalIdentityFederationIT {
         String previewJob = directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
         assertCanOpenDirectoryJob(previewJob, token);
         var report = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
-        assertThat(report.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(2);
+        assertThat(report.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(44);
         var confirmation = Map.of("scopeId", report.path("scopeId").asText(), "runId", report.path("runId").asText());
         var pageRequest = new java.util.HashMap<String, Object>(confirmation);
         pageRequest.putAll(Map.of("policyId", policyId, "page", 1, "size", 25, "outcome", "UNPLACED"));
@@ -1290,11 +1312,12 @@ class ExternalIdentityFederationIT {
         assertThat(count("iam_external_identity", "provider_id", providerId)).isZero();
         String job = directoryJobReceipt(policyPath + "/confirmScope", confirmation, token, MediaType.TEXT_PLAIN, TENANT);
         assertCanOpenDirectoryJob(job, token);
-        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(44);
         assertThat(count("iam_directory_department_mapping", "provider_id", providerId)).isZero();
         assertThat(jdbcTemplate.queryForList("select department_id from iam_employee_position where source_provider_id = ?",
-                String.class, providerId)).containsExactlyInAnyOrder(departmentId, receivingId, departmentId);
-        assertThat(count("iam_employment_role_grant", "source_provider_id", providerId)).isEqualTo(2);
+                String.class, providerId)).containsExactlyInAnyOrderElementsOf(java.util.stream.Stream.concat(
+                        java.util.stream.Stream.of(receivingId), java.util.stream.Stream.generate(() -> departmentId).limit(44)).toList());
+        assertThat(count("iam_employment_role_grant", "source_provider_id", providerId)).isEqualTo(44);
         var initialSettings = initializationExchange(HttpMethod.GET, policyPath + "/imported-settings", null, token);
         assertThat(initialSettings.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(initialSettings.getBody().path("recentRun").isNull()).isTrue();
@@ -1302,7 +1325,7 @@ class ExternalIdentityFederationIT {
                 .isEqualTo(job);
         String sync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
         assertCanOpenDirectoryJob(sync, token);
-        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(44);
         String planId;
         try (var actor = CurrentUserContext.use(CurrentUser.systemUser("organization-import-it", "Test"));
              var tenant = TenantContext.use(TENANT)) {
@@ -1317,7 +1340,7 @@ class ExternalIdentityFederationIT {
         assertThat(directoryJobReceipt(path + "/stage-imported", staging, token, MediaType.TEXT_PLAIN, TENANT)).isEqualTo(policyId);
         assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT), token);
         var revision = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
-        assertThat(revision.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(2);
+        assertThat(revision.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(44);
         assertThat(revision.path("baseScopeId").asText()).isEqualTo(confirmation.get("scopeId"));
         assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/confirmScope",
                 Map.of("scopeId", revision.path("scopeId").asText(), "runId", revision.path("runId").asText()),
@@ -1330,11 +1353,11 @@ class ExternalIdentityFederationIT {
         var scheduledRun = exchange(HttpMethod.GET, "/platform.job_run/view/" + scheduled, null, token).getBody();
         var scheduledCounts = mapper
                 .readTree(scheduledRun.path("statisticsJson").asText());
-        assertThat(scheduledCounts.path("people").asInt(-1)).isEqualTo(4);
+        assertThat(scheduledCounts.path("people").asInt(-1)).isEqualTo(46);
         assertThat(scheduledCounts.path("accountsCreated").asInt(-1)).isZero();
-        assertThat(scheduledCounts.path("accountsReused").asInt(-1)).isEqualTo(2);
+        assertThat(scheduledCounts.path("accountsReused").asInt(-1)).isEqualTo(44);
         assertThat(scheduledCounts.path("peopleSkipped").asInt(-1)).isEqualTo(2);
-        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(2);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(44);
         String settingsPath = policyPath + "/imported-settings";
         var settings = initializationExchange(HttpMethod.GET, settingsPath, null, token);
         assertThat(settings.getStatusCode()).as("settings: %s", settings.getBody()).isEqualTo(HttpStatus.OK);
@@ -1357,6 +1380,43 @@ class ExternalIdentityFederationIT {
                 .isEqualTo(HttpStatus.CONFLICT);
         assertThat(exchange(HttpMethod.GET, settingsPath, null, passwordLogin("alice")).getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
+
+        var supplement = Map.of("providerId", providerId, "rootId", "other", "nodes", List.of(
+                Map.of("id", "other", "kind", "DEPARTMENT", "organizationId", nestedOrganization)));
+        var supplementPreview = initializationExchange(HttpMethod.POST, path + "/organization-preview", supplement, token);
+        assertThat(supplementPreview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var supplementResult = initializationExchange(HttpMethod.POST, path + "/organization-import",
+                Map.of("selection", supplement, "fingerprint", supplementPreview.getBody().path("fingerprint").asText()), token);
+        assertThat(supplementResult.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(supplementResult.getBody().path("createdDepartments").asInt()).isEqualTo(1);
+        var previousEmployees = jdbcTemplate.queryForList(
+                "select user_id from iam_external_identity where provider_id = ? order by user_id", String.class, providerId);
+        assertThat(previousEmployees).hasSize(44);
+        String assignments = "select employee_id, department_id, position_id, primary_position from iam_employee_position "
+                + "where source_provider_id = ? and not deleted order by employee_id, department_id, position_id";
+        var previousAssignments = jdbcTemplate.queryForList(assignments, providerId);
+
+        var addition = new java.util.HashMap<>(staging);
+        addition.put("additionalRootIds", List.of("other"));
+        assertThat(directoryJobReceipt(path + "/stage-imported", addition, token, MediaType.TEXT_PLAIN, TENANT))
+                .isEqualTo(policyId);
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT), token);
+        var appendPreview = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
+        assertThat(appendPreview.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(5);
+        assertThat(appendPreview.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(44);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(44);
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/confirmScope",
+                Map.of("scopeId", appendPreview.path("scopeId").asText(), "runId", appendPreview.path("runId").asText()),
+                token, MediaType.TEXT_PLAIN, TENANT), token);
+        assertThat(jdbcTemplate.queryForList(
+                "select user_id from iam_external_identity where provider_id = ?", String.class, providerId))
+                .hasSize(49).containsAll(previousEmployees);
+        assertThat(jdbcTemplate.queryForList(assignments, providerId)).containsAll(previousAssignments);
+        var nextState = initializationExchange(HttpMethod.POST, path + "/state", Map.of("providerId", providerId), token).getBody();
+        assertThat(nextState.path("importedRequest").path("additionalRootIds").get(0).asText()).isEqualTo("other");
+        String nextSync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
+        assertCanOpenDirectoryJob(nextSync, token);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(49);
     }
 
     @Test

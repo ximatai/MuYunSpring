@@ -15,7 +15,7 @@ import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
 it('loads the reviewed personnel plan, filters assigned and unresolved people, and confirms that same plan', async () => {
-  await page.viewport(1100, 760);
+  await page.viewport(974, 774);
   const calls: HttpRequestOptions[] = [];
   const language = createLanguageContext({ languageTag: 'en' });
   const drawerSession = ref(0);
@@ -96,6 +96,16 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
         } as never;
       if (action === 'scopeImpact')
         return { scopeId: revision ? 'revision' : 'scope', runId: 'reviewed' } as never;
+      if (action === 'imported-settings')
+        return {
+          version: 1,
+          tenantId: 'tenant-browser',
+          provider: 'WeLink',
+          loginEnabled: false,
+          syncEnabled: false,
+          zoneId: 'Asia/Shanghai',
+          nodes: [],
+        } as never;
       if (action === 'imported-options') return { targets, receivingDepartments: [] } as never;
       if (action === 'imported-people') {
         const query = options.body as { reason?: string; outcome?: string; page: number };
@@ -144,7 +154,7 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
   };
   const context = {
     record: { id: 'tenant-browser' },
-    module: { http },
+    module: { http, can: () => true },
     setCloseBlocked() {},
   } as unknown as ModulePageDrawerContext;
   const wrapper = mount(
@@ -193,6 +203,16 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     completed = true;
     await expect.element(page.getByRole('button', { name: '生成开户预览' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: '刷新状态' })).not.toBeInTheDocument();
+    const fields = wrapper.get('.settings .fields').element;
+    const root = getComputedStyle(fields).gridTemplateColumns;
+    expect(parseFloat(root.split(' ').at(-1)!)).toBeGreaterThan(180);
+    await expect.element(page.getByText('来源事业部', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '配置登录与同步' }).click();
+    await expect.element(page.getByRole('heading', { name: '配置登录与同步' })).toBeVisible();
+    await expect.element(page.getByRole('heading', { name: '扫码登录' })).toBeVisible();
+    await page.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect.element(page.getByRole('heading', { name: '配置登录与同步' })).not.toBeInTheDocument();
+    await expect.element(page.getByText('来源事业部', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '查看最近开户作业' }).click();
     await expect.element(page.getByRole('heading', { name: '开户结果' })).toBeVisible();
     await expect.element(page.getByText('0 人', { exact: true })).toBeVisible();

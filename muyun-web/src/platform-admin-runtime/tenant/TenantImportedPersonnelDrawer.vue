@@ -4,10 +4,12 @@ import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/we
 import type { PageDescriptor, WebActionResultEnvelope } from '@muyun/web-contracts';
 import { useCurrentUserContext } from '../currentUserContext';
 import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
+import ImportedDirectoryPolicyDrawer from '../federation/ImportedDirectoryPolicyDrawer.vue';
 import { directoryJobStatus } from '../federation/federationPresentation';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import {
   DrawerOperationBar,
+  RecordDetailDrawer,
   ReferencePicker,
   presentPlatformError,
   type ReferencePickerProvider,
@@ -22,11 +24,13 @@ type Source = {
   scopeId?: string;
   jobId?: string;
   completedJobId?: string;
+  activeRootIds?: string[];
   imported?: boolean;
   discardable?: boolean;
   selection?: { position?: string; role?: string };
   importedRequest?: {
     departmentId: string;
+    additionalRootIds?: string[];
     positionId: string;
     roleId: string;
     receivingDepartments: Record<string, string>;
@@ -67,7 +71,7 @@ type Group = { node: UiTreeNode; filter: Filter; total: number };
 const props = defineProps<{
   context: ModulePageDrawerContext;
   openPage?: (page: PageDescriptor) => void;
-  openSettings?: (policyId: string) => void;
+  importedRootId?: string;
 }>();
 const { t } = useLanguageContext();
 const text = (key: string, args?: Record<string, unknown>) =>
@@ -79,6 +83,20 @@ const prefix = '/iam.tenant_identity_policy/initialization/' + encodeURIComponen
 const providers = ref<Option[]>([]);
 const providerId = ref<string>();
 const rootId = ref<string>();
+const proposedRoots = ref<string[]>([]);
+const selectedRoots = computed(() => {
+  const request = source.value?.importedRequest;
+  return request ? [request.departmentId, ...(request.additionalRootIds ?? [])] : [];
+});
+const confirmedRoots = computed(() => source.value?.activeRootIds ?? selectedRoots.value);
+const appendableRoots = computed(() =>
+  (source.value?.departments ?? []).filter((root) => !confirmedRoots.value.includes(root.id)),
+);
+const confirmedRootNames = computed(() =>
+  confirmedRoots.value
+    .map((id) => source.value?.departments.find((root) => root.id === id)?.title ?? id)
+    .join(' / '),
+);
 const source = ref<Source>();
 const options = ref<Options>();
 const position = ref<string>();
@@ -89,6 +107,31 @@ const formalJob = ref<string>();
 const jobStatus = ref<string>();
 const approval = ref<Approval>();
 const people = ref<People>();
+const scopeBreakdown = computed(() => {
+  const report = people.value;
+  const existing = new Set(confirmedRoots.value);
+  const added = new Set(selectedRoots.value.filter((id) => !existing.has(id)));
+  if (!report || !existing.size || !added.size) return [];
+  const nodes = new Map(report.sourceDepartments.map((node) => [node.id, node]));
+  function rootOf(id?: string) {
+    while (id && !added.has(id) && !existing.has(id)) id = nodes.get(id)?.parentId;
+    return id;
+  }
+  const rows = [
+    { key: 'existing-scope', scanned: 0, created: 0, reused: 0, other: 0 },
+    { key: 'added-scope', scanned: 0, created: 0, reused: 0, other: 0 },
+    { key: 'unknown-scope', scanned: 0, created: 0, reused: 0, other: 0 },
+  ];
+  for (const count of report.counts) {
+    const root = rootOf(count.primaryId);
+    const row = !root ? rows[2]! : existing.has(root) ? rows[0]! : rows[1]!;
+    row.scanned += count.total;
+    if (count.outcome === 'CREATED') row.created += count.total;
+    else if (count.outcome === 'REUSED') row.reused += count.total;
+    else row.other += count.total;
+  }
+  return rows.filter((row) => row.key !== 'unknown-scope' || row.scanned > 0);
+});
 const selected = ref('all');
 const expanded = ref(['hold', 'pending', 'missing', 'placed', 'assigned']);
 const keyword = ref('');
@@ -113,7 +156,24 @@ watch(
   },
   { flush: 'sync' },
 );
-watchEffect(() => props.context.setCloseBlocked(busy.value));
+const settingsPolicyId = ref<string>();
+const settingsBusy = ref(false);
+let beforeSettingsClose: (() => boolean | Promise<boolean>) | undefined;
+const settingsContext: ModulePageDrawerContext = {
+  ...props.context,
+  setCloseBlocked(blocked) {
+    settingsBusy.value = blocked;
+  },
+  setBeforeClose(guard) {
+    beforeSettingsClose = guard;
+  },
+  close() {
+    settingsPolicyId.value = undefined;
+    settingsBusy.value = false;
+    beforeSettingsClose = undefined;
+  },
+};
+watchEffect(() => props.context.setCloseBlocked(busy.value || !!settingsPolicyId.value));
 
 async function request<T>(path: string, body?: object, receipt = false) {
   const result = await http.request<T | WebActionResultEnvelope<T>>({
@@ -229,10 +289,8 @@ function openManagement(moduleAlias: string, title: string) {
 }
 
 const managementLinks = [
-  ['iam.position_category', 'manage-position-category'],
   ['iam.position', 'manage-position'],
   ['iam.role', 'manage-role'],
-  ['iam.department', 'manage-department'],
 ] as const;
 const directOrganizations = computed(() => {
   const groups = new Map<string, { id: string; title: string }>();
@@ -253,6 +311,7 @@ function resetReview() {
 async function loadProvider(id: string) {
   providerId.value = id;
   rootId.value = undefined;
+  proposedRoots.value = [];
   options.value = undefined;
   receiving.value = {};
   resetReview();
@@ -266,10 +325,15 @@ async function loadProvider(id: string) {
     receiving.value = next.importedRequest.receivingDepartments;
   }
   if (next.scopeId && next.imported && !next.jobId) await refresh();
-  else if (next.initialized && next.imported && !next.scopeId && rootId.value)
+  else if (next.initialized && next.imported && !next.scopeId && rootId.value) {
+    if (props.importedRootId && appendableRoots.value.some(({ id }) => id === props.importedRootId))
+      proposedRoots.value = [props.importedRootId];
     await readOptions(rootId.value);
-  else if (!next.initialized && !next.scopeId && next.departments.length === 1)
-    await loadRoot(next.departments[0]!.id);
+  } else if (!next.initialized && !next.scopeId) {
+    const suggested = next.departments.find(({ id }) => id === props.importedRootId);
+    if (suggested) await loadRoot(suggested.id);
+    else if (next.departments.length === 1) await loadRoot(next.departments[0]!.id);
+  }
 }
 async function loadRoot(id: string) {
   rootId.value = id;
@@ -279,7 +343,11 @@ async function loadRoot(id: string) {
   await readOptions(id);
 }
 async function readOptions(id: string) {
-  const next = await call<Options>('imported-options', { providerId: providerId.value, rootId: id });
+  const next = await call<Options>('imported-options', {
+    providerId: providerId.value,
+    rootId: id,
+    additionalRootIds: proposedRoots.value,
+  });
   if (active) options.value = next;
 }
 onMounted(
@@ -299,6 +367,7 @@ async function start() {
     {
       providerId: providerId.value,
       departmentId: rootId.value,
+      additionalRootIds: proposedRoots.value,
       positionId: position.value,
       roleId: role.value,
       receivingDepartments: receiving.value,
@@ -563,23 +632,60 @@ const groups = computed(() => {
             :allow-clear="false"
             @update:value="run(() => loadProvider(String($event)))"
           />
-          <label for="imported-root">{{ text('approved-root') }}</label>
-          <UiSelect
-            id="imported-root"
-            :value="rootId"
-            :options="asOptions(source?.departments ?? [])"
-            :disabled="busy || !source || Boolean(source.scopeId) || source.initialized"
-            :allow-clear="false"
-            @update:value="run(() => loadRoot(String($event)))"
-          />
+          <template v-if="source?.initialized && source.imported">
+            <span>{{ text('confirmed-roots') }}</span>
+            <strong class="confirmed-roots">{{ confirmedRootNames }}</strong>
+            <template v-if="!source.scopeId && appendableRoots.length">
+              <label for="imported-additional-roots">{{ text('append-roots') }}</label>
+              <UiSelect
+                id="imported-additional-roots"
+                mode="multiple"
+                :value="proposedRoots"
+                :options="asOptions(appendableRoots)"
+                :disabled="busy"
+                @update:value="
+                  run(async () => {
+                    proposedRoots = Array.isArray($event) ? $event.map(String) : [];
+                    options = undefined;
+                    if (rootId) await readOptions(rootId);
+                  })
+                "
+              />
+              <small class="preparation">{{ text('append-roots-help') }}</small>
+            </template>
+          </template>
+          <template v-else>
+            <label for="imported-root">{{ text('approved-root') }}</label>
+            <UiSelect
+              id="imported-root"
+              :value="rootId"
+              :options="asOptions(source?.departments ?? [])"
+              :disabled="busy || !source || Boolean(source.scopeId) || source.initialized"
+              :allow-clear="false"
+              @update:value="run(() => loadRoot(String($event)))"
+            />
+          </template>
         </div>
         <div v-if="options?.targets.length && !source?.scopeId" class="fields">
+          <label for="imported-position">{{ text('default-position') }}</label>
+          <ReferencePicker
+            id="imported-position"
+            :provider="positions"
+            :value="position"
+            :disabled="busy || proposedRoots.length > 0"
+            @update:value="position = typeof $event === 'string' ? $event : undefined"
+          />
+          <label for="imported-role">{{ text('employment-role') }}</label>
+          <ReferencePicker
+            id="imported-role"
+            :provider="roles"
+            :value="role"
+            :disabled="busy || proposedRoots.length > 0"
+            @update:value="role = typeof $event === 'string' ? $event : undefined"
+          />
           <div class="preparation">
             <strong>{{ text('preparation') }}</strong>
-            <p>{{ text(!position || !role ? 'missing-prerequisites' : 'prerequisites-ready') }}</p>
-            <p v-if="directOrganizations.length && !options.receivingDepartments.length">
-              {{ text('missing-receiving-departments') }}
-            </p>
+            <p v-if="!position || !role">{{ text('missing-prerequisites') }}</p>
             <div v-if="openPage" class="management-links">
               <UiButton
                 v-for="[moduleAlias, label] in managementLinks"
@@ -595,22 +701,6 @@ const groups = computed(() => {
               </UiButton>
             </div>
           </div>
-          <label for="imported-position">{{ text('default-position') }}</label>
-          <ReferencePicker
-            id="imported-position"
-            :provider="positions"
-            :value="position"
-            :disabled="busy"
-            @update:value="position = typeof $event === 'string' ? $event : undefined"
-          />
-          <label for="imported-role">{{ text('employment-role') }}</label>
-          <ReferencePicker
-            id="imported-role"
-            :provider="roles"
-            :value="role"
-            :disabled="busy"
-            @update:value="role = typeof $event === 'string' ? $event : undefined"
-          />
         </div>
       </section>
       <section class="review">
@@ -628,6 +718,12 @@ const groups = computed(() => {
               <dd>{{ total }}</dd>
             </div>
           </dl>
+          <ul v-if="scopeBreakdown.length" class="scope-breakdown">
+            <li v-for="row in scopeBreakdown" :key="row.key">
+              <strong>{{ text(row.key) }}</strong>
+              {{ text('scope-counts', row) }}
+            </li>
+          </ul>
           <div class="list-tools">
             <strong>{{
               text('group-count', {
@@ -737,6 +833,9 @@ const groups = computed(() => {
         <p v-else-if="source?.initialized && !source.imported">{{ text('other-active-scope') }}</p>
         <template v-else-if="options?.targets.length">
           <p>{{ text('receiving-help') }}</p>
+          <p v-if="directOrganizations.length && !options.receivingDepartments.length">
+            {{ text('missing-receiving-departments') }}
+          </p>
           <div v-for="organization in directOrganizations" :key="organization.id" class="receiving">
             <label :for="'receive-' + organization.id">{{
               text('receiving-department', { organization: organization.title })
@@ -758,6 +857,14 @@ const groups = computed(() => {
               "
             />
           </div>
+          <div v-if="openPage && directOrganizations.length" class="management-links">
+            <UiButton
+              size="small"
+              :disabled="busy"
+              @click="openManagement('iam.department', text('manage-department'))"
+              >{{ text('manage-department') }}</UiButton
+            >
+          </div>
         </template>
         <p v-else-if="options">{{ text('no-mappings') }}</p>
         <p v-else>{{ text('select-source-and-root') }}</p>
@@ -771,9 +878,9 @@ const groups = computed(() => {
         >{{ text('view-last-job') }}</UiButton
       >
       <UiButton
-        v-if="source?.completedJobId && source.policyId && !receipt && openSettings"
+        v-if="source?.completedJobId && source.policyId && !receipt"
         :disabled="busy"
-        @click="openSettings(source.policyId)"
+        @click="settingsPolicyId = source.policyId"
         >{{ text('open-policy-settings') }}</UiButton
       >
       <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)">{{
@@ -817,10 +924,31 @@ const groups = computed(() => {
       }}</UiButton>
     </DrawerOperationBar>
     <DirectoryJobBrowser ref="jobBrowser" :http="http" show-record-fields />
+    <RecordDetailDrawer
+      v-if="settingsPolicyId"
+      :open="true"
+      :title="t('platform.imported-policy.title', '配置登录与同步')"
+      width="wide"
+      dismissal="explicit"
+      :before-close="() => !settingsBusy && (beforeSettingsClose?.() ?? true)"
+      @close="settingsContext.close()"
+    >
+      <ImportedDirectoryPolicyDrawer
+        :context="settingsContext"
+        :policy-target="{ policyId: settingsPolicyId, tenantId }"
+      />
+    </RecordDetailDrawer>
   </div>
 </template>
 
 <style scoped>
+.scope-breakdown {
+  margin: 0;
+  padding-inline-start: 20px;
+}
+.confirmed-roots {
+  overflow-wrap: anywhere;
+}
 .preparation {
   grid-column: 1 / -1;
   display: grid;
@@ -836,6 +964,7 @@ const groups = computed(() => {
 }
 
 .imported-personnel {
+  container-type: inline-size;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 12px;
@@ -844,7 +973,7 @@ const groups = computed(() => {
 }
 .workspace {
   display: grid;
-  grid-template-columns: minmax(180px, 28%) minmax(0, 1fr);
+  grid-template-columns: minmax(270px, 38%) minmax(0, 1fr);
   gap: 12px;
   min-height: 0;
 }
@@ -858,6 +987,11 @@ const groups = computed(() => {
   padding: 10px;
   border: 1px solid var(--muyun-border);
   border-radius: 6px;
+}
+.settings,
+.review {
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .tree {
   display: flex;
@@ -946,12 +1080,20 @@ td small {
   align-items: center;
   gap: 8px;
 }
-@media (max-width: 720px) {
+@container (max-width: 850px) {
+  .fields,
+  .receiving {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 640px) {
   .workspace {
     grid-template-columns: 1fr;
+    overflow: auto;
   }
-  .imported-personnel {
-    height: auto;
+  .settings,
+  .review {
+    overflow: visible;
   }
   .tree {
     max-height: 35dvh;

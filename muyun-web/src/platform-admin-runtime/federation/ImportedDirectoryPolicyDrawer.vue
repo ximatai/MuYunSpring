@@ -4,7 +4,7 @@ import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/we
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { DrawerOperationBar, presentPlatformError } from '@muyun/platform-components';
-import { UiButton, UiSelect, UiSwitch, UiTree, type UiTreeNode } from '@muyun/vue-ui-antdv';
+import { UiButton, UiSelect, UiSwitch, UiTree, confirmAction, type UiTreeNode } from '@muyun/vue-ui-antdv';
 import DirectoryJobBrowser from './DirectoryJobBrowser.vue';
 import { directoryJobStatus } from './federationPresentation';
 import { useCurrentUserContext } from '../currentUserContext';
@@ -29,7 +29,8 @@ const props = defineProps<{
   context: ModulePageDrawerContext;
   policyTarget?: { policyId: string; tenantId: string };
 }>();
-const { t, languageTag } = useLanguageContext();
+const language = useLanguageContext();
+const { t, languageTag } = language;
 const currentUser = useCurrentUserContext();
 const path =
   '/iam.tenant_identity_policy/' +
@@ -132,6 +133,18 @@ const scheduleChanged = computed(() =>
   ),
 );
 const dirty = computed(() => loginChanged.value || scheduleChanged.value);
+props.context.setBeforeClose?.(
+  async () =>
+    !busy.value &&
+    (!dirty.value ||
+      (await confirmAction(
+        {
+          title: t('platform.imported-policy.discard-confirm', '放弃未保存的登录与同步设置？'),
+          okText: t('platform.imported-policy.discard', '放弃修改'),
+        },
+        language,
+      ))),
+);
 
 const frequency = computed(() => {
   const fields = draft.value?.expression?.trim().split(/\s+/) ?? [];

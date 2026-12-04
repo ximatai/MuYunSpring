@@ -52,6 +52,13 @@ public class TenantIdentityPolicyWebController
         return organizationImport.verifyRoot(tenantId, source);
     }
 
+    @PostMapping("/initialization/{tenantId}/organization-browse")
+    @CustomActionEndpoint(value = "browseOrganizationSources", title = "Browse permitted organization branches", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Browse browseOrganizationSources(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Source source) {
+        return organizationImport.browse(tenantId, source);
+    }
+
     @PostMapping("/initialization/{tenantId}/organization-tree")
     @CustomActionEndpoint(value = "readOrganizationImportTree", title = "Read approved organization tree", level = PlatformActionLevel.LIST)
     public DirectoryOrganizationImportService.Tree readOrganizationImportTree(@PathVariable String tenantId,
@@ -68,12 +75,12 @@ public class TenantIdentityPolicyWebController
 
     public record OrganizationImportConfirmation(DirectoryOrganizationImportService.Selection selection, String fingerprint) {}
 
-    public record ImportedSource(String providerId, String rootId) {}
+    public record ImportedSource(String providerId, String rootId, java.util.List<String> additionalRootIds) {}
 
     @PostMapping("/initialization/{tenantId}/imported-options")
     @CustomActionEndpoint(value = "importedInitializationOptions", title = "Imported personnel placement options", level = PlatformActionLevel.LIST)
     public Object importedInitializationOptions(@PathVariable String tenantId, @RequestBody ImportedSource request) {
-        return service().importedInitializationOptions(tenantId, request.providerId(), request.rootId());
+        return service().importedInitializationOptions(tenantId, request.providerId(), request.rootId(), request.additionalRootIds());
     }
 
     @PostMapping("/initialization/{tenantId}/stage-imported")

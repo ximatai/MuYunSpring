@@ -32,6 +32,11 @@ it.each([true, false])(
         switch (options.path.split('/').at(-1)) {
           case 'providers':
             return [{ id: 'source', title: '演示目录' }] as never;
+          case 'organization-browse':
+            return {
+              roots: [nodes[0]],
+              nodes: (options.body as { rootId?: string }).rootId ? nodes : [],
+            } as never;
           case 'organization-root':
             return [{ id: 'enterprise', title: '企业' }, nodes[0]] as never;
           case 'grant':
@@ -85,8 +90,18 @@ it.each([true, false])(
       { attachTo: document.body },
     );
     try {
-      await page.getByRole('textbox', { name: '已核实的外部部门编码' }).fill('pilot');
-      await page.getByRole('button', { name: '核对部门' }).click();
+      if (hasOrganizations) {
+        await page.getByRole('button', { name: /从.*目录选择/ }).click();
+        await page.getByRole('textbox', { name: '搜索部门名称或编码' }).fill('试点事业部');
+        await page.getByRole('tree').getByText('试点事业部', { exact: true }).click();
+        expect(calls.find(({ path }) => path.endsWith('/organization-root'))?.body).toEqual({
+          providerId: 'source',
+          rootId: 'pilot',
+        });
+      } else {
+        await page.getByRole('textbox', { name: '已核实的外部部门编码' }).fill('pilot');
+        await page.getByRole('button', { name: '核对部门' }).click();
+      }
       await page.getByRole('button', { name: '授权此部门及下级并加载目录' }).click();
       await page.getByRole('button', { name: '下级公司', exact: true }).click();
       await expect.element(page.getByRole('checkbox', { name: '下级公司' })).not.toBeChecked();
@@ -123,6 +138,8 @@ it.each([true, false])(
         expect.objectContaining({ id: '0' }),
       );
       expect(calls.at(-1)?.body).toEqual({ selection: preview.body, fingerprint: 'reviewed' });
+      await page.getByRole('button', { name: '下一步：核对人员同步范围' }).click();
+      expect(drawers.at(-1)?.title).toBe('按组织映射开户');
     } finally {
       wrapper.unmount();
     }

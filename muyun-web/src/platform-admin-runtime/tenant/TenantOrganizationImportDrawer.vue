@@ -4,11 +4,12 @@ import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/we
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { DrawerOperationBar, presentPlatformError } from '@muyun/platform-components';
-import { UiButton, UiCheckbox, UiInput, UiRadioGroup, UiSelect } from '@muyun/vue-ui-antdv';
+import { UiButton, UiCheckbox, UiInput, UiRadioGroup, UiSelect, UiTree } from '@muyun/vue-ui-antdv';
 
 type Kind = 'ORGANIZATION' | 'DEPARTMENT';
 type Node = { id: string; parentId?: string; title: string };
 type Option = { id: string; title: string };
+type ExistingMapping = { kind: Kind; targetTitle?: string; organizationId?: string };
 type Mapping = { kind: Kind; reuse: boolean; name: string; organizationId?: string };
 type ImportSelection = {
   providerId: string;
@@ -26,7 +27,7 @@ type Row = {
 };
 type Report = { rows: Row[]; fingerprint?: string };
 type Result = { createdOrganizations: number; createdDepartments: number; reused: number };
-const props = defineProps<{ context: ModulePageDrawerContext }>();
+const props = defineProps<{ context: ModulePageDrawerContext; openPersonnel?: (rootId: string) => void }>();
 const { t } = useLanguageContext();
 const tenantId = String(props.context.record?.id ?? '');
 const path = `/iam.tenant_identity_policy/initialization/${encodeURIComponent(tenantId)}`;
@@ -35,11 +36,64 @@ const providers = ref<Option[]>([]);
 const organizations = ref<Option[]>([]);
 const providerId = ref('');
 const rootId = ref('');
+const browsing = ref(false);
+const browseRoots = ref<Option[]>([]);
+const browseRootId = ref<string>();
+const browseNodes = ref<Node[]>([]);
+const browseSearch = ref('');
+const browseExpanded = ref<string[]>([]);
+const browseIndex = computed(() => new Map(browseNodes.value.map((node) => [node.id, node])));
+function browsePath(node: Node) {
+  const parts = [node.title];
+  const seen = new Set([node.id]);
+  let parent = node.parentId ? browseIndex.value.get(node.parentId) : undefined;
+  while (parent && !seen.has(parent.id)) {
+    parts.unshift(parent.title);
+    seen.add(parent.id);
+    parent = parent.parentId ? browseIndex.value.get(parent.parentId) : undefined;
+  }
+  return parts.join(' / ');
+}
+const browseChoices = computed(() => {
+  const query = browseSearch.value.trim().toLowerCase();
+  return browseNodes.value
+    .filter(
+      (node) =>
+        !query || browsePath(node).toLowerCase().includes(query) || node.id.toLowerCase().includes(query),
+    )
+    .map((node) => ({
+      key: node.id,
+      parentKey: query ? undefined : node.parentId,
+      title: query ? browsePath(node) : node.title,
+    }));
+});
+async function loadBrowse(root?: string) {
+  browsing.value = true;
+  browseRootId.value = root;
+  browseNodes.value = [];
+  browseSearch.value = '';
+  const next = await request<{ roots: Option[]; nodes: Node[] }>('organization-browse', {
+    providerId: providerId.value,
+    rootId: root,
+  });
+  if (!mounted) return;
+  browseRoots.value = next.roots;
+  browseNodes.value = next.nodes;
+  browseExpanded.value = root ? [root] : [];
+  if (!root && next.roots.length === 1) await loadBrowse(next.roots[0]!.id);
+}
+function chooseBrowse(id: string) {
+  resetRoot();
+  rootId.value = id;
+  verify();
+}
+
 const rootPath = ref<Node[]>([]);
 const tree = ref<Node[]>([]);
 const selected = ref(new Set<string>());
 const expanded = ref(new Set<string>());
 const mappings = ref(new Map<string, Mapping>());
+const existing = ref<Record<string, ExistingMapping>>({});
 const current = ref('');
 const search = ref('');
 const busy = ref(false);
@@ -95,6 +149,7 @@ function resetRoot() {
   selected.value.clear();
   expanded.value.clear();
   mappings.value.clear();
+  existing.value = {};
   report.value = undefined;
   result.value = undefined;
   search.value = '';
@@ -114,7 +169,10 @@ function authorize() {
     if (!root) return;
     const source = { providerId: providerId.value, rootId: root.id };
     await request('grant', { providerId: source.providerId, departmentIds: [root.id], append: true });
-    const directory = await request<{ nodes: Node[] }>('organization-tree', source);
+    const directory = await request<{ nodes: Node[]; mappings?: Record<string, ExistingMapping> }>(
+      'organization-tree',
+      source,
+    );
     const items: Option[] = [];
     for (let page = 1; ; page++) {
       const next = await request<{ records: Option[]; total: number }>('targets', {
@@ -128,6 +186,7 @@ function authorize() {
     if (!mounted) return;
     organizations.value = items;
     tree.value = directory.nodes;
+    existing.value = directory.mappings ?? {};
     expanded.value.add(root.id);
   });
 }
@@ -218,7 +277,15 @@ function toggleExpansion(id: string) {
 }
 function mapping(node: Node): Mapping {
   const kind = node.id === tree.value[0]?.id && !organizations.value.length ? 'ORGANIZATION' : 'DEPARTMENT';
-  return mappings.value.get(node.id) ?? { kind, reuse: false, name: node.title };
+  const saved = existing.value[node.id];
+  return (
+    mappings.value.get(node.id) ?? {
+      kind: saved?.kind ?? kind,
+      reuse: saved?.kind === 'ORGANIZATION' && !!saved.organizationId,
+      name: saved?.targetTitle ?? node.title,
+      organizationId: saved?.organizationId,
+    }
+  );
 }
 function change(node: Node, values: Partial<Mapping>) {
   mappings.value.set(node.id, { ...mapping(node), ...values });
@@ -248,7 +315,10 @@ const activeKind = computed(() =>
   active.value ? projection.value.effective.get(active.value.id) : undefined,
 );
 function target(node: Node) {
-  return organizations.value.length === 1 ? organizations.value[0]?.id : mapping(node).organizationId;
+  return (
+    mapping(node).organizationId ??
+    (organizations.value.length === 1 ? organizations.value[0]?.id : undefined)
+  );
 }
 const selection = computed<ImportSelection>(() => ({
   providerId: providerId.value,
@@ -333,10 +403,48 @@ const counts = computed(() =>
             :loading="!loaded"
             @update:value="
               providerId = String($event ?? '');
+              browsing = false;
+              browseRoots = [];
+              rootId = '';
               resetRoot();
             "
           />
         </label>
+        <div v-if="providerId" class="browse-entry">
+          <UiButton :disabled="busy" @click="run(() => loadBrowse())">
+            {{ t('platform.directory-import.browse', '从 WeLink 目录选择') }}
+          </UiButton>
+          <template v-if="browsing">
+            <p v-if="!browseRoots.length">
+              {{ t('platform.directory-import.browse-empty', '暂无可浏览的目录。可输入已核实的部门编码。') }}
+            </p>
+            <template v-else>
+              <UiSelect
+                :value="browseRootId"
+                :options="options(browseRoots)"
+                :disabled="busy"
+                :placeholder="t('platform.directory-import.browse-root', '选择目录分支')"
+                @update:value="run(() => loadBrowse(String($event)))"
+              />
+              <template v-if="browseNodes.length">
+                <UiInput
+                  v-model:value="browseSearch"
+                  :aria-label="t('platform.directory-import.search', '搜索部门名称或编码')"
+                  :placeholder="t('platform.directory-import.search', '搜索部门名称或编码')"
+                  allow-clear
+                />
+                <div class="browse-tree">
+                  <UiTree
+                    v-model:expanded-keys="browseExpanded"
+                    :nodes="browseChoices"
+                    :selected-key="rootId"
+                    @select="!busy && chooseBrowse($event.key)"
+                  />
+                </div>
+              </template>
+            </template>
+          </template>
+        </div>
         <label v-if="providerId" class="picker">
           <span>{{ t('platform.federation.initialization-root-code', '已核实的外部部门编码') }}</span>
           <UiInput
@@ -423,6 +531,9 @@ const counts = computed(() =>
               >
                 <span class="node-title">{{ node.title }}</span
                 ><small v-if="search.trim()">{{ nodePath(node) }}</small>
+                <small v-if="existing[node.id]">{{
+                  t('platform.directory-import.already-imported', '已导入')
+                }}</small>
               </button>
               <span
                 v-if="selected.has(node.id)"
@@ -449,6 +560,10 @@ const counts = computed(() =>
                 <small>{{ active.id }}</small>
               </div>
               <p>{{ nodePath(active) }}</p>
+              <p v-if="existing[active.id]?.targetTitle" class="placement-note">
+                {{ t('platform.directory-import.already-imported', '已导入') }} ·
+                {{ existing[active.id]?.targetTitle }}
+              </p>
               <p v-if="activeParent" class="placement-note">
                 {{ t('platform.directory-import.parent', '导入上级') }} · {{ activeParent.title }}
               </p>
@@ -511,6 +626,14 @@ const counts = computed(() =>
       <section v-else class="review">
         <template v-if="result">
           <h3 role="status">{{ t('platform.directory-import.complete', '组织导入完成') }}</h3>
+          <p>
+            {{
+              t(
+                'platform.directory-import.personnel-next-help',
+                '组织已导入。请在人员开户中确认该分支是否需要加入同步范围。',
+              )
+            }}
+          </p>
           <div class="metrics">
             <div>
               <strong>{{ result.createdOrganizations }}</strong
@@ -625,12 +748,25 @@ const counts = computed(() =>
             {{ t('platform.directory-import.confirm', '确认导入组织') }}
           </UiButton>
         </template>
+        <UiButton v-if="result && openPersonnel" type="primary" @click="openPersonnel(tree[0]!.id)">
+          {{ t('platform.directory-import.next-personnel', '下一步：核对人员同步范围') }}
+        </UiButton>
       </DrawerOperationBar>
     </footer>
   </div>
 </template>
 
 <style scoped>
+.browse-entry {
+  display: grid;
+  gap: 8px;
+}
+.browse-tree {
+  max-height: 28dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
 .org-import {
   display: flex;
   height: min(660px, 75dvh);

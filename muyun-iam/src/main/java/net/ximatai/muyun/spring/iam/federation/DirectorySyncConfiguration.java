@@ -383,10 +383,10 @@ public class DirectorySyncConfiguration {
     }
 
     void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId) {
-        stageInitialization(policy, root, positionId, roleId, null);
+        stageInitialization(policy, List.of(root), positionId, roleId, null);
     }
 
-    void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId,
+    void stageInitialization(TenantIdentityPolicy policy, List<Root> roots, String positionId, String roleId,
             List<DirectoryImportedPlacements.Target> placements) {
         var old = pendingInitialization(policy);
         if (initializationInProgress(old))
@@ -395,7 +395,7 @@ public class DirectorySyncConfiguration {
         scope.setTenantId(policy.getTenantId());
         scope.setPolicyId(policy.getId());
         scope.setProviderId(policy.getProviderId());
-        scope.setRoots(DirectorySyncStore.encode(List.of(root)));
+        scope.setRoots(DirectorySyncStore.encode(roots));
         scope.setPositionId(positionId);
         scope.setRoleId(roleId);
         if (placements != null) scope.setImportedPlacements(DirectorySyncStore.encode(placements));
@@ -605,9 +605,9 @@ public class DirectorySyncConfiguration {
         if (current == null) return false;
         var approved = DirectorySyncStore.decode(scope.getInitializationGrant(), InitializationGrant.class);
         var live = DirectorySyncStore.decode(current, InitializationGrant.class);
-        var root = roots(scope.getRoots()).getFirst().externalDepartmentId();
         return Objects.equals(approved.authority(), live.authority())
-                && approved.roots().stream().anyMatch(entry -> root.equals(entry.id()) && live.roots().contains(entry));
+                && roots(scope.getRoots()).stream().allMatch(root -> approved.roots().stream().anyMatch(
+                        entry -> root.externalDepartmentId().equals(entry.id()) && live.roots().contains(entry)));
     }
 
     /** Missing detection is safe only for the active, fully confirmed revision. */
@@ -616,7 +616,7 @@ public class DirectorySyncConfiguration {
         if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())
                 || !Objects.equals(policy.getSyncScopeId(), scope.getId())) return false;
         if (policy.getPendingSyncScopeId() == null) return true;
-        // An imported revision keeps the observed population when it keeps the same granted directory.
+        // The active range remains authoritative while a revision retains every approved root.
         var pending = pendingInitialization(policy);
         return scope.getImportedPlacements() != null && pending != null && pending.getImportedPlacements() != null
                 && !Boolean.TRUE.equals(pending.getDeleted())
@@ -624,8 +624,7 @@ public class DirectorySyncConfiguration {
                 && Objects.equals(pending.getPolicyId(), scope.getPolicyId())
                 && Objects.equals(pending.getTenantId(), scope.getTenantId())
                 && Objects.equals(pending.getProviderId(), scope.getProviderId())
-                && roots(scope.getRoots()).getFirst().externalDepartmentId()
-                        .equals(roots(pending.getRoots()).getFirst().externalDepartmentId())
+                && roots(pending.getRoots()).containsAll(roots(scope.getRoots()))
                 && retainsImportedGrant(scope, policy.getInitializationGrant())
                 && retainsImportedGrant(pending, policy.getInitializationGrant());
     }

@@ -180,13 +180,11 @@ public class DirectorySyncJob implements JobHandler {
         var imported = DirectoryImportedPlacements.targets(scope).stream().collect(java.util.stream.Collectors.toMap(
                 DirectoryImportedPlacements.Target::externalId, java.util.function.Function.identity()));
         boolean usingImported = scope.getImportedPlacements() != null;
-        if (initializing) {
-            directoryInitializationTargets(scope, roots.getFirst());
-            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, roots.getFirst().externalDepartmentId());
-        }
-        if (usingImported && !initializing) {
-            directoryInitializationTargets(scope, roots.getFirst());
-            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, roots.getFirst().externalDepartmentId());
+        if (initializing || usingImported) {
+            for (var root : roots) {
+                directoryInitializationTargets(scope, root);
+                configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, root.externalDepartmentId());
+            }
         }
         DirectorySyncRun initial =
                 context.transaction(
@@ -483,8 +481,8 @@ public class DirectorySyncJob implements JobHandler {
                         cursor.incompleteObservations = stats.failedPages > 0;
                         if (initializing || usingImported) {
                             // External requests run outside the transaction. Recheck the configured grant in commit.
-                            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider,
-                                    roots.getFirst().externalDepartmentId());
+                            for (var root : roots)
+                                configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, root.externalDepartmentId());
                         }
                         commit(context, run, cursor, stats, () -> {
                             if (usingImported && !cursor.incompleteObservations) {
@@ -496,7 +494,7 @@ public class DirectorySyncJob implements JobHandler {
                                 }
                             }
                             if (initializing) finishInitializationObservations(context, run, cursor, stats,
-                                    scope, provider, approvedPreviewId, roots.getFirst());
+                                    scope, provider, approvedPreviewId, roots);
                         });
                         continue;
                     }
@@ -602,17 +600,19 @@ public class DirectorySyncJob implements JobHandler {
 
     private void finishInitializationObservations(JobContext context, DirectorySyncRun run, Cursor cursor,
             Statistics stats, DirectorySyncScope scope, IdentityProviderDescriptor provider, String approvedPreviewId,
-            DirectorySyncConfiguration.Root root) {
+            List<DirectorySyncConfiguration.Root> roots) {
         providers.requireDirectoryAuthority(context.tenantId(), provider);
-        directoryInitializationTargets(scope, root);
+        for (var root : roots) directoryInitializationTargets(scope, root);
         if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0) {
             cursor.phase = "FINISHED";
             return;
         }
-        var selectedRoot = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
-                .eq("externalDepartmentId", root.externalDepartmentId());
-        if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
-            throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
+        for (var root : roots) {
+            var selectedRoot = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
+                    .eq("externalDepartmentId", root.externalDepartmentId());
+            if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
+                throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
+        }
         String fingerprint = store.initializationFingerprint(run);
         if (approvedPreviewId == null) {
             run.setObservationFingerprint(fingerprint);

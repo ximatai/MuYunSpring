@@ -2,6 +2,7 @@ import { defineComponent, h, type PropType } from 'vue';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
 import type {
   ModulePageDrawerContext,
+  ModulePageActionContext,
   ModulePageEnhancement,
   ModulePageFormContributionState,
 } from '@muyun/dynamic-page-runtime';
@@ -9,8 +10,26 @@ import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSe
 import TenantIdentityInitializationDrawer from './tenant/TenantIdentityInitializationDrawer.vue';
 import TenantOrganizationImportDrawer from './tenant/TenantOrganizationImportDrawer.vue';
 import TenantImportedPersonnelDrawer from './tenant/TenantImportedPersonnelDrawer.vue';
-import ImportedDirectoryPolicyDrawer from './federation/ImportedDirectoryPolicyDrawer.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
+
+function openPersonnelDrawer(
+  { openDrawer, openPage }: Pick<ModulePageActionContext, 'openDrawer' | 'openPage'>,
+  importedRootId?: string,
+) {
+  openDrawer({
+    title: '按组织映射开户',
+    titleKey: 'platform.directory-import.initialize-personnel',
+    dismissal: 'explicit',
+    width: 'wide',
+    component: defineComponent({
+      props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
+      setup:
+        ({ context }) =>
+        () =>
+          h(TenantImportedPersonnelDrawer, { context, openPage, importedRootId }),
+    }),
+  });
+}
 
 /**
  * IAM-specific presentation around the descriptor-owned tenant CRUD surface.
@@ -56,34 +75,16 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
   detail: {
     actions: [
       {
-        key: 'tenant-initialize-imported-personnel',
-        title: '按组织映射开户',
-        titleKey: 'platform.directory-import.initialize-personnel',
+        key: 'tenant-import-external-organization',
+        title: '导入外部组织',
+        titleKey: 'platform.directory-import.title',
         state: (record, context) => ({
           visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
         }),
-        run({ openDrawer, openPage, record }) {
-          function openSettings(policyId: string) {
-            openDrawer({
-              title: '配置登录与同步',
-              titleKey: 'platform.imported-policy.title',
-              dismissal: 'explicit',
-              width: 'wide',
-              component: defineComponent({
-                props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
-                setup:
-                  ({ context }) =>
-                  () =>
-                    h(ImportedDirectoryPolicyDrawer, {
-                      context,
-                      policyTarget: { policyId, tenantId: String(record.id) },
-                    }),
-              }),
-            });
-          }
-          openDrawer({
-            title: '按组织映射开户',
-            titleKey: 'platform.directory-import.initialize-personnel',
+        run(action) {
+          action.openDrawer({
+            title: '导入外部组织',
+            titleKey: 'platform.directory-import.title',
             dismissal: 'explicit',
             width: 'wide',
             component: defineComponent({
@@ -91,32 +92,29 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
               setup:
                 ({ context }) =>
                 () =>
-                  h(TenantImportedPersonnelDrawer, { context, openPage, openSettings }),
+                  h(TenantOrganizationImportDrawer, {
+                    context,
+                    openPersonnel: (rootId) => openPersonnelDrawer(action, rootId),
+                  }),
             }),
           });
         },
       },
       {
-        key: 'tenant-import-external-organization',
-        title: '导入外部组织',
-        titleKey: 'platform.directory-import.title',
+        key: 'tenant-initialize-imported-personnel',
+        title: '按组织映射开户',
+        titleKey: 'platform.directory-import.initialize-personnel',
         state: (record, context) => ({
           visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
         }),
-        run({ openDrawer }) {
-          openDrawer({
-            title: '导入外部组织',
-            titleKey: 'platform.directory-import.title',
-            dismissal: 'explicit',
-            width: 'wide',
-            component: TenantOrganizationImportDrawer,
-          });
+        run(action) {
+          openPersonnelDrawer(action);
         },
       },
       {
         key: 'tenant-initialize-external-identity',
-        title: '初始化外部身份',
-        titleKey: 'platform.federation.initialization-title',
+        title: '单机构开户',
+        titleKey: 'platform.directory-import.single-organization-provisioning',
         state: (record, context) => ({
           visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
         }),
