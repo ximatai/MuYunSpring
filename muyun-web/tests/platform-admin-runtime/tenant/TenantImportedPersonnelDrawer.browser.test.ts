@@ -44,7 +44,8 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     sourceDepartments: [
       { id: 'root', title: '来源事业部' },
       { id: 'missing', parentId: 'root', title: '未导入部门' },
-      { id: 'direct', parentId: 'root', title: '直属员工' },
+      { id: 'extra', title: '新增分支' },
+      { id: 'direct', parentId: 'extra', title: '直属员工' },
       { id: 'mapped', parentId: 'root', title: '导入部门' },
     ],
     counts: [
@@ -90,9 +91,14 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
           initialized: completed,
           completedJobId: completed ? 'formal-job' : undefined,
           departments: [{ id: 'root', title: '来源事业部' }],
-          importedRequest: completed
-            ? { departmentId: 'root', positionId: 'position', roleId: 'role', receivingDepartments: {} }
-            : undefined,
+          activeRootIds: ['root'],
+          importedRequest: {
+            departmentId: 'root',
+            additionalRootIds: completed ? [] : ['extra'],
+            positionId: 'position',
+            roleId: 'role',
+            receivingDepartments: {},
+          },
         } as never;
       if (action === 'scopeImpact')
         return { scopeId: revision ? 'revision' : 'scope', runId: 'reviewed' } as never;
@@ -116,7 +122,19 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
               ? [[direct], 1]
               : query.page === 2
                 ? [[reused], 27]
-                : [[missing, direct, reused], 27];
+                : [
+                    [
+                      missing,
+                      direct,
+                      reused,
+                      ...Array.from({ length: 22 }, (_, index) => ({
+                        ...reused,
+                        id: 'sample-' + index,
+                        title: 'Sample member ' + index,
+                      })),
+                    ],
+                    27,
+                  ];
         return { ...summary, records, total } as never;
       }
       if (action === 'confirmScope') return 'formal-job' as never;
@@ -182,7 +200,24 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
       .toBeVisible();
     await expect.element(page.getByText('Needs review', { exact: true })).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Confirm provisioning' })).toBeVisible();
+    const resultRegion = page.getByRole('region', { name: 'Provisioning preview details' }).element();
+    const header = resultRegion.querySelector('thead')!;
+    expect(resultRegion.scrollHeight).toBeGreaterThan(resultRegion.clientHeight);
+    const top = header.getBoundingClientRect().top;
+    resultRegion.scrollTop = 60;
+    expect(resultRegion.scrollTop).toBeGreaterThan(0);
+    expect(Math.abs(header.getBoundingClientRect().top - top)).toBeLessThan(2);
+    const firstHeading = header.querySelector('th')!.getBoundingClientRect();
+    const foreground = header.ownerDocument.elementFromPoint(firstHeading.left + 8, firstHeading.top + 8);
+    expect(foreground?.closest('thead')).toBe(header);
+    expect(getComputedStyle(header).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+    await expect.element(page.getByText('Existing scope', { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText('1 scanned · 1 expected new · 0 expected reused · 0 other'))
+      .toBeVisible();
     language.setLanguage('zh-CN');
+    await expect.element(page.getByText('追加范围', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('1 人 · 预计新增 1 · 预计复用 0 · 其他 0')).toBeVisible();
     await expect.element(page.getByText('同源账号', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: '下一页' }).click();
     await expect.element(page.getByText('第 2 / 2 页', { exact: true })).toBeVisible();

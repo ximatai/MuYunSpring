@@ -718,12 +718,12 @@ const groups = computed(() => {
               <dd>{{ total }}</dd>
             </div>
           </dl>
-          <ul v-if="scopeBreakdown.length" class="scope-breakdown">
-            <li v-for="row in scopeBreakdown" :key="row.key">
-              <strong>{{ text(row.key) }}</strong>
-              {{ text('scope-counts', row) }}
-            </li>
-          </ul>
+          <dl v-if="scopeBreakdown.length" class="scope-breakdown">
+            <div v-for="row in scopeBreakdown" :key="row.key">
+              <dt>{{ text(row.key) }}</dt>
+              <dd>{{ text('scope-counts', row) }}</dd>
+            </div>
+          </dl>
           <div class="list-tools">
             <strong>{{
               text('group-count', {
@@ -943,8 +943,19 @@ const groups = computed(() => {
 
 <style scoped>
 .scope-breakdown {
-  margin: 0;
-  padding-inline-start: 20px;
+  display: grid;
+  gap: 4px;
+}
+.scope-breakdown > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+.scope-breakdown dt {
+  font-weight: 600;
+}
+.scope-breakdown dd {
+  color: var(--muyun-text-muted);
 }
 .confirmed-roots {
   overflow-wrap: anywhere;
@@ -1065,10 +1076,11 @@ td {
   text-align: left;
   vertical-align: top;
 }
-th {
+thead {
   position: sticky;
   top: 0;
-  background: var(--muyun-surface-muted);
+  z-index: 1;
+  background: var(--muyun-surface, #fff);
 }
 td small {
   display: block;
