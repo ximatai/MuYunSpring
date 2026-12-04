@@ -14,10 +14,12 @@ import net.ximatai.muyun.spring.platform.job.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
 
@@ -30,7 +32,7 @@ import static org.assertj.core.api.Assertions.*;
 /** Real vendor HTTP → directory job/IAM persistence → one-time login transaction/session. */
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(classes = MuYunSpringApplication.class)
+@SpringBootTest(classes = MuYunSpringApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class WeLinkFederationIT {
     @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
     static final HttpServer vendor;
@@ -80,6 +82,7 @@ class WeLinkFederationIT {
         p.add("muyun.iam.federation.workbench-url", () -> "https://workbench.test/app/");
     }
     @Autowired net.ximatai.muyun.spring.starter.configuration.platform.JobNodeExecutor executor;
+    @LocalServerPort int port;
     @Autowired TenantService tenants;
     @Autowired IdentityProviderService providers;
     @Autowired IdentityProviderDao providerRows;
@@ -179,6 +182,12 @@ class WeLinkFederationIT {
                         Map.of("code", "one-time-code", "state", start.state()), "127.0.0.1", "WeLink IT");
                 assertThat(completion.status()).isEqualTo(ExternalLoginStatus.SUCCEEDED);
                 assertThat(completion.login().currentUser().userId()).isEqualTo(binding.getUserId());
+                var profile = RestClient.create("http://127.0.0.1:" + port).get().uri("/api/iam.auth/profile")
+                        .headers(headers -> headers.setBearerAuth(completion.login().token()))
+                        .retrieve().body(com.fasterxml.jackson.databind.JsonNode.class);
+                assertThat(profile).isNotNull();
+                assertThat(profile.path("employee").path("organizationTitle").asText()).isEqualTo("Headquarters");
+                assertThat(profile.path("employee").path("departmentTitle").asText()).isEqualTo("Team");
                 assertThatThrownBy(() -> logins.complete(provider.getId(), start.state(), start.browserProof(),
                         Map.of("code", "one-time-code", "state", start.state()), "127.0.0.1", "WeLink IT"));
                 assertThat(exchanges).hasValue(1);
