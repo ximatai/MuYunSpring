@@ -13,8 +13,8 @@ import { UiSidePanelHost, UiThemeProvider } from '@muyun/vue-ui-antdv';
 import { RecordDetailDrawer } from '@muyun/platform-components';
 import DrawerTitleActions from '@/platform-components/DrawerTitleActions.vue';
 import { useModulePageDetailExtensionRuntime } from '@/dynamic-page-runtime/composables/useModulePageDetailExtensionRuntime';
-import type { ModulePageDrawer } from '@/dynamic-page-runtime/modulePageEnhancements';
-import { tenantModulePageEnhancement } from '@/platform-admin-runtime/tenantModulePageEnhancement';
+import type { ModulePageDrawerContext } from '@/dynamic-page-runtime/modulePageEnhancements';
+import TenantIdentityInitializationDrawer from '@/platform-admin-runtime/tenant/TenantIdentityInitializationDrawer.vue';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
@@ -112,9 +112,6 @@ it('opens tenant initialization, returns from standard management and recovers f
     Record<string, unknown>
   >;
   const tenant = { id: 'tenant-browser', enabled: true };
-  const action = tenantModulePageEnhancement.detail!.actions!.find(
-    (item) => item.key === 'tenant-initialize-external-identity',
-  )!;
   const Harness = defineComponent({
     setup() {
       const management = ref<PageDescriptor>();
@@ -135,17 +132,27 @@ it('opens tenant initialization, returns from standard management and recovers f
                   {
                     type: 'button',
                     onClick: () =>
-                      action.run({
-                        module,
-                        record: tenant,
-                        openDrawer: (definition: ModulePageDrawer) => drawer.openDrawer(definition, tenant),
-                        openPage(descriptor: PageDescriptor) {
-                          navigated.push(descriptor);
-                          management.value = descriptor;
+                      drawer.openDrawer(
+                        {
+                          title: '初始化外部身份',
+                          component: defineComponent({
+                            props: { context: { type: Object, required: true } },
+                            setup:
+                              ({ context }) =>
+                              () =>
+                                h(TenantIdentityInitializationDrawer, {
+                                  context: context as ModulePageDrawerContext,
+                                  openPage(descriptor: PageDescriptor) {
+                                    navigated.push(descriptor);
+                                    management.value = descriptor;
+                                  },
+                                }),
+                          }),
                         },
-                      } as never),
+                        tenant,
+                      ),
                   },
-                  action.title,
+                  '初始化外部身份',
                 ),
                 drawer.drawer.value &&
                   h(

@@ -4,11 +4,13 @@ import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/we
 import type { WebActionResultEnvelope } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { DrawerOperationBar, presentPlatformError } from '@muyun/platform-components';
-import { UiButton, UiCheckbox, UiInput, UiRadioGroup, UiSelect, UiTree } from '@muyun/vue-ui-antdv';
+import { UiButton, UiCheckbox, UiInput, UiModal, UiRadioGroup, UiSelect, UiTree } from '@muyun/vue-ui-antdv';
+import type { UiTreeLoadRequest, UiTreeNode } from '@muyun/vue-ui-antdv';
 
 type Kind = 'ORGANIZATION' | 'DEPARTMENT';
 type Node = { id: string; parentId?: string; title: string };
 type Option = { id: string; title: string };
+type Discovery = { available: boolean; nodes: Node[]; approvedRoots: string[] };
 type ExistingMapping = { kind: Kind; targetTitle?: string; organizationId?: string };
 type Mapping = { kind: Kind; reuse: boolean; name: string; organizationId?: string };
 type ImportSelection = {
@@ -27,7 +29,13 @@ type Row = {
 };
 type Report = { rows: Row[]; fingerprint?: string };
 type Result = { createdOrganizations: number; createdDepartments: number; reused: number };
-const props = defineProps<{ context: ModulePageDrawerContext; openPersonnel?: (rootId: string) => void }>();
+const props = defineProps<{
+  context: ModulePageDrawerContext;
+  openPersonnel?: (rootId: string) => void;
+  deferPersonnel?: () => void;
+  initialSource?: { providerId: string; rootId?: string };
+  selectScope?: (source: { providerId: string; rootId: string; path: Node[] }) => void;
+}>();
 const { t } = useLanguageContext();
 const tenantId = String(props.context.record?.id ?? '');
 const path = `/iam.tenant_identity_policy/initialization/${encodeURIComponent(tenantId)}`;
@@ -42,7 +50,18 @@ const browseRootId = ref<string>();
 const browseNodes = ref<Node[]>([]);
 const browseSearch = ref('');
 const browseExpanded = ref<string[]>([]);
-const browseIndex = computed(() => new Map(browseNodes.value.map((node) => [node.id, node])));
+const browseCandidate = ref('');
+const fixedImportRoot = computed(() => (props.selectScope ? undefined : props.initialSource?.rootId));
+const discovery = ref(false);
+const discoveryBranches = ref(new Map<string, Node[]>());
+const approvedRoots = ref<string[]>();
+const browseIndex = computed(
+  () =>
+    new Map(
+      [...browseNodes.value, ...[...discoveryBranches.value.values()].flat()].map((node) => [node.id, node]),
+    ),
+);
+const chosenApproval = computed(() => approvedRoots.value?.includes(rootId.value));
 function browsePath(node: Node) {
   const parts = [node.title];
   const seen = new Set([node.id]);
@@ -67,11 +86,41 @@ const browseChoices = computed(() => {
       title: query ? browsePath(node) : node.title,
     }));
 });
-async function loadBrowse(root?: string) {
-  browsing.value = true;
+function discoveryNode(node: Node): UiTreeNode {
+  return {
+    key: node.id,
+    title: node.title,
+    isLeaf: discoveryBranches.value.get(node.id)?.length === 0,
+    tag: approvedRoots.value?.includes(node.id)
+      ? t('platform.directory-import.approved-root', '已授权')
+      : undefined,
+  };
+}
+const discoveryChoices = computed(() => browseNodes.value.map(discoveryNode));
+async function loadDiscoveryBranch(node: UiTreeNode, { signal }: UiTreeLoadRequest) {
+  let children = discoveryBranches.value.get(node.key);
+  if (!children) {
+    const next = await request<Discovery>('organization-discovery', {
+      providerId: providerId.value,
+      rootId: node.key,
+    });
+    if (signal.aborted || !mounted || !browsing.value)
+      return { mode: 'replace' as const, nodes: [], hasMore: false };
+    children = next.nodes;
+    discoveryBranches.value.set(node.key, children);
+    approvedRoots.value = next.approvedRoots;
+  }
+  return { mode: 'replace' as const, nodes: children.map((child) => discoveryNode(child)), hasMore: false };
+}
+function resetBrowseSelection(root?: string) {
   browseRootId.value = root;
   browseNodes.value = [];
   browseSearch.value = '';
+  browseExpanded.value = [];
+  browseCandidate.value = '';
+}
+async function loadBrowse(root?: string) {
+  resetBrowseSelection(root);
   const next = await request<{ roots: Option[]; nodes: Node[] }>('organization-browse', {
     providerId: providerId.value,
     rootId: root,
@@ -82,10 +131,24 @@ async function loadBrowse(root?: string) {
   browseExpanded.value = root ? [root] : [];
   if (!root && next.roots.length === 1) await loadBrowse(next.roots[0]!.id);
 }
-function chooseBrowse(id: string) {
-  resetRoot();
-  rootId.value = id;
-  verify();
+function openBrowse() {
+  browseRoots.value = [];
+  browsing.value = true;
+  discovery.value = false;
+  discoveryBranches.value.clear();
+  resetBrowseSelection();
+  void run(async () => {
+    const next = await request<Discovery>('organization-discovery', { providerId: providerId.value });
+    if (!mounted) return;
+    approvedRoots.value = next.approvedRoots;
+    if (!next.available || !next.nodes.length) {
+      await loadBrowse();
+      return;
+    }
+    discovery.value = true;
+    browseNodes.value = next.nodes;
+    browseCandidate.value = rootId.value;
+  });
 }
 
 const rootPath = ref<Node[]>([]);
@@ -154,41 +217,65 @@ function resetRoot() {
   result.value = undefined;
   search.value = '';
 }
-function verify() {
-  void run(async () => {
-    const verified = await request<Node[]>('organization-root', {
-      providerId: providerId.value,
-      rootId: rootId.value.trim(),
-    });
-    if (mounted) rootPath.value = verified;
+async function readRoot(id: string, fromBrowse = false) {
+  const verified = await request<Node[]>('organization-root', {
+    providerId: providerId.value,
+    rootId: id.trim(),
   });
+  if (!mounted) return;
+  if (fromBrowse) {
+    resetRoot();
+    rootId.value = id;
+    browsing.value = false;
+  }
+  rootPath.value = verified;
+}
+function verify(id = rootId.value, fromBrowse = false) {
+  void run(() => readRoot(id, fromBrowse));
+}
+function useScope() {
+  const root = rootPath.value.at(-1);
+  if (root) props.selectScope?.({ providerId: providerId.value, rootId: root.id, path: rootPath.value });
 }
 function authorize() {
   void run(async () => {
     const root = rootPath.value.at(-1);
     if (!root) return;
     const source = { providerId: providerId.value, rootId: root.id };
-    await request('grant', { providerId: source.providerId, departmentIds: [root.id], append: true });
-    const directory = await request<{ nodes: Node[]; mappings?: Record<string, ExistingMapping> }>(
-      'organization-tree',
-      source,
-    );
-    const items: Option[] = [];
-    for (let page = 1; ; page++) {
-      const next = await request<{ records: Option[]; total: number }>('targets', {
-        target: 'organization',
-        page,
-        size: 100,
-      });
-      items.push(...next.records);
-      if (items.length >= next.total || !next.records.length) break;
-    }
-    if (!mounted) return;
-    organizations.value = items;
-    tree.value = directory.nodes;
-    existing.value = directory.mappings ?? {};
-    expanded.value.add(root.id);
+    if (!chosenApproval.value)
+      await request('grant', { providerId: source.providerId, departmentIds: [root.id], append: true });
+    await readAuthorizedTree(source);
   });
+}
+async function readAuthorizedTree(source: { providerId: string; rootId: string }) {
+  const directory = await request<{ nodes: Node[]; mappings?: Record<string, ExistingMapping> }>(
+    'organization-tree',
+    source,
+  );
+  const items: Option[] = [];
+  for (let page = 1; ; page++) {
+    const next = await request<{ records: Option[]; total: number }>('targets', {
+      target: 'organization',
+      page,
+      size: 100,
+    });
+    items.push(...next.records);
+    if (items.length >= next.total || !next.records.length) break;
+  }
+  if (!mounted) return;
+  organizations.value = items;
+  tree.value = directory.nodes;
+  existing.value = directory.mappings ?? {};
+  expanded.value.add(source.rootId);
+}
+async function loadFixedRoot(id: string) {
+  await readRoot(id);
+  if (mounted && fixedImportRoot.value)
+    await readAuthorizedTree({ providerId: providerId.value, rootId: id });
+}
+function reloadFixedRoot() {
+  const id = fixedImportRoot.value;
+  if (id) void run(() => loadFixedRoot(id));
 }
 onMounted(
   () =>
@@ -197,7 +284,14 @@ onMounted(
         const choices = await request<Option[]>('providers');
         if (!mounted) return;
         providers.value = choices;
-        if (choices.length === 1) providerId.value = choices[0]!.id;
+        const initial = props.initialSource;
+        if (initial && choices.some(({ id }) => id === initial.providerId)) {
+          providerId.value = initial.providerId;
+          if (initial.rootId) {
+            rootId.value = initial.rootId;
+            await loadFixedRoot(initial.rootId);
+          }
+        } else if (choices.length === 1) providerId.value = choices[0]!.id;
       } finally {
         if (mounted) loaded.value = true;
       }
@@ -387,45 +481,109 @@ const counts = computed(() =>
 </script>
 
 <template>
-  <div class="org-import" :aria-busy="busy">
+  <div class="org-import" :class="{ 'org-import--review': tree.length }" :aria-busy="busy">
     <section v-if="!tree.length" class="source-entry">
       <p v-if="loaded && !providers.length">
         {{ t('platform.federation.initialization-no-providers', '暂无可用的通讯录身份源。') }}
       </p>
       <template v-else>
-        <p>{{ t('platform.directory-import.scope-only', '此处导入组织架构，人员开户需另行配置。') }}</p>
+        <p v-if="!selectScope && !openPersonnel">
+          {{ t('platform.directory-import.scope-only', '此处导入组织架构，人员开户需另行配置。') }}
+        </p>
         <label class="picker">
           <span>{{ t('platform.federation.initialization-source', '外部身份源') }}</span>
           <UiSelect
             :value="providerId || undefined"
             :options="options(providers)"
-            :disabled="busy"
+            :disabled="busy || Boolean(initialSource?.providerId)"
             :loading="!loaded"
             @update:value="
               providerId = String($event ?? '');
               browsing = false;
               browseRoots = [];
+              approvedRoots = undefined;
+              resetBrowseSelection();
               rootId = '';
               resetRoot();
             "
           />
         </label>
-        <div v-if="providerId" class="browse-entry">
-          <UiButton :disabled="busy" @click="run(() => loadBrowse())">
-            {{ t('platform.directory-import.browse', '从 WeLink 目录选择') }}
+        <div v-if="providerId && !fixedImportRoot" class="root-field">
+          <label class="picker">
+            <span>{{ t('platform.directory-import.source-root', '导入起点') }}</span>
+            <UiInput
+              :value="rootId"
+              :disabled="busy"
+              :placeholder="t('platform.federation.initialization-root-code', '已核实的外部部门编码')"
+              @update:value="
+                rootId = String($event ?? '');
+                resetRoot();
+              "
+              @keydown.enter="!busy && rootId.trim() && verify()"
+            />
+          </label>
+          <UiButton icon-name="search" :disabled="busy" @click="openBrowse">
+            {{ t('platform.directory-import.browse', '浏览目录') }}
           </UiButton>
-          <template v-if="browsing">
-            <p v-if="!browseRoots.length">
+        </div>
+        <p v-if="rootPath.length" class="root-path" role="status">
+          {{ rootPath.map(({ title }) => title).join(' / ') }}
+          <span v-if="chosenApproval !== undefined" class="root-approval">
+            {{
+              chosenApproval
+                ? t('platform.directory-import.approved-root', '已授权')
+                : t('platform.directory-import.pending-root', '待授权')
+            }}
+          </span>
+        </p>
+        <UiModal
+          :open="browsing"
+          :title="t('platform.directory-import.browse-title', '选择导入起点')"
+          :confirm-text="t('platform.directory-import.browse-confirm', '使用此部门')"
+          :confirm-disabled="busy || !browseCandidate"
+          :closable="!busy"
+          :width="560"
+          scroll-content
+          @cancel="!busy && (browsing = false)"
+          @confirm="browseCandidate && verify(browseCandidate, true)"
+        >
+          <div class="browse-entry" :aria-busy="busy">
+            <p v-if="busy" role="status">{{ t('platform.screen.UiTree.loading', '加载中…') }}</p>
+            <p v-else-if="!discovery && !browseRoots.length">
               {{ t('platform.directory-import.browse-empty', '暂无可浏览的目录。可输入已核实的部门编码。') }}
             </p>
-            <template v-else>
-              <UiSelect
-                :value="browseRootId"
-                :options="options(browseRoots)"
-                :disabled="busy"
-                :placeholder="t('platform.directory-import.browse-root', '选择目录分支')"
-                @update:value="run(() => loadBrowse(String($event)))"
+            <template v-if="discovery">
+              <p>
+                {{
+                  t('platform.directory-import.application-scope', '展开分支，查看当前外部应用可读取的部门。')
+                }}
+              </p>
+              <UiTree
+                v-model:expanded-keys="browseExpanded"
+                class="browse-tree"
+                :nodes="discoveryChoices"
+                :load-children="loadDiscoveryBranch"
+                :selected-key="browseCandidate"
+                :motion="false"
+                @select="!busy && (browseCandidate = $event.key)"
               />
+              <p v-if="browseCandidate && browseIndex.has(browseCandidate)">
+                {{ browsePath(browseIndex.get(browseCandidate)!) }}
+              </p>
+            </template>
+            <template v-else-if="browseRoots.length">
+              <label class="picker">
+                <span>{{ t('platform.directory-import.browse-scope', '可浏览的目录起点') }}</span>
+                <UiSelect
+                  :value="browseRootId"
+                  :options="options(browseRoots)"
+                  :disabled="busy"
+                  :placeholder="t('platform.directory-import.browse-root', '选择目录分支')"
+                  @update:value="
+                    $event == null ? resetBrowseSelection() : run(() => loadBrowse(String($event)))
+                  "
+                />
+              </label>
               <template v-if="browseNodes.length">
                 <UiInput
                   v-model:value="browseSearch"
@@ -433,30 +591,18 @@ const counts = computed(() =>
                   :placeholder="t('platform.directory-import.search', '搜索部门名称或编码')"
                   allow-clear
                 />
-                <div class="browse-tree">
-                  <UiTree
-                    v-model:expanded-keys="browseExpanded"
-                    :nodes="browseChoices"
-                    :selected-key="rootId"
-                    @select="!busy && chooseBrowse($event.key)"
-                  />
-                </div>
+                <UiTree
+                  v-model:expanded-keys="browseExpanded"
+                  class="browse-tree"
+                  :nodes="browseChoices"
+                  :selected-key="browseCandidate"
+                  :motion="false"
+                  @select="!busy && (browseCandidate = $event.key)"
+                />
               </template>
             </template>
-          </template>
-        </div>
-        <label v-if="providerId" class="picker">
-          <span>{{ t('platform.federation.initialization-root-code', '已核实的外部部门编码') }}</span>
-          <UiInput
-            :value="rootId"
-            :disabled="busy"
-            @update:value="
-              rootId = String($event ?? '');
-              resetRoot();
-            "
-          />
-        </label>
-        <p v-if="rootPath.length" role="status">{{ rootPath.map(({ title }) => title).join(' / ') }}</p>
+          </div>
+        </UiModal>
       </template>
     </section>
 
@@ -711,20 +857,47 @@ const counts = computed(() =>
         <template v-if="tree.length && !report" #summary>
           {{ t('platform.directory-import.selected', '已勾选节点') }} · {{ selected.size }}
         </template>
-        <UiButton v-if="!tree.length && rootPath.length" type="primary" :loading="busy" @click="authorize">
-          {{ t('platform.directory-import.authorize', '授权此部门及下级并加载目录') }}
+        <slot v-if="!result || !deferPersonnel" name="secondary-actions" />
+        <UiButton
+          v-if="!tree.length && fixedImportRoot"
+          type="primary"
+          :loading="busy"
+          @click="reloadFixedRoot"
+        >
+          {{ t('platform.directory-import.load-approved', '继续组织导入') }}
         </UiButton>
         <UiButton
-          v-else-if="!tree.length && providerId"
+          v-else-if="!tree.length && rootPath.length && selectScope"
+          type="primary"
+          :loading="busy"
+          :disabled="busy"
+          @click="useScope"
+        >
+          {{ t('platform.directory-provisioning.use-scope', '使用此目录范围') }}
+        </UiButton>
+        <UiButton
+          v-else-if="!tree.length && rootPath.length && !fixedImportRoot"
+          type="primary"
+          :loading="busy"
+          @click="authorize"
+        >
+          {{
+            chosenApproval
+              ? t('platform.directory-import.load-approved', '继续组织导入')
+              : t('platform.directory-import.authorize', '授权此部门及下级并加载目录')
+          }}
+        </UiButton>
+        <UiButton
+          v-else-if="!tree.length && providerId && !fixedImportRoot"
           type="primary"
           :disabled="!rootId.trim()"
           :loading="busy"
-          @click="verify"
+          @click="verify()"
         >
           {{ t('platform.directory-import.verify', '核对部门') }}
         </UiButton>
         <template v-else-if="tree.length && !report">
-          <UiButton :disabled="busy" @click="resetRoot">
+          <UiButton v-if="!fixedImportRoot" :disabled="busy" @click="resetRoot">
             {{ t('platform.directory-import.change-root', '更换目录范围') }}
           </UiButton>
           <UiButton :disabled="busy || !selected.size" @click="selected.clear()">
@@ -748,6 +921,9 @@ const counts = computed(() =>
             {{ t('platform.directory-import.confirm', '确认导入组织') }}
           </UiButton>
         </template>
+        <UiButton v-if="result && deferPersonnel" @click="deferPersonnel()">
+          {{ t('platform.directory-provisioning.defer-personnel', '稍后开户') }}
+        </UiButton>
         <UiButton v-if="result && openPersonnel" type="primary" @click="openPersonnel(tree[0]!.id)">
           {{ t('platform.directory-import.next-personnel', '下一步：核对人员同步范围') }}
         </UiButton>
@@ -757,23 +933,44 @@ const counts = computed(() =>
 </template>
 
 <style scoped>
+.root-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.root-path {
+  overflow-wrap: anywhere;
+}
+.root-approval {
+  margin-inline-start: 8px;
+  font-weight: 600;
+}
 .browse-entry {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .browse-tree {
   max-height: 28dvh;
-  overflow: auto;
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  border: 1px solid var(--muyun-border-subtle);
+  border-radius: var(--muyun-radius-control, 4px);
   scrollbar-width: thin;
 }
 
 .org-import {
   display: flex;
-  height: min(660px, 75dvh);
   flex-direction: column;
   min-height: 0;
   padding: 12px;
   gap: 12px;
+}
+.org-import--review {
+  max-height: min(660px, 68dvh);
 }
 .source-entry {
   display: grid;
@@ -1035,8 +1232,8 @@ footer {
   border-top: 1px solid var(--muyun-border-subtle);
 }
 @media (max-width: 720px) {
-  .org-import {
-    height: auto;
+  .org-import--review {
+    max-height: none;
   }
   .workspace {
     grid-template-columns: 1fr;

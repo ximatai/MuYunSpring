@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
-import { actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
+import { AppError, actionResultData, useLanguageContext, withHttpHeaders } from '@muyun/web-core';
 import type { PageDescriptor, WebActionResultEnvelope } from '@muyun/web-contracts';
 import { useCurrentUserContext } from '../currentUserContext';
+import { isOpenJobRun } from '../jobRunPresentation';
 import DirectoryJobBrowser from '../federation/DirectoryJobBrowser.vue';
-import ImportedDirectoryPolicyDrawer from '../federation/ImportedDirectoryPolicyDrawer.vue';
-import { directoryJobStatus } from '../federation/federationPresentation';
+import DirectoryJobOutcome from '../federation/DirectoryJobOutcome.vue';
+import { directoryJobStatus, jsonObject, statistic } from '../federation/federationPresentation';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import {
   DrawerOperationBar,
-  RecordDetailDrawer,
   ReferencePicker,
   presentPlatformError,
   type ReferencePickerProvider,
 } from '@muyun/platform-components';
-import { UiButton, UiInput, UiSelect, UiTree, type UiTreeNode } from '@muyun/vue-ui-antdv';
+import {
+  UiButton,
+  UiInput,
+  UiModal,
+  UiSelect,
+  UiSpin,
+  UiTree,
+  UiTreeSelect,
+  type UiTreeNode,
+  type UiTreeSelectNode,
+} from '@muyun/vue-ui-antdv';
 
 type Option = { id: string; title: string };
 type Source = {
@@ -24,6 +34,7 @@ type Source = {
   scopeId?: string;
   jobId?: string;
   completedJobId?: string;
+  previewJobId?: string;
   activeRootIds?: string[];
   imported?: boolean;
   discardable?: boolean;
@@ -72,6 +83,8 @@ const props = defineProps<{
   context: ModulePageDrawerContext;
   openPage?: (page: PageDescriptor) => void;
   importedRootId?: string;
+  initialProviderId?: string;
+  openSettings?: (policyId: string) => void;
 }>();
 const { t } = useLanguageContext();
 const text = (key: string, args?: Record<string, unknown>) =>
@@ -104,9 +117,19 @@ const role = ref<string>();
 const receiving = ref<Record<string, string>>({});
 const previewJob = ref<string>();
 const formalJob = ref<string>();
-const jobStatus = ref<string>();
+const jobRecord = ref<Record<string, unknown>>();
+const pollingPaused = ref(false);
+const pollRequest = ref(0);
+const editing = ref(false);
+const previewUnavailable = ref(false);
 const approval = ref<Approval>();
 const people = ref<People>();
+const conflictPerson = ref<Person>();
+const acceptedConflicts = ref(false);
+watch(approval, () => {
+  acceptedConflicts.value = false;
+  conflictPerson.value = undefined;
+});
 const scopeBreakdown = computed(() => {
   const report = people.value;
   const existing = new Set(confirmedRoots.value);
@@ -156,24 +179,7 @@ watch(
   },
   { flush: 'sync' },
 );
-const settingsPolicyId = ref<string>();
-const settingsBusy = ref(false);
-let beforeSettingsClose: (() => boolean | Promise<boolean>) | undefined;
-const settingsContext: ModulePageDrawerContext = {
-  ...props.context,
-  setCloseBlocked(blocked) {
-    settingsBusy.value = blocked;
-  },
-  setBeforeClose(guard) {
-    beforeSettingsClose = guard;
-  },
-  close() {
-    settingsPolicyId.value = undefined;
-    settingsBusy.value = false;
-    beforeSettingsClose = undefined;
-  },
-};
-watchEffect(() => props.context.setCloseBlocked(busy.value || !!settingsPolicyId.value));
+watchEffect(() => props.context.setCloseBlocked(busy.value));
 
 async function request<T>(path: string, body?: object, receipt = false) {
   const result = await http.request<T | WebActionResultEnvelope<T>>({
@@ -234,12 +240,64 @@ function picker(target: 'position' | 'role'): ReferencePickerProvider {
 const positions = picker('position');
 const roles = picker('role');
 const receipt = computed(() => formalJob.value ?? source.value?.jobId);
-const observedJob = computed(
-  () => receipt.value ?? (!approval.value || !people.value ? previewJob.value : undefined),
+const jobStatus = computed(() =>
+  typeof jobRecord.value?.status === 'string' ? jobRecord.value.status : undefined,
 );
+const jobOpen = computed(() => !jobStatus.value || isOpenJobRun(jobStatus.value));
+const blockedPreview = computed(() => {
+  if (
+    receipt.value ||
+    jobStatus.value !== 'PARTIAL' ||
+    jobRecord.value?.resultCode !== 'DIRECTORY_UNKNOWN_STATUS'
+  )
+    return undefined;
+  const statistics = jsonObject(jobRecord.value.statisticsJson);
+  const unknown = statistic(statistics?.unknownStatus);
+  if (!unknown) return undefined;
+  return { unknown, scanned: statistic(statistics?.people) };
+});
+const previewRunning = computed(() =>
+  Boolean(previewJob.value && !previewUnavailable.value && jobOpen.value),
+);
+const failedFormalJob = computed(() =>
+  Boolean(
+    receipt.value &&
+    source.value?.discardable &&
+    jobStatus.value &&
+    jobStatus.value !== 'SUCCEEDED' &&
+    !jobOpen.value,
+  ),
+);
+const editable = computed(() => editing.value || !source.value?.scopeId);
+const draftChanged = computed(() => {
+  const request = source.value?.importedRequest;
+  if (!request) return true;
+  const added = (request.additionalRootIds ?? []).filter((id) => !source.value?.activeRootIds?.includes(id));
+  const originalReceiving = request.receivingDepartments;
+  return (
+    rootId.value !== request.departmentId ||
+    position.value !== request.positionId ||
+    role.value !== request.roleId ||
+    proposedRoots.value.length !== added.length ||
+    proposedRoots.value.some((id) => !added.includes(id)) ||
+    Object.keys(receiving.value).length !== Object.keys(originalReceiving).length ||
+    Object.entries(receiving.value).some(([id, value]) => originalReceiving[id] !== value)
+  );
+});
+async function readJob(id: string, signal?: AbortSignal) {
+  const record = actionResultData(
+    await http.request<Record<string, unknown>>({
+      path: '/platform.job_run/view/' + encodeURIComponent(id),
+      signal,
+    }),
+  );
+  if (active && !signal?.aborted && observedJob.value === id) jobRecord.value = record;
+}
+const observedJob = computed(() => receipt.value ?? previewJob.value);
 
-watch(observedJob, (id, _, onCleanup) => {
-  jobStatus.value = undefined;
+watch([observedJob, pollRequest], ([id], [previousId], onCleanup) => {
+  if (id !== previousId) jobRecord.value = undefined;
+  pollingPaused.value = false;
   if (!id) return;
   const stopped = new AbortController();
   const deadline = Date.now() + 120_000;
@@ -249,34 +307,43 @@ watch(observedJob, (id, _, onCleanup) => {
     stopped.abort();
   });
   async function check() {
-    if (!active || stopped.signal.aborted || Date.now() >= deadline) return;
+    if (!active || stopped.signal.aborted) return;
+    if (Date.now() >= deadline) {
+      pollingPaused.value = true;
+      return;
+    }
     if (!busy.value) {
       try {
-        const result = actionResultData(
-          await http.request<{ status: string }>({
-            path: '/platform.job_run/view/' + encodeURIComponent(id!),
-            signal: stopped.signal,
-          }),
-        );
+        await readJob(id!, stopped.signal);
         if (!active || stopped.signal.aborted) return;
-        jobStatus.value = result.status;
-        if (result.status === 'SUCCEEDED') {
-          if (receipt.value === id) await run(refreshStatus);
-          else await run(refresh);
+        if (jobStatus.value === 'SUCCEEDED') {
+          if (receipt.value !== id) await run(refresh);
           return;
         }
-        if (['FAILED', 'PARTIAL', 'CANCELLED'].includes(result.status)) return;
-      } catch {
-        // Keep the existing manual refresh and authorized job detail available.
+        if (!jobOpen.value) {
+          if (receipt.value !== id) previewUnavailable.value = true;
+          return;
+        }
+      } catch (error) {
+        if (active && !stopped.signal.aborted) {
+          if (receipt.value !== id && error instanceof AppError && error.status === 404) {
+            previewJob.value = undefined;
+            previewUnavailable.value = true;
+          } else {
+            pollingPaused.value = true;
+          }
+        }
         return;
       }
     }
     timer = setTimeout(check, 2000);
   }
-  timer = setTimeout(check, 1500);
+  if (id === previousId) void check();
+  else timer = setTimeout(check, 1500);
 });
 
 function openManagement(moduleAlias: string, title: string) {
+  if (moduleAlias === 'iam.department') refreshDepartmentsOnFocus = true;
   props.openPage?.({
     pageType: 'dynamic-module',
     openMode: 'dynamic-runner',
@@ -304,6 +371,7 @@ function resetReview() {
   approval.value = undefined;
   selected.value = 'all';
   previewJob.value = undefined;
+  previewUnavailable.value = false;
   formalJob.value = undefined;
   keyword.value = '';
   page.value = 1;
@@ -318,14 +386,12 @@ async function loadProvider(id: string) {
   const next = await call<Source>('state', { providerId: id });
   if (!active) return;
   source.value = next;
-  if (next.importedRequest) {
-    rootId.value = next.importedRequest.departmentId;
-    position.value = next.importedRequest.positionId;
-    role.value = next.importedRequest.roleId;
-    receiving.value = next.importedRequest.receivingDepartments;
-  }
-  if (next.scopeId && next.imported && !next.jobId) await refresh();
-  else if (next.initialized && next.imported && !next.scopeId && rootId.value) {
+  editing.value = false;
+  restoreDraft();
+  if (next.scopeId && next.imported && !next.jobId) {
+    previewJob.value = next.previewJobId;
+    if (!previewJob.value) await refresh();
+  } else if (next.initialized && next.imported && !next.scopeId && rootId.value) {
     if (props.importedRootId && appendableRoots.value.some(({ id }) => id === props.importedRootId))
       proposedRoots.value = [props.importedRootId];
     await readOptions(rootId.value);
@@ -343,13 +409,63 @@ async function loadRoot(id: string) {
   await readOptions(id);
 }
 async function readOptions(id: string) {
+  const provider = providerId.value;
+  const additionalRoots = proposedRoots.value;
   const next = await call<Options>('imported-options', {
-    providerId: providerId.value,
+    providerId: provider,
     rootId: id,
-    additionalRootIds: proposedRoots.value,
+    additionalRootIds: additionalRoots,
   });
-  if (active) options.value = next;
+  if (
+    active &&
+    providerId.value === provider &&
+    rootId.value === id &&
+    proposedRoots.value === additionalRoots
+  )
+    options.value = next;
 }
+const receivingTrees = computed(() => {
+  const byOrganization = new Map<string, Map<string, UiTreeSelectNode>>();
+  const departments = options.value?.receivingDepartments ?? [];
+  for (const department of departments) {
+    if (!department.departmentId || !department.department) continue;
+    const nodes = byOrganization.get(department.organizationId) ?? new Map<string, UiTreeSelectNode>();
+    nodes.set(department.departmentId, { value: department.departmentId, title: department.department });
+    byOrganization.set(department.organizationId, nodes);
+  }
+  const trees = new Map<string, UiTreeSelectNode[]>();
+  for (const department of departments) {
+    const nodes = byOrganization.get(department.organizationId);
+    const node = nodes?.get(department.departmentId ?? '');
+    if (!node) continue;
+    const parent = nodes?.get(department.departmentParentId ?? '');
+    if (parent) (parent.children ??= []).push(node);
+    else {
+      const roots = trees.get(department.organizationId) ?? [];
+      roots.push(node);
+      trees.set(department.organizationId, roots);
+    }
+  }
+  return trees;
+});
+
+const refreshingDepartments = ref(false);
+let refreshDepartmentsOnFocus = false;
+async function refreshReceivingDepartments() {
+  const root = rootId.value;
+  if (!refreshDepartmentsOnFocus || !root || refreshingDepartments.value || busy.value) return;
+  refreshDepartmentsOnFocus = false;
+  refreshingDepartments.value = true;
+  try {
+    await readOptions(root);
+  } catch (error) {
+    refreshDepartmentsOnFocus = true;
+    if (active) presentPlatformError(error, { source: 'imported-personnel-initialization', phase: 'action' });
+  } finally {
+    refreshingDepartments.value = false;
+  }
+}
+
 onMounted(
   () =>
     void run(async () => {
@@ -357,15 +473,57 @@ onMounted(
       const next = await call<Option[]>('providers');
       if (!active) return;
       providers.value = next;
-      if (next.length === 1) await loadProvider(next[0]!.id);
+      const initial = props.initialProviderId ?? (next.length === 1 ? next[0]?.id : undefined);
+      if (initial && next.some(({ id }) => id === initial)) await loadProvider(initial);
     }),
 );
+function restoreDraft() {
+  const request = source.value?.importedRequest;
+  if (!request) return;
+  rootId.value = request.departmentId;
+  position.value = request.positionId;
+  role.value = request.roleId;
+  receiving.value = { ...request.receivingDepartments };
+  proposedRoots.value = source.value?.scopeId
+    ? (request.additionalRootIds ?? []).filter((id) => !source.value?.activeRootIds?.includes(id))
+    : [];
+}
+async function beginEdit() {
+  if (!rootId.value) return;
+  await readOptions(rootId.value);
+  if (active) editing.value = true;
+}
+async function returnToPreview() {
+  restoreDraft();
+  editing.value = false;
+  if (!receipt.value && !people.value && !previewRunning.value) await refresh();
+}
+async function generatePreview(id: string) {
+  const scopeId = source.value?.scopeId;
+  if (!scopeId) return;
+  const job = await policyAction<string>(
+    id,
+    'preview?expectedScopeId=' + encodeURIComponent(scopeId),
+    {},
+    true,
+  );
+  if (!active) return;
+  approval.value = undefined;
+  people.value = undefined;
+  previewUnavailable.value = false;
+  previewJob.value = job;
+}
 async function start() {
-  resetReview();
-  const id = await call<string>(
-    'stage-imported',
+  const provider = providerId.value;
+  if (!provider) return;
+  const query = new URLSearchParams({
+    expectedScopeId: source.value?.scopeId ?? '',
+    startPreview: 'true',
+  });
+  await call<string>(
+    'stage-imported?' + query,
     {
-      providerId: providerId.value,
+      providerId: provider,
       departmentId: rootId.value,
       additionalRootIds: proposedRoots.value,
       positionId: position.value,
@@ -374,22 +532,24 @@ async function start() {
     },
     true,
   );
-  if (!active) return;
-  source.value = await call<Source>('state', { providerId: providerId.value });
-  if (active) previewJob.value = await policyAction<string>(id, 'preview', {}, true);
+  if (active) await loadProvider(provider);
 }
 async function refresh() {
   const id = source.value?.policyId;
   if (!id) return;
   const report = await policyAction<Partial<Approval>>(id, 'scopeImpact');
-  if (active && report?.scopeId && report.runId) {
+  if (active && report?.scopeId && report.scopeId === source.value?.scopeId && report.runId) {
     approval.value = { scopeId: report.scopeId, runId: report.runId };
     await readPeople();
+    previewUnavailable.value = false;
+  } else if (active) {
+    approval.value = undefined;
+    people.value = undefined;
+    previewUnavailable.value = true;
   }
 }
-async function refreshStatus() {
-  if (!providerId.value) return;
-  await loadProvider(providerId.value);
+function resumeJobPolling() {
+  pollRequest.value++;
 }
 async function readPeople(filter: Filter = groups.value.get(selected.value)?.filter ?? {}) {
   if (!approval.value) return;
@@ -409,18 +569,18 @@ async function reviewGroup(key: string) {
   page.value = 1;
   await readPeople();
 }
-async function cancelPreview() {
-  const current = source.value;
-  if (!current?.scopeId) return;
-  await call('cancel', { policyId: current.policyId, scopeId: current.scopeId });
-  if (!active) return;
-  source.value = await call<Source>('state', { providerId: providerId.value });
-  if (rootId.value && !options.value) await readOptions(rootId.value);
-  resetReview();
-}
 async function confirm() {
   if (!approval.value || !source.value?.policyId) return;
-  formalJob.value = await policyAction<string>(source.value.policyId, 'confirmScope', approval.value, true);
+  if (totals.value.CONFLICT > 0 && !acceptedConflicts.value) return;
+  const requested = approval.value;
+  const id = source.value.policyId;
+  const report = await policyAction<Partial<Approval>>(id, 'scopeImpact');
+  if (!active) return;
+  if (report?.scopeId !== requested.scopeId || report.runId !== requested.runId) {
+    await refresh();
+    return;
+  }
+  formalJob.value = await policyAction<string>(id, 'confirmScope', requested, true);
 }
 const outcomeLabel = (outcome: string) => text('outcome.' + outcome);
 const reasonLabel = (reason: string) => text('reason.' + reason);
@@ -610,11 +770,15 @@ const groups = computed(() => {
 </script>
 
 <template>
-  <div class="imported-personnel" :aria-busy="busy">
-    <div class="workspace">
-      <section class="settings">
+  <div
+    class="imported-personnel"
+    :class="{ 'showing-preview': people && !receipt && !editing }"
+    :aria-busy="busy"
+  >
+    <div class="workspace" :class="{ 'workspace-result': receipt && !editing }">
+      <section v-if="!receipt || editing" class="settings">
         <h3>{{ text('placement') }}</h3>
-        <div v-if="people" class="tree">
+        <div v-if="people && !editing" class="tree">
           <UiTree
             v-model:expanded-keys="expanded"
             :nodes="groups.nodes"
@@ -628,14 +792,14 @@ const groups = computed(() => {
             id="imported-source"
             :value="providerId"
             :options="asOptions(providers)"
-            :disabled="busy"
+            :disabled="busy || Boolean(initialProviderId)"
             :allow-clear="false"
             @update:value="run(() => loadProvider(String($event)))"
           />
           <template v-if="source?.initialized && source.imported">
             <span>{{ text('confirmed-roots') }}</span>
             <strong class="confirmed-roots">{{ confirmedRootNames }}</strong>
-            <template v-if="!source.scopeId && appendableRoots.length">
+            <template v-if="editable && appendableRoots.length">
               <label for="imported-additional-roots">{{ text('append-roots') }}</label>
               <UiSelect
                 id="imported-additional-roots"
@@ -660,13 +824,13 @@ const groups = computed(() => {
               id="imported-root"
               :value="rootId"
               :options="asOptions(source?.departments ?? [])"
-              :disabled="busy || !source || Boolean(source.scopeId) || source.initialized"
+              :disabled="busy || !source || !editable || source.initialized"
               :allow-clear="false"
               @update:value="run(() => loadRoot(String($event)))"
             />
           </template>
         </div>
-        <div v-if="options?.targets.length && !source?.scopeId" class="fields">
+        <div v-if="options?.targets.length && editable" class="fields">
           <label for="imported-position">{{ text('default-position') }}</label>
           <ReferencePicker
             id="imported-position"
@@ -704,11 +868,43 @@ const groups = computed(() => {
         </div>
       </section>
       <section class="review">
-        <h3>{{ text('preview') }}</h3>
-        <p v-if="receipt" role="status">
-          {{ jobStatus ? directoryJobStatus(t, jobStatus) : text('job-submitted') }}
-        </p>
-        <template v-else-if="people">
+        <header v-if="!receipt || editing" class="preview-heading">
+          <h3>{{ text(editable ? 'configuration' : 'preview') }}</h3>
+          <UiButton
+            v-if="previewJob && !editing"
+            type="link"
+            size="small"
+            :disabled="busy"
+            @click="jobBrowser?.openDetail(previewJob)"
+          >
+            {{ text('view-preview-job') }}
+          </UiButton>
+        </header>
+        <template v-if="receipt && !editing">
+          <DirectoryJobOutcome v-if="jobRecord && !jobOpen" :record="jobRecord" />
+          <div v-else class="job-waiting" role="status">
+            <span v-if="!pollingPaused" aria-hidden="true"><UiSpin /></span>
+            <div>
+              <h3>
+                {{
+                  !pollingPaused && jobStatus === 'RETRY'
+                    ? directoryJobStatus(t, jobStatus)
+                    : text(
+                        pollingPaused
+                          ? 'job-refresh-paused'
+                          : jobStatus === 'RUNNING'
+                            ? 'job-running'
+                            : jobStatus === 'PENDING'
+                              ? 'job-queued'
+                              : 'job-accepted',
+                      )
+                }}
+              </h3>
+              <p>{{ text(pollingPaused ? 'job-refresh-help' : 'job-submitted') }}</p>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="people && !editing">
           <p v-if="source?.selection?.position || source?.selection?.role" class="plan-settings">
             {{ source.selection.position }} · {{ source.selection.role }}
           </p>
@@ -792,6 +988,14 @@ const groups = computed(() => {
                       outcomeLabel(person.reason === 'DIRECT_UNASSIGNED' ? 'PENDING' : person.outcome)
                     }}</strong>
                     <small>{{ reasonLabel(person.reason) }}</small>
+                    <UiButton
+                      v-if="person.outcome === 'CONFLICT'"
+                      type="link"
+                      size="small"
+                      @click="conflictPerson = person"
+                    >
+                      {{ text('handle-conflict') }}
+                    </UiButton>
                   </td>
                 </tr>
                 <tr v-if="!people.records.length">
@@ -827,9 +1031,20 @@ const groups = computed(() => {
           </div>
         </template>
         <p v-else-if="source?.scopeId && !source.imported">{{ text('other-draft') }}</p>
-        <p v-else-if="source?.scopeId" role="status">
-          {{ jobStatus ? directoryJobStatus(t, jobStatus) : text('awaiting-preview') }}
-        </p>
+        <div v-else-if="blockedPreview && !editing" class="blocked-preview" role="status">
+          <h4>{{ text('preview-blocked') }}</h4>
+          <p v-if="blockedPreview.scanned !== undefined">
+            {{ text('preview-scanned', { count: blockedPreview.scanned }) }}
+          </p>
+          <p>{{ text('preview-unknown-status', { count: blockedPreview.unknown }) }}</p>
+          <p>{{ text('preview-retry-after-source-check') }}</p>
+        </div>
+        <div v-else-if="source?.scopeId && !editing" role="status">
+          <p v-if="jobStatus">{{ directoryJobStatus(t, jobStatus) }}</p>
+          <p v-if="pollingPaused">{{ text('job-refresh-paused') }}</p>
+          <p v-else-if="previewUnavailable">{{ text('preview-unavailable') }}</p>
+          <p v-else-if="!jobStatus">{{ text('awaiting-preview') }}</p>
+        </div>
         <p v-else-if="source?.initialized && !source.imported">{{ text('other-active-scope') }}</p>
         <template v-else-if="options?.targets.length">
           <p>{{ text('receiving-help') }}</p>
@@ -840,22 +1055,23 @@ const groups = computed(() => {
             <label :for="'receive-' + organization.id">{{
               text('receiving-department', { organization: organization.title })
             }}</label>
-            <UiSelect
-              :id="'receive-' + organization.id"
-              :value="receiving[organization.id]"
-              :placeholder="text('defer-provisioning')"
-              :disabled="busy"
-              :options="
-                options.receivingDepartments
-                  .filter((department) => department.organizationId === organization.id)
-                  .map((department) => ({ value: department.departmentId!, label: department.department! }))
-              "
-              @update:value="
-                typeof $event === 'string'
-                  ? (receiving[organization.id] = $event)
-                  : delete receiving[organization.id]
-              "
-            />
+            <div @focusin="refreshReceivingDepartments">
+              <UiTreeSelect
+                :id="'receive-' + organization.id"
+                :value="receiving[organization.id]"
+                :placeholder="text('defer-provisioning')"
+                :disabled="busy"
+                :loading="refreshingDepartments"
+                :tree-data="receivingTrees.get(organization.id) ?? []"
+                search-field="title"
+                show-search
+                @update:value="
+                  typeof $event === 'string'
+                    ? (receiving[organization.id] = $event)
+                    : delete receiving[organization.id]
+                "
+              />
+            </div>
           </div>
           <div v-if="openPage && directOrganizations.length" class="management-links">
             <UiButton
@@ -871,77 +1087,126 @@ const groups = computed(() => {
       </section>
     </div>
     <DrawerOperationBar>
-      <UiButton
-        v-if="source?.completedJobId && !receipt"
-        :disabled="busy"
-        @click="jobBrowser?.openSummary(source.completedJobId)"
-        >{{ text('view-last-job') }}</UiButton
-      >
-      <UiButton
-        v-if="source?.completedJobId && source.policyId && !receipt"
-        :disabled="busy"
-        @click="settingsPolicyId = source.policyId"
-        >{{ text('open-policy-settings') }}</UiButton
-      >
-      <UiButton v-if="previewJob" :disabled="busy" @click="jobBrowser?.openDetail(previewJob)">{{
-        text('view-preview-job')
-      }}</UiButton>
-      <UiButton
-        v-if="source?.scopeId && source.imported && (!receipt || source.discardable)"
-        :disabled="busy"
-        @click="run(cancelPreview)"
-        >{{ text('back-to-settings') }}</UiButton
-      >
-      <UiButton
-        v-if="source?.scopeId && source.imported && !approval && !receipt"
-        :loading="busy"
-        @click="run(refresh)"
-        >{{ text('refresh-preview') }}</UiButton
-      >
+      <template v-if="approval && people && !receipt && !editing" #summary>
+        <span>{{ text('review-summary', { created: totals.CREATED, reused: totals.REUSED }) }}</span>
+        <template v-if="totals.CONFLICT">
+          {{ text(acceptedConflicts ? 'conflict-skip-acknowledged' : 'conflict-confirm-hint') }}
+          <UiButton
+            v-if="acceptedConflicts"
+            type="link"
+            size="small"
+            :disabled="busy"
+            @click="acceptedConflicts = false"
+            >{{ text('undo-conflict-skip') }}</UiButton
+          >
+          <UiButton
+            v-else
+            type="link"
+            size="small"
+            :disabled="busy"
+            @click="run(() => reviewGroup('conflict'))"
+            >{{ text('view-conflicts') }}</UiButton
+          >
+        </template>
+      </template>
+      <slot name="secondary-actions" />
       <UiButton
         v-if="
-          options?.targets.length && !source?.scopeId && (!source?.initialized || source.imported) && !receipt
+          !editing && source?.scopeId && source.imported && (!receipt || failedFormalJob) && !previewRunning
         "
+        :disabled="busy"
+        @click="run(beginEdit)"
+      >
+        {{ text('back-to-settings') }}
+      </UiButton>
+      <UiButton v-if="editing && source?.scopeId" :disabled="busy" @click="run(returnToPreview)">
+        {{ text(receipt ? 'return-result' : 'return-preview') }}
+      </UiButton>
+      <UiButton
+        v-if="!editing && source?.scopeId && source.imported && !approval && !receipt && !previewRunning"
         type="primary"
-        :disabled="!position || !role"
+        :loading="busy"
+        @click="
+          run(() => (previewUnavailable && source?.policyId ? generatePreview(source.policyId) : refresh()))
+        "
+        >{{ text(previewUnavailable ? 'regenerate-preview' : 'refresh-preview') }}</UiButton
+      >
+      <UiButton
+        v-if="options?.targets.length && editable && (!source?.initialized || source.imported)"
+        type="primary"
+        :disabled="!position || !role || (editing && !draftChanged && !failedFormalJob)"
         :loading="busy"
         @click="run(start)"
         >{{ text('start-preview') }}</UiButton
       >
       <UiButton
-        v-if="approval && people && !receipt"
+        v-if="approval && people && !receipt && !editing"
         type="primary"
         :loading="busy"
-        :disabled="totals.CREATED + totals.REUSED === 0"
+        :disabled="totals.CREATED + totals.REUSED === 0 || (totals.CONFLICT > 0 && !acceptedConflicts)"
         @click="run(confirm)"
         >{{ text('confirm-provisioning') }}</UiButton
       >
-      <UiButton v-if="receipt" type="primary" @click="jobBrowser?.openSummary(receipt)">{{
-        text('view-job')
-      }}</UiButton>
-      <UiButton v-if="receipt" :disabled="busy" @click="run(refreshStatus)">{{
-        text('refresh-status')
-      }}</UiButton>
+      <UiButton v-if="receipt && !editing" :disabled="busy" @click="jobBrowser?.openDetail(receipt)">
+        {{ text('view-job') }}
+      </UiButton>
+      <UiButton v-if="observedJob && !editing && jobOpen" :disabled="busy" @click="resumeJobPolling">
+        {{ text('refresh-status') }}
+      </UiButton>
+      <UiButton
+        v-if="jobStatus === 'SUCCEEDED' && receipt && !editing && source?.policyId && openSettings"
+        :disabled="busy"
+        @click="openSettings(source.policyId)"
+      >
+        {{ text('open-policy-settings') }}
+      </UiButton>
     </DrawerOperationBar>
     <DirectoryJobBrowser ref="jobBrowser" :http="http" show-record-fields />
-    <RecordDetailDrawer
-      v-if="settingsPolicyId"
+    <UiModal
+      v-if="conflictPerson"
       :open="true"
-      :title="t('platform.imported-policy.title', '配置登录与同步')"
-      width="wide"
-      dismissal="explicit"
-      :before-close="() => !settingsBusy && (beforeSettingsClose?.() ?? true)"
-      @close="settingsContext.close()"
+      :title="text('handle-conflict')"
+      :confirm-text="text('skip-batch-conflicts')"
+      :closable="!busy"
+      @cancel="conflictPerson = undefined"
+      @confirm="
+        acceptedConflicts = true;
+        conflictPerson = undefined;
+      "
     >
-      <ImportedDirectoryPolicyDrawer
-        :context="settingsContext"
-        :policy-target="{ policyId: settingsPolicyId, tenantId }"
-      />
-    </RecordDetailDrawer>
+      <p>
+        <strong>{{ conflictPerson.title }}</strong> · {{ reasonLabel(conflictPerson.reason) }}
+      </p>
+      <p>{{ text('conflict-resolution-help') }}</p>
+    </UiModal>
   </div>
 </template>
 
 <style scoped>
+.preview-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.workspace.workspace-result {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.job-waiting {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+}
+.job-waiting h3 {
+  margin-bottom: 4px;
+}
+.job-waiting p {
+  color: var(--muyun-text-muted);
+}
+
 .scope-breakdown {
   display: grid;
   gap: 4px;
@@ -979,8 +1244,10 @@ const groups = computed(() => {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 12px;
-  height: min(690px, 77dvh);
   padding: 12px;
+}
+.imported-personnel.showing-preview {
+  max-height: min(690px, 68dvh);
 }
 .workspace {
   display: grid;
@@ -1014,6 +1281,7 @@ const groups = computed(() => {
   scrollbar-width: thin;
 }
 h3,
+h4,
 p,
 dl,
 dd {
@@ -1043,6 +1311,14 @@ dd {
 small {
   color: var(--muyun-text-muted);
   font-size: 12px;
+}
+.blocked-preview {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--muyun-warning-soft-surface, var(--muyun-surface-muted));
+  color: var(--muyun-warning-soft-text, var(--muyun-text));
 }
 .plan-settings {
   color: var(--muyun-text-muted);

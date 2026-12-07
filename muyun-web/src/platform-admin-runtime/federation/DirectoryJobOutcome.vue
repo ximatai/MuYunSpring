@@ -56,7 +56,7 @@ function amount(key: string, pages = false) {
         </div>
       </dl>
     </section>
-    <details>
+    <details v-if="$slots.default">
       <summary>{{ t('platform.directory-job.details', '运行详情') }}</summary>
       <div class="technical"><slot /></div>
     </details>

@@ -603,7 +603,8 @@ public class DirectorySyncJob implements JobHandler {
             List<DirectorySyncConfiguration.Root> roots) {
         providers.requireDirectoryAuthority(context.tenantId(), provider);
         for (var root : roots) directoryInitializationTargets(scope, root);
-        if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0) {
+        boolean importedPreview = approvedPreviewId == null && scope.getImportedPlacements() != null;
+        if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0 && !importedPreview) {
             cursor.phase = "FINISHED";
             return;
         }
@@ -613,6 +614,8 @@ public class DirectorySyncJob implements JobHandler {
             if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
                 throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
         }
+        // Keep dry-run counts for complete reads with unresolved statuses without producing approval evidence.
+        if (stats.unknownStatus > 0) return;
         String fingerprint = store.initializationFingerprint(run);
         if (approvedPreviewId == null) {
             run.setObservationFingerprint(fingerprint);

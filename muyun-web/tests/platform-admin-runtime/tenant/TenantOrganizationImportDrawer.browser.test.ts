@@ -5,14 +5,19 @@ import { page } from 'vitest/browser';
 import type { HttpClient, HttpRequestOptions } from '@muyun/web-core';
 import { UiThemeProvider } from '@muyun/vue-ui-antdv';
 import { RecordDetailDrawer } from '@muyun/platform-components';
-import type { ModulePageDrawer, ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
-import { tenantModulePageEnhancement } from '@/platform-admin-runtime/tenantModulePageEnhancement';
+import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
+import TenantOrganizationImportDrawer from '@/platform-admin-runtime/tenant/TenantOrganizationImportDrawer.vue';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
-it.each([true, false])(
-  'opens the organization import with existing organizations: %s',
-  async (hasOrganizations) => {
+it.each([
+  { hasOrganizations: true, multipleRoots: false, applicationDiscovery: false },
+  { hasOrganizations: true, multipleRoots: true, applicationDiscovery: false },
+  { hasOrganizations: false, multipleRoots: false, applicationDiscovery: false },
+  { hasOrganizations: true, multipleRoots: false, applicationDiscovery: true },
+])(
+  'opens organization import ($hasOrganizations, $multipleRoots, application discovery: $applicationDiscovery)',
+  async ({ hasOrganizations, multipleRoots, applicationDiscovery }) => {
     await page.viewport(1084, 774);
     const nodes = [
       { id: 'pilot', title: '试点事业部' },
@@ -32,9 +37,15 @@ it.each([true, false])(
         switch (options.path.split('/').at(-1)) {
           case 'providers':
             return [{ id: 'source', title: '演示目录' }] as never;
+          case 'organization-discovery':
+            return {
+              available: applicationDiscovery,
+              nodes: applicationDiscovery ? [nodes[0]] : [],
+              approvedRoots: [],
+            } as never;
           case 'organization-browse':
             return {
-              roots: [nodes[0]],
+              roots: multipleRoots ? [nodes[0], { id: 'other', title: '另一目录分支' }] : [nodes[0]],
               nodes: (options.body as { rootId?: string }).rootId ? nodes : [],
             } as never;
           case 'organization-root':
@@ -69,12 +80,7 @@ it.each([true, false])(
         }
       },
     };
-    const action = tenantModulePageEnhancement.detail!.actions!.find(
-      (item) => item.key === 'tenant-import-external-organization',
-    )!;
-    const drawers: ModulePageDrawer[] = [];
-    await action.run({ record, openDrawer: (drawer: ModulePageDrawer) => drawers.push(drawer) } as never);
-    const drawer = drawers[0]!;
+    const personnelRoots: string[] = [];
     const context = { record, module: { http }, setCloseBlocked() {} } as unknown as ModulePageDrawerContext;
     const wrapper = mount(
       {
@@ -82,24 +88,81 @@ it.each([true, false])(
           h(UiThemeProvider, {}, () =>
             h(
               RecordDetailDrawer,
-              { open: true, title: drawer.title, renderMode: 'inline', width: 'wide' },
-              () => h(drawer.component, { context }),
+              { open: true, title: '导入外部组织', renderMode: 'inline', width: 'wide' },
+              () =>
+                h(TenantOrganizationImportDrawer, {
+                  context,
+                  openPersonnel: (id) => personnelRoots.push(id),
+                }),
             ),
           ),
       },
-      { attachTo: document.body },
+      { attachTo: document.body, global: { stubs: { transition: false } } },
     );
     try {
       if (hasOrganizations) {
-        await page.getByRole('button', { name: /从.*目录选择/ }).click();
-        await page.getByRole('textbox', { name: '搜索部门名称或编码' }).fill('试点事业部');
+        const browse = page.getByRole('button', { name: '浏览目录' });
+        const dialog = page.getByRole('dialog', { name: '选择导入起点' });
+        await expect.element(page.getByRole('tree')).not.toBeInTheDocument();
+        await browse.click();
+        await expect.element(dialog).toBeVisible();
+        const search = page.getByRole('textbox', { name: '搜索部门名称或编码' });
+        if (applicationDiscovery) {
+          await expect.element(search).not.toBeInTheDocument();
+          await expect.element(dialog.getByText('可浏览的目录起点', { exact: true })).not.toBeInTheDocument();
+          await expect.element(dialog.getByText('试点事业部', { exact: true })).toBeVisible();
+        } else if (multipleRoots) {
+          const rootPicker = page.getByRole('combobox', { name: '可浏览的目录起点' });
+          await rootPicker.click();
+          await expect.element(page.getByText('另一目录分支', { exact: true })).toBeVisible();
+          await page.getByText('试点事业部', { exact: true }).click();
+          await search.fill('待清空的搜索词');
+          const beforeClear = calls.length;
+          const clear = page
+            .getByText('可浏览的目录起点', { exact: true })
+            .element()
+            .closest('label')!
+            .querySelector('.ant-select-clear')!;
+          await page.elementLocator(clear).click();
+          await expect.element(page.getByText('选择目录分支', { exact: true })).toBeVisible();
+          await expect.element(search).not.toBeInTheDocument();
+          expect(calls).toHaveLength(beforeClear);
+          await rootPicker.click();
+          await page.getByText('试点事业部', { exact: true }).click();
+          await expect.element(search).toHaveValue('');
+        }
+        if (!applicationDiscovery) {
+          await search.fill('导入部门');
+          await expect.element(page.getByRole('tree').getByText(/导入部门 29$/)).toBeInTheDocument();
+          const browseTree = page.getByRole('tree').element().closest<HTMLElement>('.browse-tree')!;
+          expect(browseTree.scrollHeight).toBeGreaterThan(browseTree.clientHeight);
+          browseTree.scrollTop = browseTree.scrollHeight;
+          expect(browseTree.scrollTop).toBeGreaterThan(0);
+
+          await search.fill('pilot');
+          await expect.element(page.getByRole('tree').getByText('试点事业部', { exact: true })).toBeVisible();
+          await expect.poll(() => browseTree.scrollHeight - browseTree.clientHeight).toBe(0);
+          expect(browseTree.scrollWidth).toBe(browseTree.clientWidth);
+          expect(browseTree.scrollTop).toBe(0);
+        }
         await page.getByRole('tree').getByText('试点事业部', { exact: true }).click();
+        expect(calls.some(({ path }) => path.endsWith('/organization-root'))).toBe(false);
+        await dialog.getByRole('button', { name: '使用此部门' }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(page.getByRole('status')).toHaveTextContent('企业 / 试点事业部');
+        expect(calls.some(({ path }) => path.endsWith('/grant'))).toBe(false);
         expect(calls.find(({ path }) => path.endsWith('/organization-root'))?.body).toEqual({
           providerId: 'source',
           rootId: 'pilot',
         });
+        await browse.click();
+        await expect.element(dialog).toBeVisible();
+        await expect.element(dialog.getByText('加载中…')).not.toBeInTheDocument();
+        await dialog.getByRole('button', { name: /取\s*消/ }).click();
+        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(page.getByRole('textbox', { name: '导入起点' })).toHaveValue('pilot');
       } else {
-        await page.getByRole('textbox', { name: '已核实的外部部门编码' }).fill('pilot');
+        await page.getByRole('textbox', { name: '导入起点' }).fill('pilot');
         await page.getByRole('button', { name: '核对部门' }).click();
       }
       await page.getByRole('button', { name: '授权此部门及下级并加载目录' }).click();
@@ -139,7 +202,7 @@ it.each([true, false])(
       );
       expect(calls.at(-1)?.body).toEqual({ selection: preview.body, fingerprint: 'reviewed' });
       await page.getByRole('button', { name: '下一步：核对人员同步范围' }).click();
-      expect(drawers.at(-1)?.title).toBe('按组织映射开户');
+      expect(personnelRoots).toEqual(['pilot']);
     } finally {
       wrapper.unmount();
     }

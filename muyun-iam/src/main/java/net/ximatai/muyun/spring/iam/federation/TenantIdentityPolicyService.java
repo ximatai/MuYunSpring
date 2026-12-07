@@ -159,7 +159,7 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
                                       String scopeId, String jobId,
                                       DirectorySyncConfiguration.InitializationSelection selection,
                                       boolean imported, ImportedInitializationRequest importedRequest, boolean discardable,
-                                      String completedJobId, List<String> activeRootIds) {}
+                                      String completedJobId, List<String> activeRootIds, String previewJobId) {}
     public record InitializationRequest(String providerId, String departmentId, String organizationId,
                                         String positionId, String roleId) {}
 
@@ -175,11 +175,11 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
         return inInitializationTenant(tenantId, () -> {
             var provider = directory.initializationProvider(providerId);
             var policy = initializationPolicy(tenantId, provider.id());
-            if (policy == null) return new InitializationState(null, false, List.of(), null, null, null, false, null, false, null, List.of());
+            if (policy == null) return new InitializationState(null, false, List.of(), null, null, null, false, null, false, null, List.of(), null);
             var activeImported = directory.activeImportedInitialization(policy);
             if (policy.getSyncScopeId() != null && activeImported == null)
                 return new InitializationState(policy.getId(), true, List.of(), null,
-                        directory.initializationReceipt(policy), null, false, null, false, null, List.of());
+                        directory.initializationReceipt(policy), null, false, null, false, null, List.of(), null);
             if (!Boolean.TRUE.equals(policy.getEnabled()))
                 throw new IllegalArgumentException("Directory initialization policy is disabled");
             var grant = policy.getInitializationGrant();
@@ -201,7 +201,8 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
                         importedRequest != null, importedRequest, draft != null && !directory.initializationInProgress(draft),
                         activeImported == null ? null : activeImported.getInitializationJobId(),
                         activeImported == null ? List.of() : DirectorySyncConfiguration.roots(activeImported.getRoots()).stream()
-                                .map(DirectorySyncConfiguration.Root::externalDepartmentId).toList());
+                                .map(DirectorySyncConfiguration.Root::externalDepartmentId).toList(),
+                        draft == null ? null : draft.getInitializationPreviewJobId());
             });
         });
     }
@@ -329,10 +330,24 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
     }
 
     public String stageImportedInitialization(String tenantId, ImportedInitializationRequest request) {
+        return stageImportedInitialization(tenantId, request, null);
+    }
+
+    public String stageImportedInitialization(String tenantId, ImportedInitializationRequest request, String expectedScopeId) {
+        return stageImportedInitialization(tenantId, request, expectedScopeId, false);
+    }
+
+    public String stageImportedInitialization(String tenantId, ImportedInitializationRequest request, String expectedScopeId,
+            boolean startPreview) {
+        if (startPreview && expectedScopeId == null)
+            throw new IllegalArgumentException("Expected directory initialization proposal is required");
         if (request == null || request.positionId() == null || request.roleId() == null)
             throw new IllegalArgumentException("Default position and role are required");
         return withImportedInitialization(tenantId, request.providerId(), request.departmentId(), request.additionalRootIds(),
                 (policy, trees, options) -> {
+            if (expectedScopeId != null && !Objects.equals(expectedScopeId.isEmpty() ? null : expectedScopeId,
+                    policy.getPendingSyncScopeId()))
+                throw new OptimisticLockException("Directory initialization proposal changed");
             var active = directory.activeImportedInitialization(policy);
             if (active == null) requireAvailableInitialization(policy);
             if (policy.getProvisioningMode() != ProvisioningMode.DISABLED)
@@ -356,7 +371,7 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
             for (var root : roots)
                 directory.validateInitializationTargets(tenantId, root, request.positionId(), request.roleId());
             directory.stageInitialization(policy, roots, request.positionId(), request.roleId(), targets);
-            return policy.getId();
+            return startPreview ? enqueueDirectoryJob(policy, true) : policy.getId();
         });
     }
 
@@ -466,25 +481,41 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
 
     /** Shared trusted entry for both operator actions; jobs always run as tenant SYSTEM. */
     public String synchronize(String id, boolean preview) {
+        return synchronize(id, preview, null);
+    }
+
+    public String synchronize(String id, boolean preview, String expectedScopeId) {
         return inMutationTransaction(() -> {
             var policy = selectActiveRaw(id);
             if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())) throw new IllegalArgumentException("Directory policy unavailable");
             directory.lock(policy);
             policy = selectActiveRaw(id);
             if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())) throw new IllegalArgumentException("Directory policy unavailable");
-            if (preview) {
-                if (directory.pendingInitialization(policy) != null) requireInitializationAdministrator();
-                directory.startScopePreview(policy);
-            } else if (policy.getSyncScopeId() == null) {
-                throw new IllegalArgumentException("No active directory scope");
-            }
-            String mode = preview ? (policy.getPendingSyncScopeId() == null ? "PREVIEW" : "SCOPE_PREVIEW") : "SYNC";
-            String scope = "SCOPE_PREVIEW".equals(mode) ? policy.getPendingSyncScopeId() : policy.getSyncScopeId();
-            String deduplicationKey = policy.getId() + ":" + mode + ":" + scope;
-            var input = new LinkedHashMap<>(DirectorySyncConfiguration.input(policy, mode));
-            if (preview && directory.pendingInitialization(policy) != null) input.put("initializationPreview", true);
-            return jobs.enqueue(DirectorySyncJob.TYPE, policy.getTenantId(), input, deduplicationKey).getId();
+            if (expectedScopeId != null && !Objects.equals(expectedScopeId, policy.getPendingSyncScopeId()))
+                throw new OptimisticLockException("Directory initialization proposal changed");
+            return enqueueDirectoryJob(policy, preview);
         });
+    }
+
+    private String enqueueDirectoryJob(TenantIdentityPolicy policy, boolean preview) {
+        var pending = preview ? directory.pendingScope(policy) : null;
+        boolean initializationPreview = DirectorySyncConfiguration.isInitializing(pending);
+        if (initializationPreview) requireInitializationAdministrator();
+        if (pending != null && pending.getInitializationJobId() != null)
+            throw new IllegalArgumentException("Initialization has already been confirmed");
+        if (preview && policy.getPendingSyncScopeId() != null && pending == null)
+            throw new IllegalArgumentException("Directory sync proposal unavailable");
+        if (!preview && policy.getSyncScopeId() == null) {
+            throw new IllegalArgumentException("No active directory scope");
+        }
+        String mode = preview ? (policy.getPendingSyncScopeId() == null ? "PREVIEW" : "SCOPE_PREVIEW") : "SYNC";
+        String scope = "SCOPE_PREVIEW".equals(mode) ? policy.getPendingSyncScopeId() : policy.getSyncScopeId();
+        String deduplicationKey = policy.getId() + ":" + mode + ":" + scope;
+        var input = new LinkedHashMap<>(DirectorySyncConfiguration.input(policy, mode));
+        if (initializationPreview) input.put("initializationPreview", true);
+        String jobId = jobs.enqueue(DirectorySyncJob.TYPE, policy.getTenantId(), input, deduplicationKey).getId();
+        if (pending != null) directory.recordScopePreview(pending, jobId);
+        return jobId;
     }
 
     /** Returns the reviewed immutable proposal and its persisted impact summary. */

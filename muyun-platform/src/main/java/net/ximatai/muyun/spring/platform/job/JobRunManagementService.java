@@ -8,6 +8,8 @@ import net.ximatai.muyun.spring.ability.query.QueryAbility;
 import net.ximatai.muyun.spring.ability.query.QueryDescriptor;
 import net.ximatai.muyun.spring.ability.query.QueryDescriptors;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
+import net.ximatai.muyun.spring.common.platform.RecordActionAvailabilityContributor;
+import net.ximatai.muyun.spring.common.platform.RecordActionAvailabilityDecision;
 import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.platform.localization.RecordTextSourceAbility;
 import java.util.Map;
@@ -15,10 +17,11 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 @DisablePlatformOperations({PlatformAction.CREATE, PlatformAction.UPDATE, PlatformAction.DELETE})
-public class JobRunManagementService extends AbstractAbilityService<JobRun> implements QueryAbility<JobRun>, RecordTextSourceAbility<JobRun> {
+public class JobRunManagementService extends AbstractAbilityService<JobRun> implements QueryAbility<JobRun>, RecordTextSourceAbility<JobRun>, RecordActionAvailabilityContributor {
     public static final String MODULE_ALIAS = "platform.job_run";
     private final JobManagementAccess access;
     private final JobRegistry registry;
@@ -39,6 +42,21 @@ public class JobRunManagementService extends AbstractAbilityService<JobRun> impl
         if (!registry.contains(record.getJobType())) return Map.of();
         var type = registry.definition(record.getJobType());
         return Map.of("jobType", TextReference.code(type.nameKey(), type.code()));
+    }
+
+    @Override
+    public Optional<RecordActionAvailabilityDecision> availability(String moduleAlias, String actionCode,
+            String recordId) {
+        if (!MODULE_ALIAS.equals(moduleAlias) || !("cancel".equals(actionCode) || "retry".equals(actionCode))) {
+            return Optional.empty();
+        }
+        JobRun run = select(recordId);
+        boolean available = run != null && ("cancel".equals(actionCode)
+                ? run.canCancel()
+                : run.canRetry(registry.contains(run.getJobType()) ? registry.definition(run.getJobType()) : null));
+        return Optional.of(available ? RecordActionAvailabilityDecision.allow()
+                : RecordActionAvailabilityDecision.unavailableText(TextReference.code(
+                        "platform.job.run.action-unavailable", "当前作业状态不允许此操作")));
     }
 
     @Override

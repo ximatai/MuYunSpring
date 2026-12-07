@@ -1,4 +1,5 @@
 import type { LanguageContext } from '@muyun/web-core';
+import { jobRunStatus } from '../jobRunPresentation';
 
 export function jsonObject(value: unknown): Record<string, unknown> | undefined {
   try {
@@ -25,22 +26,5 @@ export function statistic(value: unknown): number | undefined {
 }
 
 export function directoryJobStatus(t: LanguageContext['t'], status: unknown): string {
-  switch (status) {
-    case 'PARTIAL':
-      return t('platform.directory-job.partial', '部分完成');
-    case 'SUCCEEDED':
-      return t('platform.directory-job.completed', '已完成');
-    case 'FAILED':
-      return t('platform.directory-job.failed', '运行失败');
-    case 'RUNNING':
-      return t('platform.directory-job.running', '运行中');
-    case 'PENDING':
-      return t('platform.directory-job.pending', '等候执行');
-    case 'RETRY':
-      return t('platform.directory-job.retry', '等待重试');
-    case 'CANCELLED':
-      return t('platform.directory-job.cancelled', '已取消');
-    default:
-      return String(status ?? '—');
-  }
+  return status === 'SUCCEEDED' ? t('platform.directory-job.completed', '已完成') : jobRunStatus(t, status);
 }

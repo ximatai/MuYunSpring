@@ -2,34 +2,12 @@ import { defineComponent, h, type PropType } from 'vue';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
 import type {
   ModulePageDrawerContext,
-  ModulePageActionContext,
   ModulePageEnhancement,
   ModulePageFormContributionState,
 } from '@muyun/dynamic-page-runtime';
 import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSection.vue';
-import TenantIdentityInitializationDrawer from './tenant/TenantIdentityInitializationDrawer.vue';
-import TenantOrganizationImportDrawer from './tenant/TenantOrganizationImportDrawer.vue';
-import TenantImportedPersonnelDrawer from './tenant/TenantImportedPersonnelDrawer.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
-
-function openPersonnelDrawer(
-  { openDrawer, openPage }: Pick<ModulePageActionContext, 'openDrawer' | 'openPage'>,
-  importedRootId?: string,
-) {
-  openDrawer({
-    title: '按组织映射开户',
-    titleKey: 'platform.directory-import.initialize-personnel',
-    dismissal: 'explicit',
-    width: 'wide',
-    component: defineComponent({
-      props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
-      setup:
-        ({ context }) =>
-        () =>
-          h(TenantImportedPersonnelDrawer, { context, openPage, importedRootId }),
-    }),
-  });
-}
+import TenantDirectoryProvisioningDrawer from './tenant/TenantDirectoryProvisioningDrawer.vue';
 
 /**
  * IAM-specific presentation around the descriptor-owned tenant CRUD surface.
@@ -75,53 +53,16 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
   detail: {
     actions: [
       {
-        key: 'tenant-import-external-organization',
-        title: '导入外部组织',
-        titleKey: 'platform.directory-import.title',
-        state: (record, context) => ({
-          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
-        }),
-        run(action) {
-          action.openDrawer({
-            title: '导入外部组织',
-            titleKey: 'platform.directory-import.title',
-            dismissal: 'explicit',
-            width: 'wide',
-            component: defineComponent({
-              props: { context: { type: Object as PropType<ModulePageDrawerContext>, required: true } },
-              setup:
-                ({ context }) =>
-                () =>
-                  h(TenantOrganizationImportDrawer, {
-                    context,
-                    openPersonnel: (rootId) => openPersonnelDrawer(action, rootId),
-                  }),
-            }),
-          });
-        },
-      },
-      {
-        key: 'tenant-initialize-imported-personnel',
-        title: '按组织映射开户',
-        titleKey: 'platform.directory-import.initialize-personnel',
-        state: (record, context) => ({
-          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
-        }),
-        run(action) {
-          openPersonnelDrawer(action);
-        },
-      },
-      {
-        key: 'tenant-initialize-external-identity',
-        title: '单机构开户',
-        titleKey: 'platform.directory-import.single-organization-provisioning',
+        key: 'tenant-directory-provisioning',
+        title: '外部目录与开户',
+        titleKey: 'platform.directory-provisioning.title',
         state: (record, context) => ({
           visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
         }),
         run({ openDrawer, openPage }) {
           openDrawer({
-            title: '初始化外部身份',
-            titleKey: 'platform.federation.initialization-title',
+            title: '外部目录与开户',
+            titleKey: 'platform.directory-provisioning.title',
             dismissal: 'explicit',
             width: 'wide',
             component: defineComponent({
@@ -129,7 +70,7 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
               setup:
                 ({ context }) =>
                 () =>
-                  h(TenantIdentityInitializationDrawer, { context, openPage }),
+                  h(TenantDirectoryProvisioningDrawer, { context, openPage }),
             }),
           });
         },

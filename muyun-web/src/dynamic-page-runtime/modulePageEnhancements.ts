@@ -226,6 +226,13 @@ export interface ModulePageListRowExpansionContext {
 export interface ModuleDetailEnhancement {
   /** Semantic width override for the standard detail drawer. */
   width?: DrawerWidth;
+  /** Read-only status shown in the standard detail drawer header. */
+  drawerStatus?(
+    record: Readonly<QueryListRecord>,
+    language: LanguageContext,
+  ): { label: string; tone: 'success' | 'error' | 'warning' | 'processing' | 'default' } | undefined;
+  /** Show these standard detail actions only when their record-scoped availability is granted. */
+  availabilityOnlyActions?: readonly string[];
   actions?: ModulePageRecordActionContribution[];
   /** Interactive controls available only in the standard record-view operation area. */
   controls?: ModulePageActionControlContribution[];
@@ -850,11 +857,23 @@ function composeDetailEnhancement(
       .map((enhancement) => enhancement.detail?.width)
       .filter((width) => width !== undefined)
       .at(-1),
+    drawerStatus: enhancements
+      .map((enhancement) => enhancement.detail?.drawerStatus)
+      .filter((status) => status !== undefined)
+      .at(-1),
+    availabilityOnlyActions: enhancements.flatMap(
+      (enhancement) => enhancement.detail?.availabilityOnlyActions ?? [],
+    ),
     actions: composeRecordActions(enhancements, (enhancement) => enhancement.detail?.actions),
     controls: enhancements.flatMap((enhancement) => enhancement.detail?.controls ?? []),
     sections: enhancements.flatMap((enhancement) => enhancement.detail?.sections ?? []),
   };
-  return detail.width || detail.actions.length > 0 || detail.controls.length > 0 || detail.sections.length > 0
+  return detail.width ||
+    detail.drawerStatus ||
+    detail.availabilityOnlyActions.length > 0 ||
+    detail.actions.length > 0 ||
+    detail.controls.length > 0 ||
+    detail.sections.length > 0
     ? detail
     : undefined;
 }

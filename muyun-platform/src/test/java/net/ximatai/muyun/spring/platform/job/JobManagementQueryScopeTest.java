@@ -11,6 +11,7 @@ import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -73,6 +74,39 @@ class JobManagementQueryScopeTest {
             assertThat(condition.getField()).isEqualTo("tenantId");
             assertThat(condition.getValues().getFirst()).isEqualTo("tenant-a");
         });
+    }
+
+    @Test
+    void jobActionsRequireTheCurrentRunStateAndRetryCapableType() {
+        JobRunDao dao = mock(JobRunDao.class);
+        var run = new JobRun();
+        run.setId("run");
+        run.setJobType("test.manual-retry");
+        when(dao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(run));
+        var handler = mock(JobHandler.class);
+        when(handler.definition()).thenReturn(new JobDefinition("test.manual-retry", "test", JobScope.TENANT,
+                null, "default", null, Duration.ofMinutes(1), 1, Duration.ZERO, input -> "test",
+                false, 1, true, null));
+        var service = new JobRunManagementService(dao, tenant -> assertThat(tenant).isEqualTo("tenant-a"),
+                new JobRegistry(List.of(handler)));
+        try (var ignored = CurrentUserContext.use(CurrentUser.tenantUser("admin", "admin", "tenant-a"))) {
+            for (var status : JobRunStatus.values()) {
+                run.setStatus(status.name());
+                assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "cancel", "run")
+                        .orElseThrow().available()).isEqualTo(List.of(
+                                JobRunStatus.PENDING, JobRunStatus.RUNNING, JobRunStatus.RETRY).contains(status));
+                assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "retry", "run")
+                        .orElseThrow().available()).isEqualTo(status == JobRunStatus.FAILED);
+            }
+            run.setStatus("RUNNING");
+            run.setCancelRequested(true);
+            assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "cancel", "run")
+                    .orElseThrow().available()).isFalse();
+            run.setStatus("FAILED");
+            run.setJobType("unregistered");
+            assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "retry", "run")
+                    .orElseThrow().available()).isFalse();
+        }
     }
 
     private static List<CriteriaClause> conditions(CriteriaGroup group) {

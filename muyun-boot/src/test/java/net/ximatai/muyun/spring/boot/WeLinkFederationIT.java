@@ -48,7 +48,9 @@ class WeLinkFederationIT {
                     case "/api/contact/v2/department/detail" -> request.getRequestURI().getQuery().contains("deptCode=team")
                             ? "{\"code\":0,\"data\":{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}}"
                             : "{\"code\":0,\"data\":{\"deptCode\":\"root\",\"deptNameCn\":\"Company\"}}";
-                    case "/api/contact/v2/department/list" -> "{\"code\":0,\"hasMore\":0,\"data\":[{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}]}";
+                    case "/api/contact/v2/department/list" -> request.getRequestURI().getQuery().contains("deptCode=0")
+                            ? "{\"code\":0,\"data\":[{\"deptCode\":\"root\",\"parentCode\":\"0\",\"deptNameCn\":\"Company\"}]}"
+                            : "{\"code\":0,\"hasMore\":0,\"data\":[{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}]}";
                     case "/api/contact/v2/user/list" -> request.getRequestURI().getQuery().contains("deptCode=team")
                             ? "{\"code\":0,\"data\":[{\"userId\":\"alice\",\"userNameCn\":\"Alice\",\"employeeId\":\"WL001\",\"mainDeptCode\":\"team\",\"deptCodes\":[\"team\"],\"userStatus\":" + (departed.get() ? "6" : "3") + "}]}"
                             : "{\"code\":0,\"data\":[]}";
@@ -87,6 +89,7 @@ class WeLinkFederationIT {
     @Autowired IdentityProviderService providers;
     @Autowired IdentityProviderDao providerRows;
     @Autowired TenantIdentityPolicyService policies;
+    @Autowired DirectoryOrganizationImportService organizationImport;
     @Autowired OrganizationService organizations;
     @Autowired PositionCategoryService categories;
     @Autowired PositionService positions;
@@ -150,6 +153,18 @@ class WeLinkFederationIT {
             provider.setConfiguration(new ObjectMapper().writeValueAsString(Map.of("apiBaseUrl",
                     "http://127.0.0.1:" + vendor.getAddress().getPort(), "departedStatuses", "6")));
             provider.setEnabled(true); providers.insert(provider);
+            var rootRequest = new DirectoryOrganizationImportService.Source(provider.getId(), null);
+            var childRequest = new DirectoryOrganizationImportService.Source(provider.getId(), "root");
+            var roots = organizationImport.discover(tenant.getId(), rootRequest);
+            assertThat(roots.available()).isTrue();
+            assertThat(roots.nodes()).extracting(ExternalDirectoryProtocol.Department::id).containsExactly("root");
+            assertThat(roots.approvedRoots()).isEmpty();
+            assertThat(organizationImport.discover(tenant.getId(), childRequest).nodes())
+                    .extracting(ExternalDirectoryProtocol.Department::id).containsExactly("team");
+            try (var noActor = CurrentUserContext.without()) {
+                assertThatThrownBy(() -> organizationImport.discover(tenant.getId(), rootRequest))
+                        .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException.class);
+            }
             try (var scope = TenantContext.use(tenant.getId())) {
                 var org = new Organization(); org.setCode("HQ"); org.setTitle("Headquarters"); organizations.insert(org);
                 var category = new PositionCategory(); category.setCode("directory"); category.setTitle("Directory"); categories.insert(category);

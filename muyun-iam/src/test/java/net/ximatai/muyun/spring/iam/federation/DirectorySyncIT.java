@@ -2262,6 +2262,82 @@ class DirectorySyncIT {
     }
 
     @Test
+    void importedPreviewCountsKnownPeopleWithoutAuthorizingUnknownObservations() {
+        var request = initializeImportedDirectory(1);
+        liveInitializationFixture = DirectorySyncStore.encode(new MockExternalDirectoryProtocol.Data(
+                DirectorySyncStore.decode(initializationFixture(0, 0, "a", List.of()),
+                        MockExternalDirectoryProtocol.Data.class).departments(),
+                List.of(importedPerson("selected-0", "active"), importedPerson("new-active", "active"),
+                        importedPerson("new-unknown", "unknown"), importedPerson("new-disabled", "disabled")),
+                List.of()));
+        var policyId = initializeAsAdmin(() -> policies.stageImportedInitialization("tenant-init", request));
+        var jobId = initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+
+        var job = jobRuns.findById(jobId);
+        assertThat(job.getStatus()).isEqualTo("PARTIAL");
+        assertThat(job.getResultCode()).isEqualTo("DIRECTORY_UNKNOWN_STATUS");
+        var report = tenant("tenant-init",
+                () -> syncRuns.query(Criteria.of().eq("jobRunId", jobId), new PageRequest(0, 1)).getFirst());
+        var stats = DirectorySyncStore.decode(report.getStatistics(), DirectorySyncJob.Statistics.class);
+        assertThat(stats.people).isEqualTo(4);
+        assertThat(stats.accountsCreated).isEqualTo(1);
+        assertThat(stats.accountsReused).isEqualTo(1);
+        assertThat(stats.peopleSkipped).isEqualTo(2);
+        assertThat(stats.unknownStatus).isEqualTo(1);
+        assertThat(report.getCompleted()).isFalse();
+        assertThat(report.getObservationFingerprint()).isNull();
+        assertThat(initializeAsAdmin(() -> policies.scopeImpact(policyId))).isEmpty();
+        var scopeId = policyRows.findById(policyId).getPendingSyncScopeId();
+        assertThatThrownBy(() -> initializeAsAdmin(() -> policies.confirmScope(policyId, scopeId, report.getId())))
+                .isInstanceOf(IllegalArgumentException.class);
+        tenant("tenant-init", () -> {
+            assertThat(identityRows.query(Criteria.of(), new PageRequest(0, 10)))
+                    .extracting(binding -> binding.getExternalUserId())
+                    .containsExactly("selected-0");
+            assertThat(accountRows.query(Criteria.of(), new PageRequest(0, 10))).hasSize(1);
+            return null;
+        });
+    }
+
+    @Test
+    void importedInitializationApprovesActivePeopleAndExcludesDisabledSourceAccounts() {
+        var request = initializeImportedDirectory(1);
+        var departments = DirectorySyncStore.decode(initializationFixture(0, 0, "a", List.of()),
+                MockExternalDirectoryProtocol.Data.class).departments();
+        var observedDepartments = new ArrayList<>(departments);
+        observedDepartments.add(new ExternalDirectoryProtocol.Department("unmapped", "a", "Unmapped"));
+        var unplaced = new ExternalDirectoryProtocol.Person("unplaced", "Unplaced", "unplaced",
+                "unmapped", List.of("unmapped"), "active", null, null);
+        liveInitializationFixture = DirectorySyncStore.encode(new MockExternalDirectoryProtocol.Data(
+                observedDepartments, List.of(importedPerson("selected-0", "active"), importedPerson("new-active", "active"),
+                        importedPerson("source-disabled", "disabled"), unplaced), List.of()));
+        var policyId = initializeAsAdmin(() -> policies.stageImportedInitialization("tenant-init", request));
+        var preview = initializeAsAdmin(() -> policies.synchronize(policyId, true));
+        execute();
+
+        assertThat(jobRuns.findById(preview).getStatus()).isEqualTo("SUCCEEDED");
+        var scope = scopes.findById(policyRows.findById(policyId).getPendingSyncScopeId());
+        var report = syncRuns.findById(scope.getReportRunId());
+        var stats = DirectorySyncStore.decode(report.getStatistics(), DirectorySyncJob.Statistics.class);
+        assertThat(stats.accountsCreated).isEqualTo(1);
+        assertThat(stats.accountsReused).isEqualTo(1);
+        assertThat(stats.peopleSkipped).isEqualTo(2);
+        assertThat(stats.unknownStatus).isZero();
+
+        var formal = initializeAsAdmin(() -> policies.confirmScope(policyId, scope.getId(), report.getId()));
+        execute();
+        assertThat(jobRuns.findById(formal).getStatus()).isEqualTo("SUCCEEDED");
+        tenant("tenant-init", () -> {
+            assertThat(identityRows.query(Criteria.of(), new PageRequest(0, 10)))
+                    .extracting(binding -> binding.getExternalUserId())
+                    .containsExactlyInAnyOrder("selected-0", "new-active");
+            assertThat(accountRows.query(Criteria.of(), new PageRequest(0, 10))).hasSize(2);
+            return null;
+        });
+    }
+
+    @Test
     void importedPartialSyncRevokesOnlyExistingBindingsWithConfirmedInactiveStatus() {
         initializeImportedDirectory(4);
         var initialized = initializeAsAdmin(() -> policies.initializationState("tenant-init", provider.getId()));
@@ -2318,6 +2394,10 @@ class DirectorySyncIT {
         assertThat(pending.scopeId()).isNotBlank();
         assertThat(pending.jobId()).isNull();
         assertThat(pending.completedJobId()).isEqualTo(initialized.completedJobId()).isNotBlank();
+        assertThatThrownBy(() -> initializeAsAdmin(
+                () -> policies.stageImportedInitialization("tenant-init", request, "outdated-scope")))
+                .isInstanceOf(net.ximatai.muyun.spring.ability.OptimisticLockException.class);
+        assertThat(policyRows.findById(initialized.policyId()).getPendingSyncScopeId()).isEqualTo(pending.scopeId());
         var sessions = importedSessions();
         liveInitializationFixture = initializationFixture(1, 0, "a", List.of());
         global(() -> {

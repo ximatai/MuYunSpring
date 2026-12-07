@@ -2,6 +2,7 @@ package net.ximatai.muyun.spring.iam.federation;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Read-only vendor boundary. Pages are stable and departments are returned parent before child. */
@@ -22,6 +23,10 @@ public interface ExternalDirectoryProtocol {
     }
 
     Department department(IdentityProviderDescriptor provider, String id);
+    /** Direct children visible to the application. A null parent requests the discovery entry point. */
+    default Optional<List<Department>> discoveryChildren(IdentityProviderDescriptor provider, String parentId) {
+        return Optional.empty();
+    }
     /** Includes the requested root (also available through department), then its descendants parent-first. */
     Page<Department> departments(IdentityProviderDescriptor provider, String rootId, String cursor, int limit);
     /** Each item observes membership in the requested department; main/all departments are optional. */

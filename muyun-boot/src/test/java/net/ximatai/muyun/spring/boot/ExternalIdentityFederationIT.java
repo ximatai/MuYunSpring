@@ -1296,9 +1296,20 @@ class ExternalIdentityFederationIT {
         String departmentId = jdbcTemplate.queryForObject("select id from iam_department where title='Import team'", String.class);
         var staging = Map.<String, Object>of("providerId", providerId, "departmentId", "pilot", "positionId", positionId,
                 "roleId", roleId, "receivingDepartments", Map.of(nestedOrganization, receivingId));
-        String policyId = directoryJobReceipt(path + "/stage-imported", staging, token, MediaType.TEXT_PLAIN, TENANT);
+        String startPreview = path + "/stage-imported?expectedScopeId=&startPreview=true";
+        String previewJob = directoryJobReceipt(startPreview, staging, token, MediaType.TEXT_PLAIN, TENANT);
+        var staged = initializationExchange(HttpMethod.POST, path + "/state", source, token).getBody();
+        String policyId = staged.path("policyId").asText();
+        String scopeId = staged.path("scopeId").asText();
+        assertThat(staged.path("previewJobId").asText()).isEqualTo(previewJob);
         String policyPath = "/iam.tenant_identity_policy/" + policyId;
-        String previewJob = directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
+        assertThat(initializationExchange(HttpMethod.POST, startPreview, staging, token).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(initializationExchange(HttpMethod.POST, policyPath + "/preview?expectedScopeId=stale", Map.of(), token)
+                .getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        var unchanged = initializationExchange(HttpMethod.POST, path + "/state", source, token).getBody();
+        assertThat(unchanged.path("scopeId").asText()).isEqualTo(scopeId);
+        assertThat(unchanged.path("previewJobId").asText()).isEqualTo(previewJob);
         assertCanOpenDirectoryJob(previewJob, token);
         var report = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
         assertThat(report.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(44);
@@ -1493,7 +1504,20 @@ class ExternalIdentityFederationIT {
         String policyId = directoryJobReceipt(path + "/stage", selected, systemToken, MediaType.TEXT_PLAIN, TENANT);
         String policyPath = "/iam.tenant_identity_policy/" + policyId;
         String previewJob = directoryJobReceipt(policyPath + "/preview", Map.of(), systemToken, MediaType.TEXT_PLAIN, TENANT);
+        String actionsPath = "/platform.job_run/actions/" + previewJob;
+        var queuedActions = exchange(HttpMethod.GET, actionsPath, null, systemToken);
+        assertThat(queuedActions.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var queuedByCode = new java.util.LinkedHashMap<String, Boolean>();
+        queuedActions.getBody().path("actions").forEach(action ->
+                queuedByCode.put(action.path("actionCode").asText(), action.path("available").asBoolean()));
+        assertThat(queuedByCode).containsEntry("cancel", true).containsEntry("retry", false);
         assertCanOpenDirectoryJob(previewJob, systemToken);
+        var finishedActions = exchange(HttpMethod.GET, actionsPath, null, systemToken);
+        assertThat(finishedActions.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var finishedByCode = new java.util.LinkedHashMap<String, Boolean>();
+        finishedActions.getBody().path("actions").forEach(action ->
+                finishedByCode.put(action.path("actionCode").asText(), action.path("available").asBoolean()));
+        assertThat(finishedByCode).containsEntry("cancel", false).containsEntry("retry", false);
         var preview = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), systemToken);
         assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(preview.getBody().path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(1);

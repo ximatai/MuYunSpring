@@ -86,6 +86,29 @@ public class DirectoryOrganizationImportService {
     public record Browse(List<DirectorySyncConfiguration.InitializationOption> roots,
                          List<ExternalDirectoryProtocol.Department> nodes) {}
 
+    public record Discovery(boolean available, List<ExternalDirectoryProtocol.Department> nodes, List<String> approvedRoots) {}
+
+    public Discovery discover(String tenant, Source source) {
+        if (source == null || source.providerId() == null || source.providerId().isBlank())
+            throw new IllegalArgumentException("A directory source is required");
+        String parent = source.rootId();
+        if (parent != null && (parent.isBlank() || parent.length() > 128))
+            throw new IllegalArgumentException("Invalid directory parent code");
+        return policies.inInitializationTenant(tenant, () -> {
+            var provider = directory.initializationProvider(source.providerId());
+            var grant = grant(tenant, provider.id());
+            var nodes = directory.protocol(provider).discoveryChildren(provider, parent);
+            var approvedRoots = directory.initializationRootIds(grant, provider);
+            return transactions.execute(status -> {
+                directory.lock(tenant, provider.id());
+                if (!Objects.equals(grant, grant(tenant, provider.id())))
+                    throw new PlatformAccessDeniedException("Organization discovery permissions changed");
+                checkAuthority(() -> providers.requireDirectoryProviderAuthority(provider));
+                return new Discovery(nodes.isPresent(), nodes.orElseGet(List::of), approvedRoots);
+            });
+        });
+    }
+
     public Browse browse(String tenant, Source source) {
         if (source == null || source.providerId() == null || source.providerId().isBlank())
             throw new IllegalArgumentException("A directory source is required");

@@ -14,6 +14,7 @@ import { employeeModulePageEnhancement } from './employeeModulePageEnhancement';
 import { userModulePageEnhancement } from './userModulePageEnhancement';
 import { scheduledActionPlanPageEnhancement } from './scheduledActionPlanPageEnhancement';
 import { roleModulePageEnhancement } from './roleModulePageEnhancement';
+import { jobRunPageEnhancement } from './jobRunPageEnhancement';
 import {
   tenantIdentityPolicyPageEnhancement,
   joinApplicationPageEnhancement,
@@ -38,6 +39,7 @@ configureModulePageEnhancementContributions('platform-admin-runtime', [
   tenantCurrencySettingPageEnhancement,
   roleModulePageEnhancement,
   scheduledActionPlanPageEnhancement,
+  jobRunPageEnhancement,
   tenantIdentityPolicyPageEnhancement,
   joinApplicationPageEnhancement,
   directorySyncRunPageEnhancement,

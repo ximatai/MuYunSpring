@@ -29,6 +29,8 @@ public class DirectorySyncScope extends StandardEntity {
     private String initializationGrant;
     @Column(name = "initialization_job_id", type = ColumnType.VARCHAR, length = 32, comment = "Confirmed initialization job")
     private String initializationJobId;
+    @Column(name = "initialization_preview_job_id", type = ColumnType.VARCHAR, length = 32, comment = "Latest initialization preview job")
+    private String initializationPreviewJobId;
     @Column(name = "role_id", type = ColumnType.VARCHAR, length = 32, comment = "roleId")
     private String roleId;
     @Column(name = "imported_placements", type = ColumnType.TEXT, comment = "Reviewed local targets for imported organization personnel")

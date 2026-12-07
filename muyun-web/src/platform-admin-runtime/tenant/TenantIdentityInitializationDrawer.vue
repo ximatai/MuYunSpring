@@ -14,7 +14,12 @@ import {
 import { UiButton, UiInput, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { useCurrentUserContext } from '../currentUserContext';
 
-const props = defineProps<{ context: ModulePageDrawerContext; openPage: (page: PageDescriptor) => void }>();
+const props = defineProps<{
+  context: ModulePageDrawerContext;
+  openPage: (page: PageDescriptor) => void;
+  initialProviderId?: string;
+  initialDepartmentId?: string;
+}>();
 const { t } = useLanguageContext();
 const currentUser = useCurrentUserContext();
 type Option = { id: string; title: string };
@@ -309,6 +314,12 @@ onMounted(
       if (active) {
         providers.value = options;
         loaded.value = true;
+        const initial = props.initialProviderId;
+        if (initial && options.some(({ id }) => id === initial)) {
+          providerId.value = initial;
+          departmentId.value = props.initialDepartmentId ?? '';
+          await loadSource();
+        }
       }
     }),
 );
@@ -357,7 +368,7 @@ watchEffect(() => {
         id="initialization-provider"
         :value="providerId || undefined"
         :options="optionValues(providers)"
-        :disabled="busy"
+        :disabled="busy || Boolean(initialProviderId)"
         @update:value="selectSource"
       />
       <p v-if="loaded && !providers.length">
@@ -399,7 +410,7 @@ watchEffect(() => {
           id="initialization-department"
           :value="departmentId || undefined"
           :options="optionValues(state!.departments)"
-          :disabled="busy || !state!.departments.length"
+          :disabled="busy || !state!.departments.length || Boolean(initialDepartmentId)"
           @update:value="departmentId = typeof $event === 'string' ? $event : ''"
         />
         <p v-if="!state!.departments.length">
@@ -410,10 +421,10 @@ watchEffect(() => {
             )
           }}
         </p>
-        <UiButton v-if="!approving" :disabled="busy" @click="approving = true">
+        <UiButton v-if="!initialProviderId && !approving" :disabled="busy" @click="approving = true">
           {{ t('platform.federation.initialization-approve-root', '授权部门子树') }}
         </UiButton>
-        <div v-else class="approval">
+        <div v-else-if="approving" class="approval">
           <label for="initialization-root-code">{{
             t('platform.federation.initialization-root-code', '已核实的外部部门编码')
           }}</label>
