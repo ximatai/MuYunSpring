@@ -452,7 +452,9 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     formalStatus = 'FAILED';
     await page.getByRole('button', { name: '刷新状态' }).click();
     await expect.element(page.getByRole('button', { name: '修改开户配置' })).toBeVisible();
-    await expect.element(page.getByText('本次开户未完成。请修改或复核开户配置，再生成新预览后确认。')).toBeVisible();
+    await expect
+      .element(page.getByText('本次开户未完成。请修改或复核开户配置，再生成新预览后确认。'))
+      .toBeVisible();
 
     resumingFormal = false;
     completed = true;
