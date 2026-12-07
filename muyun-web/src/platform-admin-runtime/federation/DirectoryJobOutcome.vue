@@ -3,7 +3,7 @@ import { computed, useId } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { directoryJobStatus, jsonObject, statistic } from './federationPresentation';
 
-const props = defineProps<{ record: Record<string, unknown> }>();
+const props = defineProps<{ record: Record<string, unknown>; purpose?: 'sync' }>();
 const { t, languageTag } = useLanguageContext();
 const diagnosticHeading = useId();
 const stats = computed(() => jsonObject(props.record.statisticsJson));
@@ -32,7 +32,13 @@ function amount(key: string, pages = false) {
 <template>
   <article class="directory-job">
     <header>
-      <h2>{{ t('platform.directory-job.outcome', '开户结果') }}</h2>
+      <h2>
+        {{
+          purpose === 'sync'
+            ? t('platform.directory-job.sync-outcome', '同步结果')
+            : t('platform.directory-job.outcome', '开户结果')
+        }}
+      </h2>
       <span class="status" :data-state="record.status">{{ directoryJobStatus(t, record.status) }}</span>
     </header>
     <dl class="metrics">
@@ -50,7 +56,7 @@ function amount(key: string, pages = false) {
         </div>
       </dl>
     </section>
-    <details>
+    <details v-if="$slots.default">
       <summary>{{ t('platform.directory-job.details', '运行详情') }}</summary>
       <div class="technical"><slot /></div>
     </details>

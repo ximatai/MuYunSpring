@@ -23,6 +23,7 @@ import net.ximatai.muyun.spring.iam.federation.DirectoryOrganizationImportServic
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import java.util.Map;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -52,6 +53,20 @@ public class TenantIdentityPolicyWebController
         return organizationImport.verifyRoot(tenantId, source);
     }
 
+    @PostMapping("/initialization/{tenantId}/organization-browse")
+    @CustomActionEndpoint(value = "browseOrganizationSources", title = "Browse permitted organization branches", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Browse browseOrganizationSources(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Source source) {
+        return organizationImport.browse(tenantId, source);
+    }
+
+    @PostMapping("/initialization/{tenantId}/organization-discovery")
+    @CustomActionEndpoint(value = "discoverOrganizationSources", title = "Browse the external application directory", level = PlatformActionLevel.LIST)
+    public DirectoryOrganizationImportService.Discovery discoverOrganizationSources(@PathVariable String tenantId,
+            @RequestBody DirectoryOrganizationImportService.Source source) {
+        return organizationImport.discover(tenantId, source);
+    }
+
     @PostMapping("/initialization/{tenantId}/organization-tree")
     @CustomActionEndpoint(value = "readOrganizationImportTree", title = "Read approved organization tree", level = PlatformActionLevel.LIST)
     public DirectoryOrganizationImportService.Tree readOrganizationImportTree(@PathVariable String tenantId,
@@ -68,19 +83,21 @@ public class TenantIdentityPolicyWebController
 
     public record OrganizationImportConfirmation(DirectoryOrganizationImportService.Selection selection, String fingerprint) {}
 
-    public record ImportedSource(String providerId, String rootId) {}
+    public record ImportedSource(String providerId, String rootId, java.util.List<String> additionalRootIds) {}
 
     @PostMapping("/initialization/{tenantId}/imported-options")
     @CustomActionEndpoint(value = "importedInitializationOptions", title = "Imported personnel placement options", level = PlatformActionLevel.LIST)
     public Object importedInitializationOptions(@PathVariable String tenantId, @RequestBody ImportedSource request) {
-        return service().importedInitializationOptions(tenantId, request.providerId(), request.rootId());
+        return service().importedInitializationOptions(tenantId, request.providerId(), request.rootId(), request.additionalRootIds());
     }
 
     @PostMapping("/initialization/{tenantId}/stage-imported")
     @CustomActionEndpoint(value = "stageImportedInitialization", title = "Stage imported personnel initialization", level = PlatformActionLevel.LIST)
     public String stageImportedInitialization(@PathVariable String tenantId,
+            @RequestParam(name = "expectedScopeId", required = false) String expectedScopeId,
+            @RequestParam(name = "startPreview", defaultValue = "false") boolean startPreview,
             @RequestBody TenantIdentityPolicyService.ImportedInitializationRequest request) {
-        return service().stageImportedInitialization(tenantId, request);
+        return service().stageImportedInitialization(tenantId, request, expectedScopeId, startPreview);
     }
 
     @PostMapping("/initialization/{tenantId}/imported-people")
@@ -102,8 +119,9 @@ public class TenantIdentityPolicyWebController
             value = "preview",
             title = "预览通讯录",
             level = PlatformActionLevel.RECORD)
-    public String preview(@PathVariable String id) {
-        return webScope(() -> service().synchronize(id, true));
+    public String preview(@PathVariable String id,
+            @RequestParam(name = "expectedScopeId", required = false) String expectedScopeId) {
+        return webScope(() -> service().synchronize(id, true, expectedScopeId));
     }
 
     @GetMapping("/{id}/imported-settings")

@@ -30,6 +30,7 @@ import {
   TreeRecordExplorer,
   providePageLayout,
   UiModal,
+  UiTagList,
 } from '@muyun/platform-components';
 
 import ModulePageBusinessState from './ModulePageBusinessState.vue';
@@ -71,6 +72,7 @@ export default defineComponent({
     RecordQueryListPanel,
     RecycleBinModeButton,
     RecordStatusSwitch,
+    UiTagList,
     StaticManagementLayout,
     TreeRecordExplorer,
     UiModal,
@@ -97,6 +99,26 @@ export default defineComponent({
   emits: ['retry'],
   setup(props, { emit }) {
     const language = useLanguageContext();
+    const drawerStatusTags = computed(() => {
+      const {
+        selectedRecord,
+        pageEnhancement,
+        detailLoading,
+        detailLoadFailed,
+        editorMode,
+        recycleBinDetailActive,
+      } = props.session;
+      if (
+        !selectedRecord ||
+        detailLoading ||
+        detailLoadFailed ||
+        editorMode !== 'view' ||
+        recycleBinDetailActive
+      )
+        return [];
+      const status = pageEnhancement?.detail?.drawerStatus?.(selectedRecord, language);
+      return status ? [{ key: 'record-status', label: status.label, color: status.tone }] : [];
+    });
     watch(
       () => props.session,
       (next, previous) => {
@@ -169,6 +191,7 @@ export default defineComponent({
       retryBusinessSession: () => emit('retry'),
       ...sessionViewBindings(() => props.session),
       language,
+      drawerStatusTags,
       handleFlatManagementLoaded: (records: CrudRecordListBase[]) =>
         props.session.handleFlatManagementLoaded(records as QueryListRecord[]),
       openFlatManagementRecord: (record: CrudRecordListBase) =>
@@ -1470,8 +1493,9 @@ export default defineComponent({
           />
         </template>
         <template #status>
+          <UiTagList v-if="drawerStatusTags.length" :items="drawerStatusTags" />
           <RecordStatusSwitch
-            v-if="
+            v-else-if="
               showStatusSwitch &&
               !recycleBinDetailActive &&
               !enhancementDetailDrawer &&

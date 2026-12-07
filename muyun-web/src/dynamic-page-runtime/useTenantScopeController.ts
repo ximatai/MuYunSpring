@@ -10,6 +10,7 @@ export function useTenantScopeController(
   http: MaybeRefOrGetter<HttpClient>,
   recordOnly: boolean,
   blocked: Ref<boolean>,
+  initialTenantId?: string,
 ) {
   const currentUser = useCurrentUserContext();
   // The business response confirms the module policy, including after a retry or preview reload.
@@ -20,6 +21,7 @@ export function useTenantScopeController(
       http,
       blocked,
       preferenceKey: initialContext.moduleAlias,
+      initialTenantId,
     },
     () =>
       !recordOnly && (businessRequired.value ?? initialContext.runtime.snapshot()?.tenantRequired) === true,

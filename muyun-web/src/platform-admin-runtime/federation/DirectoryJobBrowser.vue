@@ -6,7 +6,7 @@ import { RecordDetailFields, ReferenceRecordDetailBrowser } from '@muyun/platfor
 import { UiButton } from '@muyun/vue-ui-antdv';
 import DirectoryJobOutcome from './DirectoryJobOutcome.vue';
 
-defineProps<{ http: HttpClient; showRecordFields?: boolean }>();
+defineProps<{ http: HttpClient; showRecordFields?: boolean; purpose?: 'sync' }>();
 const { t } = useLanguageContext();
 const moduleAlias = 'platform.job_run';
 const detailed = ref<InstanceType<typeof ModuleReferenceRecordDetailBrowser>>();
@@ -37,7 +37,7 @@ defineExpose({ openSummary, openDetail, dispose });
   <ModuleReferenceRecordDetailBrowser ref="detailed" :http="http" />
   <ReferenceRecordDetailBrowser ref="summary" :http="http">
     <template #detail="{ record, context }">
-      <DirectoryJobOutcome :record="record">
+      <DirectoryJobOutcome :record="record" :purpose="purpose">
         <RecordDetailFields
           v-if="showRecordFields && summary"
           :record="record"

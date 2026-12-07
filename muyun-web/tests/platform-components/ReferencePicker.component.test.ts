@@ -377,7 +377,8 @@ it('ignores a stale tree after a dependency reload starts a replacement tree req
 
   stale.resolve([{ record: { id: 'stale-department', title: '旧部门' } }]);
   await flushPromises();
-  expect(wrapper.findComponent({ name: 'UiTree' }).props('nodes')).toEqual([]);
+  expect(wrapper.findComponent({ name: 'UiTree' }).exists()).toBe(false);
+  expect(wrapper.get('[role=status]').text()).toBeTruthy();
 
   replacement.resolve([{ record: { id: 'current-department', title: '新部门' } }]);
   await flushPromises();
@@ -719,7 +720,8 @@ it('clears a prior page before a failed scoped search so stale candidates cannot
   expect(wrapper.findComponent({ name: 'UiDataTable' }).props('rows')).toHaveLength(1);
   wrapper.findComponent({ name: 'UiSearchInput' }).vm.$emit('search', 'second');
   await flushPromises();
-  expect(wrapper.findComponent({ name: 'UiDataTable' }).props('rows')).toEqual([]);
+  expect(wrapper.findComponent({ name: 'UiDataTable' }).exists()).toBe(false);
+  expect(wrapper.find('.reference-picker-error').exists()).toBe(true);
   expect((wrapper.vm as unknown as { canCommit: () => boolean }).canCommit()).toBe(false);
   expect(wrapper.emitted('update:value')).toBeUndefined();
 });

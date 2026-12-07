@@ -11,6 +11,7 @@ import net.ximatai.muyun.spring.iam.organization.Organization;
 import net.ximatai.muyun.spring.iam.organization.OrganizationService;
 import net.ximatai.muyun.spring.platform.job.JobFailure;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
@@ -32,7 +33,8 @@ public class DirectoryOrganizationImportService {
     public enum Action { CREATE, REUSE, CONFLICT }
 
     public record Source(String providerId, String rootId) {}
-    public record Tree(List<ExternalDirectoryProtocol.Department> nodes) {}
+    public record Mapping(Kind kind, String targetTitle, String organizationId) {}
+    public record Tree(List<ExternalDirectoryProtocol.Department> nodes, Map<String, Mapping> mappings) {}
     public record Node(String id, Kind kind, String title, String organizationId) {}
     public record Selection(String providerId, String rootId, List<Node> nodes) {}
     public record Row(String id, String parentId, Kind kind, String title, Action action,
@@ -51,6 +53,9 @@ public class DirectoryOrganizationImportService {
     private final DirectoryOrganizationImportMappingDao mappings;
     private final DirectoryDepartmentMappingDao syncMappings;
     private final TransactionTemplate transactions;
+    // Explicit discovery entry points are scoped independently of tenant import and sync grants.
+    @Value("${muyun.iam.federation.organization-browse-roots:}")
+    private String browseRoots = "";
 
     public DirectoryOrganizationImportService(TenantIdentityPolicyService policies, DirectorySyncConfiguration directory,
             IdentityProviderService providers, OrganizationService organizations, DepartmentService departments,
@@ -78,11 +83,93 @@ public class DirectoryOrganizationImportService {
         });
     }
 
+    public record Browse(List<DirectorySyncConfiguration.InitializationOption> roots,
+                         List<ExternalDirectoryProtocol.Department> nodes) {}
+
+    public record Discovery(boolean available, List<ExternalDirectoryProtocol.Department> nodes, List<String> approvedRoots) {}
+
+    public Discovery discover(String tenant, Source source) {
+        if (source == null || source.providerId() == null || source.providerId().isBlank())
+            throw new IllegalArgumentException("A directory source is required");
+        String parent = source.rootId();
+        if (parent != null && (parent.isBlank() || parent.length() > 128))
+            throw new IllegalArgumentException("Invalid directory parent code");
+        return policies.inInitializationTenant(tenant, () -> {
+            var provider = directory.initializationProvider(source.providerId());
+            var grant = grant(tenant, provider.id());
+            var nodes = directory.protocol(provider).discoveryChildren(provider, parent);
+            var approvedRoots = directory.initializationRootIds(grant, provider);
+            return transactions.execute(status -> {
+                directory.lock(tenant, provider.id());
+                if (!Objects.equals(grant, grant(tenant, provider.id())))
+                    throw new PlatformAccessDeniedException("Organization discovery permissions changed");
+                checkAuthority(() -> providers.requireDirectoryProviderAuthority(provider));
+                return new Discovery(nodes.isPresent(), nodes.orElseGet(List::of), approvedRoots);
+            });
+        });
+    }
+
+    public Browse browse(String tenant, Source source) {
+        if (source == null || source.providerId() == null || source.providerId().isBlank())
+            throw new IllegalArgumentException("A directory source is required");
+        return policies.inInitializationTenant(tenant, () -> {
+            var provider = directory.initializationProvider(source.providerId());
+            var protocol = directory.protocol(provider);
+            var grant = grant(tenant, provider.id());
+            var roots = new LinkedHashMap<String, DirectorySyncConfiguration.InitializationOption>();
+            for (var root : directory.initializationDepartments(grant, provider)) roots.put(root.id(), root);
+            String prefix = tenant + "/" + provider.id() + "/";
+            for (String id : java.util.Arrays.stream(browseRoots.split(",")).map(String::trim)
+                    .filter(entry -> entry.startsWith(prefix)).map(entry -> entry.substring(prefix.length()))
+                    .filter(id -> !id.isBlank()).distinct().limit(20).toList()) {
+                if (!roots.containsKey(id)) {
+                    var department = protocol.department(provider, id);
+                    roots.put(id, new DirectorySyncConfiguration.InitializationOption(id, department.title()));
+                }
+            }
+            String root = source.rootId();
+            if (root != null && !roots.containsKey(root))
+                throw new PlatformAccessDeniedException("Directory browse root is not available");
+            var nodes = root == null ? List.<ExternalDirectoryProtocol.Department>of()
+                    : directory.readImportTree(provider, root, MAX_NODES);
+            return transactions.execute(status -> {
+                directory.lock(tenant, provider.id());
+                if (!Objects.equals(grant, grant(tenant, provider.id())))
+                    throw new PlatformAccessDeniedException("Organization discovery permissions changed");
+                checkAuthority(() -> providers.requireDirectoryProviderAuthority(provider));
+                return new Browse(List.copyOf(roots.values()), nodes);
+            });
+        });
+    }
+
     public Tree tree(String tenant, Source source) {
         return policies.inInitializationTenant(tenant, () -> {
             Scope scope = observe(tenant, source);
-            return inScope(tenant, scope, () -> new Tree(scope.tree()));
+            return inScope(tenant, scope, () -> new Tree(scope.tree(), existingMappings(tenant, scope)));
         });
+    }
+
+    private Map<String, Mapping> existingMappings(String tenant, Scope scope) {
+        var ids = scope.tree().stream().map(ExternalDirectoryProtocol.Department::id).toList();
+        var records = mappings.query(Criteria.of().eq("tenantId", tenant)
+                .eq("providerId", scope.provider().id()).in("externalDepartmentId", ids),
+                new PageRequest(0, MAX_NODES));
+        Map<String, Mapping> result = new LinkedHashMap<>();
+        for (var record : records) {
+            String id = record.getTargetId();
+            if (Kind.ORGANIZATION.name().equals(record.getTargetType())) {
+                var organization = organizations.selectActiveRaw(id);
+                boolean valid = organization != null && tenant.equals(organization.getTenantId());
+                result.put(record.getExternalDepartmentId(),
+                        new Mapping(Kind.ORGANIZATION, valid ? organization.getTitle() : null, valid ? id : null));
+            } else if (Kind.DEPARTMENT.name().equals(record.getTargetType())) {
+                var department = departments.selectActiveRaw(id);
+                boolean valid = department != null && tenant.equals(department.getTenantId());
+                result.put(record.getExternalDepartmentId(), new Mapping(Kind.DEPARTMENT,
+                        valid ? department.getTitle() : null, valid ? department.getOrganizationId() : null));
+            }
+        }
+        return result;
     }
 
     public Preview preview(String tenant, Selection selection) {

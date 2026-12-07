@@ -109,4 +109,12 @@ public class JobRun extends StandardEntity {
 
     @Column(name = "trace_id", type = ColumnType.VARCHAR, length = 64, comment = "traceId", nullable = false)
     private String traceId;
+
+    boolean canCancel() {
+        return JobStore.OPEN.contains(status) && !Boolean.TRUE.equals(cancelRequested);
+    }
+
+    boolean canRetry(JobDefinition definition) {
+        return "FAILED".equals(status) && definition != null && definition.manualRetry();
+    }
 }

@@ -26,6 +26,7 @@ const controlSessionKey = computed(() =>
   JSON.stringify({
     moduleAlias: props.descriptor.target.moduleAlias,
     menuId: props.descriptor.menuId,
+    tenantScopeId: props.descriptor.params?.tenantScopeId,
     pageMode: props.descriptor.target.pageMode,
     recordOnly: props.recordOnly
       ? {

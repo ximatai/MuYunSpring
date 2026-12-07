@@ -279,7 +279,7 @@ public final class JobService {
         var requested = store.runs.findById(id); requireFound(requested); requireAdministrator(requested.getTenantId());
         system(() -> tx(() -> {
             var row = store.run(id); requireFound(row);
-            if (JobStore.OPEN.contains(row.getStatus())) {
+            if (row.canCancel()) {
                 row.setCancelRequested(true);
                 if (!"RUNNING".equals(row.getStatus())) finish(row, "CANCELLED", "CANCELLED", null);
                 else store.save(row);
@@ -294,7 +294,11 @@ public final class JobService {
         return system(() -> tx(() -> {
             var original = store.run(id); requireFound(original);
             var type = registry.definition(original.getJobType());
-            if (!type.manualRetry() || !"FAILED".equals(original.getStatus())) throw new IllegalStateException("Run cannot be retried");
+            if (!original.canRetry(type)) throw new IllegalStateException("Run cannot be retried");
+            var handler = registry.handler(original.getJobType());
+            var input = parameters(original.getParametersJson());
+            var blocked = handler.manualRetryBlock(input, original.getId());
+            if (blocked.isPresent()) throw new JobFailure(blocked.get(), false);
             if (original.getDeduplicationKey() != null) {
                 store.partition(original.getDeduplicationKey());
                 var existing = store.open("deduplicationKey", original.getDeduplicationKey());
@@ -305,7 +309,7 @@ public final class JobService {
                     return row;
                 }
             }
-            var run = newRun(type, original.getTenantId(), encodeParameters(registry.handler(original.getJobType()).retryParameters(parameters(original.getParametersJson()), original.getId())), original.getMutexKey(), "MANUAL", actor);
+            var run = newRun(type, original.getTenantId(), encodeParameters(handler.retryParameters(input, original.getId())), original.getMutexKey(), "MANUAL", actor);
             run.setPlanId(original.getPlanId()); run.setPlanRevision(original.getPlanRevision());
             run.setIdentityMode(original.getIdentityMode()); run.setDeduplicationKey(original.getDeduplicationKey());
             store.insert(run); recentStatus(run, "PENDING"); signal(run.getChannel()); return run;

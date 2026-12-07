@@ -192,6 +192,13 @@ public class DirectorySyncConfiguration {
         return List.copyOf(options);
     }
 
+    List<String> initializationRootIds(String encoded, IdentityProviderDescriptor provider) {
+        if (encoded == null) return List.of();
+        var grant = DirectorySyncStore.decode(encoded, InitializationGrant.class);
+        if (!Objects.equals(grant.authority(), provider.authorityFingerprint())) return List.of();
+        return grant.roots().stream().map(GrantedRoot::id).toList();
+    }
+
     String requireGrantedRoot(String encoded, IdentityProviderDescriptor provider, String rootId) {
         if (encoded == null) throw new PlatformAccessDeniedException("No approved directory roots");
         var grant = DirectorySyncStore.decode(encoded, InitializationGrant.class);
@@ -300,8 +307,13 @@ public class DirectorySyncConfiguration {
                 .map(row -> new InitializationOption(row.getId(), row.getTitle())).toList(), result.getTotal());
     }
 
+    DirectorySyncScope pendingScope(TenantIdentityPolicy policy) {
+        var id = policy.getPendingSyncScopeId();
+        return id == null ? null : store.scopes.findById(id);
+    }
+
     DirectorySyncScope pendingInitialization(TenantIdentityPolicy policy) {
-        var scope = policy.getPendingSyncScopeId() == null ? null : store.scopes.findById(policy.getPendingSyncScopeId());
+        var scope = pendingScope(policy);
         return isInitializing(scope) ? scope : null;
     }
 
@@ -351,6 +363,7 @@ public class DirectorySyncConfiguration {
                 select id from platform_job_run where tenant_id=? and job_type=? and deleted=false
                   and parameters_json::jsonb ->> 'policyId' = ?
                   and parameters_json::jsonb ->> 'mode' = 'SYNC'
+                  and (parameters_json::jsonb ->> 'initializationPreviewId') is null
                 order by created_at desc, id desc limit 1
                 """, policy.getTenantId(), DirectorySyncJob.TYPE, policy.getId());
         var job = recent.isEmpty() ? null : jobRuns.findById((String) recent.getFirst().get("id"));
@@ -382,10 +395,10 @@ public class DirectorySyncConfiguration {
     }
 
     void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId) {
-        stageInitialization(policy, root, positionId, roleId, null);
+        stageInitialization(policy, List.of(root), positionId, roleId, null);
     }
 
-    void stageInitialization(TenantIdentityPolicy policy, Root root, String positionId, String roleId,
+    void stageInitialization(TenantIdentityPolicy policy, List<Root> roots, String positionId, String roleId,
             List<DirectoryImportedPlacements.Target> placements) {
         var old = pendingInitialization(policy);
         if (initializationInProgress(old))
@@ -394,7 +407,7 @@ public class DirectorySyncConfiguration {
         scope.setTenantId(policy.getTenantId());
         scope.setPolicyId(policy.getId());
         scope.setProviderId(policy.getProviderId());
-        scope.setRoots(DirectorySyncStore.encode(List.of(root)));
+        scope.setRoots(DirectorySyncStore.encode(roots));
         scope.setPositionId(positionId);
         scope.setRoleId(roleId);
         if (placements != null) scope.setImportedPlacements(DirectorySyncStore.encode(placements));
@@ -421,7 +434,7 @@ public class DirectorySyncConfiguration {
         DirectorySyncStore.save(store.scopes, scope);
     }
 
-    private static boolean isInitializing(DirectorySyncScope scope) {
+    static boolean isInitializing(DirectorySyncScope scope) {
         return scope != null && scope.getInitializationGrant() != null;
     }
 
@@ -472,7 +485,7 @@ public class DirectorySyncConfiguration {
             boolean changed = active == null || !matches(active, policy);
             policy.setPendingSyncScopeId(old == null ? null : old.getPendingSyncScopeId());
             if (changed) {
-                var pending = policy.getPendingSyncScopeId() == null ? null : store.scopes.findById(policy.getPendingSyncScopeId());
+                var pending = pendingScope(policy);
                 if (pending == null || !matches(pending, policy)) {
                     var scope = new DirectorySyncScope();
                     scope.setTenantId(policy.getTenantId());
@@ -604,9 +617,9 @@ public class DirectorySyncConfiguration {
         if (current == null) return false;
         var approved = DirectorySyncStore.decode(scope.getInitializationGrant(), InitializationGrant.class);
         var live = DirectorySyncStore.decode(current, InitializationGrant.class);
-        var root = roots(scope.getRoots()).getFirst().externalDepartmentId();
         return Objects.equals(approved.authority(), live.authority())
-                && approved.roots().stream().anyMatch(entry -> root.equals(entry.id()) && live.roots().contains(entry));
+                && roots(scope.getRoots()).stream().allMatch(root -> approved.roots().stream().anyMatch(
+                        entry -> root.externalDepartmentId().equals(entry.id()) && live.roots().contains(entry)));
     }
 
     /** Missing detection is safe only for the active, fully confirmed revision. */
@@ -615,7 +628,7 @@ public class DirectorySyncConfiguration {
         if (policy == null || !Boolean.TRUE.equals(policy.getEnabled())
                 || !Objects.equals(policy.getSyncScopeId(), scope.getId())) return false;
         if (policy.getPendingSyncScopeId() == null) return true;
-        // An imported revision keeps the observed population when it keeps the same granted directory.
+        // The active range remains authoritative while a revision retains every approved root.
         var pending = pendingInitialization(policy);
         return scope.getImportedPlacements() != null && pending != null && pending.getImportedPlacements() != null
                 && !Boolean.TRUE.equals(pending.getDeleted())
@@ -623,8 +636,7 @@ public class DirectorySyncConfiguration {
                 && Objects.equals(pending.getPolicyId(), scope.getPolicyId())
                 && Objects.equals(pending.getTenantId(), scope.getTenantId())
                 && Objects.equals(pending.getProviderId(), scope.getProviderId())
-                && roots(scope.getRoots()).getFirst().externalDepartmentId()
-                        .equals(roots(pending.getRoots()).getFirst().externalDepartmentId())
+                && roots(pending.getRoots()).containsAll(roots(scope.getRoots()))
                 && retainsImportedGrant(scope, policy.getInitializationGrant())
                 && retainsImportedGrant(pending, policy.getInitializationGrant());
     }
@@ -652,13 +664,10 @@ public class DirectorySyncConfiguration {
         DirectorySyncStore.save(store.scopes, scope);
     }
 
-    void startScopePreview(TenantIdentityPolicy policy) {
-        if (policy.getPendingSyncScopeId() == null) return;
-        var scope = store.scopes.findById(policy.getPendingSyncScopeId());
-        if (scope.getInitializationJobId() != null)
-            throw new IllegalArgumentException("Initialization has already been confirmed");
+    void recordScopePreview(DirectorySyncScope scope, String jobId) {
         scope.setImpactReport(null);
         scope.setReportRunId(null);
+        if (isInitializing(scope)) scope.setInitializationPreviewJobId(jobId);
         DirectorySyncStore.save(store.scopes, scope);
     }
 
@@ -795,6 +804,8 @@ public class DirectorySyncConfiguration {
 
     void completeInitialization(DirectorySyncScope scope) {
         var policy = storePolicy(scope);
+        scope.setActivatedAt(Instant.now());
+        DirectorySyncStore.save(store.scopes, scope);
         policy.setSyncRoots(scope.getRoots());
         policy.setSyncPositionId(scope.getPositionId());
         policy.setSyncRoleId(scope.getRoleId());

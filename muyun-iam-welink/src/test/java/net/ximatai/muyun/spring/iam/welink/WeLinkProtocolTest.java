@@ -185,7 +185,7 @@ class WeLinkProtocolTest {
                    "mobileNumber":"sensitive-mobile","userEmail":"alice@example.test","mainDeptCode":"b","deptCodes":["a","b"]},
                   {"userId":"bob","userNameCn":"Bob","userStatus":6,"deptCodes":"a,b"}]}
                 """) : original.apply(req);
-        var p = provider(Map.of("pageSize", "2", "departedStatuses", "6"));
+        var p = provider(Map.of("pageSize", "2", "disabledStatuses", "6"));
         var first = directory().departmentPeople(p, "a", null, 200);
         assertThat(first.nextCursor()).isEqualTo("2"); // WeLink 0 means more, including full pages.
         assertThat(first.items()).first().satisfies(person -> {
@@ -195,7 +195,7 @@ class WeLinkProtocolTest {
             assertThat(person.employeeNo()).isEqualTo("001");
             assertThat(person.mobile()).isEqualTo("sensitive-mobile");
         });
-        assertThat(first.items().get(1).status()).isEqualTo("departed");
+        assertThat(first.items().get(1).status()).isEqualTo("disabled");
         assertThat(directory().departmentPeople(provider(Map.of("pageSize", "2")), "a", null, 200).items().get(1).status()).isEqualTo("unknown");
         assertThat(directory().supportsPersonLookup(p)).isFalse();
         handler = req -> req.path().endsWith("/user/list") ? ok("{\"code\":0,\"hasMore\":1,\"data\":[{\"userId\":\"x\",\"userNameCn\":\"X\"}]}") : original.apply(req);

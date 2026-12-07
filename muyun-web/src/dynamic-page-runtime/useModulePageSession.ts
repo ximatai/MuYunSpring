@@ -1841,6 +1841,18 @@ export function useModulePageSession(
       (action) => action !== explorerRefreshAction.value && action !== explorerCreateAction.value,
     ),
   );
+  const availabilityOnlyDetailActions = computed(
+    () => pageEnhancement.value?.detail?.availabilityOnlyActions,
+  );
+  watch(
+    () => [availabilityOnlyDetailActions.value, editorMode.value, selectedRecord.value] as const,
+    ([actions, mode, record]) => {
+      if (!actions?.length || mode !== 'view' || record?.id == null) return;
+      const recordId = String(record.id);
+      context.invalidateRecordActions?.([recordId]);
+      void context.recordActions(recordId).catch(() => undefined);
+    },
+  );
   const placedDetailActions = computed<RecordActionItem[]>(() => placedActionsAt('DETAIL'));
   const placedFormActions = computed<RecordActionItem[]>(() => placedActionsAt('FORM'));
   const statusSwitchAction = computed(() => {
@@ -1870,17 +1882,25 @@ export function useModulePageSession(
       const recordId = selectedRecord.value?.id == null ? undefined : String(selectedRecord.value.id);
       const recordFingerprint =
         selectedRecord.value == null ? undefined : recordDraftFingerprint(selectedRecord.value);
-      return actions.map((action) => {
-        const placement = placedAction(action.key);
-        if (!action.key || placement?.statusMode !== 'INPUT_VALIDATION') return action;
-        return {
-          ...action,
-          loading: action.key === activeDetailActionKey.value,
-          iconName: inputValidationStatus.isRecordValidated(action.key, recordId, recordFingerprint)
-            ? ('check' as const)
-            : ('reload' as const),
-        };
-      });
+      const availability = recordId ? context.recordActionsSnapshot(recordId)?.actions : undefined;
+      return actions
+        .filter(
+          ({ actionCode }) =>
+            !actionCode ||
+            !availabilityOnlyDetailActions.value?.includes(actionCode) ||
+            availability?.some((entry) => entry.actionCode === actionCode && entry.available === true),
+        )
+        .map((action) => {
+          const placement = placedAction(action.key);
+          if (!action.key || placement?.statusMode !== 'INPUT_VALIDATION') return action;
+          return {
+            ...action,
+            loading: action.key === activeDetailActionKey.value,
+            iconName: inputValidationStatus.isRecordValidated(action.key, recordId, recordFingerprint)
+              ? ('check' as const)
+              : ('reload' as const),
+          };
+        });
     }
     if (anchor !== 'FORM') return actions;
     const draft = editingRecord.value;
@@ -5329,19 +5349,20 @@ export function useModulePageSession(
   }
 
   function modulePageActionStateContext(): ModulePageActionStateContext {
+    const actionContext = { module: context, currentUser: currentUser?.value };
     if (navigatorEntryPolicy.value.hidden) {
-      return { module: context };
+      return actionContext;
     }
     const primaryNavigator = navigatorLevels.value[0];
     return primaryNavigator
       ? {
-          module: context,
+          ...actionContext,
           scope: {
             moduleAlias: primaryNavigator.descriptor.sourceModuleAlias,
             record: selectedNavigatorRecords.value[primaryNavigator.descriptor.key],
           },
         }
-      : { module: context };
+      : actionContext;
   }
 
   function reloadModulePage() {

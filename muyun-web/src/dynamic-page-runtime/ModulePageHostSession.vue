@@ -89,6 +89,9 @@ const tenantController = useTenantScopeController(
   controlHttp,
   Boolean(props.recordOnly),
   blocked,
+  typeof props.descriptor.params?.tenantScopeId === 'string'
+    ? props.descriptor.params.tenantScopeId
+    : undefined,
 );
 const tenantScope = tenantController.selected;
 const inheritedAssistantScope = inject(assistantBusinessScopeKey, undefined);

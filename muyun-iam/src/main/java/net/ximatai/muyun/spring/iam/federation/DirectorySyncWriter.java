@@ -391,6 +391,8 @@ final class DirectorySyncWriter {
             binding.setSourceStatus(person.status());
             binding.setSourceCheckedAt(Instant.now());
             binding.setLastSyncRunId(runId);
+            if (reviewed != null && scope.getImportedPlacements() != null)
+                binding.setDirectoryActivationScopeId(scope.getId());
             identities.insert(binding);
         } else {
             var accountLink = employeeAccounts.accountOfUser(binding.getUserId());
@@ -419,6 +421,10 @@ final class DirectorySyncWriter {
             binding.setSourceStatus(person.status());
             binding.setSourceCheckedAt(Instant.now());
             binding.setLastSyncRunId(runId);
+            if (binding.getDirectoryActivationScopeId() != null
+                    && (reviewed == null || awaitingDirectoryActivation(binding))) {
+                binding.setDirectoryActivationScopeId(reviewed == null ? null : scope.getId());
+            }
             identities.update(binding);
         }
         if (!"active".equals(person.status())) {
@@ -511,6 +517,14 @@ final class DirectorySyncWriter {
                 new PageRequest(0, 1)).isEmpty();
     }
 
+    private boolean awaitingDirectoryActivation(ExternalIdentity binding) {
+        if (binding.getDirectoryActivationScopeId() == null) return false;
+        var proposal = store.scopes.findById(binding.getDirectoryActivationScopeId());
+        return proposal == null || proposal.getActivatedAt() == null
+                || !Objects.equals(binding.getTenantId(), proposal.getTenantId())
+                || !Objects.equals(binding.getProviderId(), proposal.getProviderId());
+    }
+
     /** One stable keyset page per fenced transaction. The cursor commits with source retirement. */
     void finalizeMissing(DirectorySyncRun run, DirectorySyncScope scope, DirectorySyncJob.Cursor cursor) {
         var query = Criteria.of().eq("providerId", scope.getProviderId())
@@ -528,7 +542,7 @@ final class DirectorySyncWriter {
         }
         if (store.seen.query(Criteria.of().eq("tenantId", run.getTenantId())
                 .eq("runId", run.getId()).eq("externalUserId", binding.getExternalUserId()),
-                new PageRequest(0, 1)).isEmpty()) {
+                new PageRequest(0, 1)).isEmpty() && !awaitingDirectoryActivation(binding)) {
             if (!"missing".equals(binding.getSourceStatus())) {
                 binding.setSourceStatus("missing");
                 binding.setSourceCheckedAt(Instant.now());

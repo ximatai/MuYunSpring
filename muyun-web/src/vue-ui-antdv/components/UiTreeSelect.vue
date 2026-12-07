@@ -23,6 +23,7 @@ const props = withDefaults(
     disabled?: boolean;
     allowClear?: boolean;
     showSearch?: boolean;
+    searchField?: 'value' | 'title';
     /** Controlled search draft for callers that must resolve typed text on blur. */
     searchValue?: string;
     filterTreeNode?: boolean;
@@ -107,6 +108,8 @@ function handleDoubleClick(event: MouseEvent) {
       :max-tag-text-length="maxTagTextLength"
       :allow-clear="allowClear"
       :show-search="showSearch"
+      :tree-node-filter-prop="searchField ?? 'value'"
+      :id="typeof $attrs.id === 'string' ? $attrs.id : undefined"
       :search-value="searchValue"
       :filter-tree-node="filterTreeNode"
       :placeholder="placeholder"

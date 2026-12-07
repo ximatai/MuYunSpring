@@ -18,6 +18,10 @@ public interface JobHandler {
     default java.util.List<String> failureUserIds(JobRun run) { return java.util.List.of(); }
     /** Failure retry policy, separate from the attempt budget used when recovering abandoned leases. */
     default boolean retryAutomatically(JobRun run) { return true; }
+    /** Read-only topic eligibility shared by action availability and locked retry execution. */
+    default java.util.Optional<String> manualRetryBlock(java.util.Map<String, Object> input, String originalRunId) {
+        return java.util.Optional.empty();
+    }
     /** Topic continuation references for an operator retry; retain immutable original input and identity. */
     default java.util.Map<String, Object> retryParameters(java.util.Map<String, Object> original, String originalRunId) { return original; }
     JobResult execute(JobContext context) throws Exception;

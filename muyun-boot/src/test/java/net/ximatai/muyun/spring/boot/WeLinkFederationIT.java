@@ -14,10 +14,12 @@ import net.ximatai.muyun.spring.platform.job.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.client.RestClient;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
 
@@ -30,7 +32,7 @@ import static org.assertj.core.api.Assertions.*;
 /** Real vendor HTTP → directory job/IAM persistence → one-time login transaction/session. */
 @Testcontainers
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@SpringBootTest(classes = MuYunSpringApplication.class)
+@SpringBootTest(classes = MuYunSpringApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class WeLinkFederationIT {
     @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
     static final HttpServer vendor;
@@ -46,7 +48,9 @@ class WeLinkFederationIT {
                     case "/api/contact/v2/department/detail" -> request.getRequestURI().getQuery().contains("deptCode=team")
                             ? "{\"code\":0,\"data\":{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}}"
                             : "{\"code\":0,\"data\":{\"deptCode\":\"root\",\"deptNameCn\":\"Company\"}}";
-                    case "/api/contact/v2/department/list" -> "{\"code\":0,\"hasMore\":0,\"data\":[{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}]}";
+                    case "/api/contact/v2/department/list" -> request.getRequestURI().getQuery().contains("deptCode=0")
+                            ? "{\"code\":0,\"data\":[{\"deptCode\":\"root\",\"parentCode\":\"0\",\"deptNameCn\":\"Company\"}]}"
+                            : "{\"code\":0,\"hasMore\":0,\"data\":[{\"deptCode\":\"team\",\"parentCode\":\"root\",\"deptNameCn\":\"Team\"}]}";
                     case "/api/contact/v2/user/list" -> request.getRequestURI().getQuery().contains("deptCode=team")
                             ? "{\"code\":0,\"data\":[{\"userId\":\"alice\",\"userNameCn\":\"Alice\",\"employeeId\":\"WL001\",\"mainDeptCode\":\"team\",\"deptCodes\":[\"team\"],\"userStatus\":" + (departed.get() ? "6" : "3") + "}]}"
                             : "{\"code\":0,\"data\":[]}";
@@ -80,10 +84,12 @@ class WeLinkFederationIT {
         p.add("muyun.iam.federation.workbench-url", () -> "https://workbench.test/app/");
     }
     @Autowired net.ximatai.muyun.spring.starter.configuration.platform.JobNodeExecutor executor;
+    @LocalServerPort int port;
     @Autowired TenantService tenants;
     @Autowired IdentityProviderService providers;
     @Autowired IdentityProviderDao providerRows;
     @Autowired TenantIdentityPolicyService policies;
+    @Autowired DirectoryOrganizationImportService organizationImport;
     @Autowired OrganizationService organizations;
     @Autowired PositionCategoryService categories;
     @Autowired PositionService positions;
@@ -147,6 +153,18 @@ class WeLinkFederationIT {
             provider.setConfiguration(new ObjectMapper().writeValueAsString(Map.of("apiBaseUrl",
                     "http://127.0.0.1:" + vendor.getAddress().getPort(), "departedStatuses", "6")));
             provider.setEnabled(true); providers.insert(provider);
+            var rootRequest = new DirectoryOrganizationImportService.Source(provider.getId(), null);
+            var childRequest = new DirectoryOrganizationImportService.Source(provider.getId(), "root");
+            var roots = organizationImport.discover(tenant.getId(), rootRequest);
+            assertThat(roots.available()).isTrue();
+            assertThat(roots.nodes()).extracting(ExternalDirectoryProtocol.Department::id).containsExactly("root");
+            assertThat(roots.approvedRoots()).isEmpty();
+            assertThat(organizationImport.discover(tenant.getId(), childRequest).nodes())
+                    .extracting(ExternalDirectoryProtocol.Department::id).containsExactly("team");
+            try (var noActor = CurrentUserContext.without()) {
+                assertThatThrownBy(() -> organizationImport.discover(tenant.getId(), rootRequest))
+                        .isInstanceOf(net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException.class);
+            }
             try (var scope = TenantContext.use(tenant.getId())) {
                 var org = new Organization(); org.setCode("HQ"); org.setTitle("Headquarters"); organizations.insert(org);
                 var category = new PositionCategory(); category.setCode("directory"); category.setTitle("Directory"); categories.insert(category);
@@ -179,6 +197,12 @@ class WeLinkFederationIT {
                         Map.of("code", "one-time-code", "state", start.state()), "127.0.0.1", "WeLink IT");
                 assertThat(completion.status()).isEqualTo(ExternalLoginStatus.SUCCEEDED);
                 assertThat(completion.login().currentUser().userId()).isEqualTo(binding.getUserId());
+                var profile = RestClient.create("http://127.0.0.1:" + port).get().uri("/api/iam.auth/profile")
+                        .headers(headers -> headers.setBearerAuth(completion.login().token()))
+                        .retrieve().body(com.fasterxml.jackson.databind.JsonNode.class);
+                assertThat(profile).isNotNull();
+                assertThat(profile.path("employee").path("organizationTitle").asText()).isEqualTo("Headquarters");
+                assertThat(profile.path("employee").path("departmentTitle").asText()).isEqualTo("Team");
                 assertThatThrownBy(() -> logins.complete(provider.getId(), start.state(), start.browserProof(),
                         Map.of("code", "one-time-code", "state", start.state()), "127.0.0.1", "WeLink IT"));
                 assertThat(exchanges).hasValue(1);

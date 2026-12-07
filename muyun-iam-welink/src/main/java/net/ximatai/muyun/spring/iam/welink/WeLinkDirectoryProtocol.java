@@ -26,6 +26,35 @@ public final class WeLinkDirectoryProtocol implements ExternalDirectoryProtocol 
         if (!id.equals(department.id())) throw WeLinkClient.unavailable();
         return department;
     }
+    @Override
+    public Optional<List<Department>> discoveryChildren(IdentityProviderDescriptor provider, String parentId) {
+        var config = client.configuration(provider.configuration());
+        String parent = parentId == null ? "0" : parentId;
+        var children = new LinkedHashMap<String, Department>();
+        for (int page = 1; ; page++) {
+            if (page > config.maxPages()) throw new ReadLimitExceededException();
+            JsonNode response;
+            try {
+                response = client.directory(provider, "/api/contact/v2/department/list", Map.of(
+                        "deptCode", parent, "recursiveflag", "0", "pageNo", Integer.toString(page),
+                        "pageSize", Integer.toString(config.pageSize())));
+            } catch (ExternalIdentityVerificationException failure) {
+                if (parentId == null && !failure.providerUnavailable()) return Optional.empty();
+                throw failure;
+            }
+            var data = rows(response);
+            for (JsonNode row : data) {
+                var department = mapDepartment(row, config);
+                // Some responses include the requested node as well as its children.
+                if (parent.equals(department.id())) continue;
+                if (!parent.equals(department.parentId()) || children.putIfAbsent(department.id(), department) != null)
+                    throw WeLinkClient.unavailable();
+                if (children.size() > Math.min(config.maxSnapshotRows(), 1000)) throw new ReadLimitExceededException();
+            }
+            if (finished(response, data.size(), config.pageSize(), config)) return Optional.of(List.copyOf(children.values()));
+        }
+    }
+
     public Page<Department> departments(IdentityProviderDescriptor provider, String root, String cursor, int limit) {
         var config = client.configuration(provider.configuration());
         checkLimit(limit);

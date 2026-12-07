@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.*;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /** Paginated directory reader. Vendor calls precede short fenced page commits. */
@@ -86,23 +85,24 @@ public class DirectorySyncJob implements JobHandler {
         store.stateChanged(run);
     }
 
-    public Map<String, Object> retryParameters(Map<String, Object> original, String originalRunId) {
+    @Override
+    public Optional<String> manualRetryBlock(Map<String, Object> original, String originalRunId) {
         if (original.containsKey("initializationPreviewId") || Boolean.TRUE.equals(original.get("initializationPreview")))
-            throw new JobFailure("DIRECTORY_INITIALIZATION_REQUIRES_FRESH_PREVIEW", false);
+            return Optional.of("DIRECTORY_INITIALIZATION_REQUIRES_FRESH_PREVIEW");
+        return continuation(original, originalRunId).filter(run -> Boolean.TRUE.equals(run.getRetentionStarted()))
+                .map(run -> "DIRECTORY_CONTINUATION_EXPIRED");
+    }
+
+    @Override
+    public Map<String, Object> retryParameters(Map<String, Object> original, String originalRunId) {
         var copy = new LinkedHashMap<>(original);
-        var rows =
-                store.runs.query(
-                        Criteria.of()
-                                .eq("tenantId", original.get("tenantId"))
-                                .eq("jobRunId", originalRunId),
-                        new PageRequest(0, 1));
-        if (!rows.isEmpty()) {
-            if (Boolean.TRUE.equals(rows.getFirst().getRetentionStarted())) {
-                throw new JobFailure("DIRECTORY_CONTINUATION_EXPIRED", false);
-            }
-            copy.put("syncRunId", rows.getFirst().getId());
-        }
+        continuation(original, originalRunId).ifPresent(run -> copy.put("syncRunId", run.getId()));
         return Map.copyOf(copy);
+    }
+
+    private Optional<DirectorySyncRun> continuation(Map<String, Object> input, String jobRunId) {
+        return store.runs.query(Criteria.of().eq("tenantId", input.get("tenantId")).eq("jobRunId", jobRunId),
+                new PageRequest(0, 1)).stream().findFirst();
     }
 
     public static class Cursor {
@@ -180,13 +180,11 @@ public class DirectorySyncJob implements JobHandler {
         var imported = DirectoryImportedPlacements.targets(scope).stream().collect(java.util.stream.Collectors.toMap(
                 DirectoryImportedPlacements.Target::externalId, java.util.function.Function.identity()));
         boolean usingImported = scope.getImportedPlacements() != null;
-        if (initializing) {
-            directoryInitializationTargets(scope, roots.getFirst());
-            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, roots.getFirst().externalDepartmentId());
-        }
-        if (usingImported && !initializing) {
-            directoryInitializationTargets(scope, roots.getFirst());
-            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, roots.getFirst().externalDepartmentId());
+        if (initializing || usingImported) {
+            for (var root : roots) {
+                directoryInitializationTargets(scope, root);
+                configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, root.externalDepartmentId());
+            }
         }
         DirectorySyncRun initial =
                 context.transaction(
@@ -277,7 +275,7 @@ public class DirectorySyncJob implements JobHandler {
                     commit(context, run, cursor, stats, () -> {
                         if (applyingInitialization && Boolean.TRUE.equals(run.getCompleted())) {
                             providers.requireDirectoryAuthority(context.tenantId(), provider);
-                            directoryInitializationTargets(scope, roots.getFirst());
+                            for (var root : roots) directoryInitializationTargets(scope, root);
                             configuration.completeInitialization(scope);
                         }
                         configuration.completeScopePreview(run);
@@ -483,8 +481,8 @@ public class DirectorySyncJob implements JobHandler {
                         cursor.incompleteObservations = stats.failedPages > 0;
                         if (initializing || usingImported) {
                             // External requests run outside the transaction. Recheck the configured grant in commit.
-                            configuration.requireGrantedRoot(scope.getInitializationGrant(), provider,
-                                    roots.getFirst().externalDepartmentId());
+                            for (var root : roots)
+                                configuration.requireGrantedRoot(scope.getInitializationGrant(), provider, root.externalDepartmentId());
                         }
                         commit(context, run, cursor, stats, () -> {
                             if (usingImported && !cursor.incompleteObservations) {
@@ -496,7 +494,7 @@ public class DirectorySyncJob implements JobHandler {
                                 }
                             }
                             if (initializing) finishInitializationObservations(context, run, cursor, stats,
-                                    scope, provider, approvedPreviewId, roots.getFirst());
+                                    scope, provider, approvedPreviewId, roots);
                         });
                         continue;
                     }
@@ -602,17 +600,22 @@ public class DirectorySyncJob implements JobHandler {
 
     private void finishInitializationObservations(JobContext context, DirectorySyncRun run, Cursor cursor,
             Statistics stats, DirectorySyncScope scope, IdentityProviderDescriptor provider, String approvedPreviewId,
-            DirectorySyncConfiguration.Root root) {
+            List<DirectorySyncConfiguration.Root> roots) {
         providers.requireDirectoryAuthority(context.tenantId(), provider);
-        directoryInitializationTargets(scope, root);
-        if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0) {
+        for (var root : roots) directoryInitializationTargets(scope, root);
+        boolean importedPreview = approvedPreviewId == null && scope.getImportedPlacements() != null;
+        if (stats.failedPages > 0 || stats.conflicts > 0 || stats.unknownStatus > 0 && !importedPreview) {
             cursor.phase = "FINISHED";
             return;
         }
-        var selectedRoot = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
-                .eq("externalDepartmentId", root.externalDepartmentId());
-        if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
-            throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
+        for (var root : roots) {
+            var selectedRoot = Criteria.of().eq("tenantId", run.getTenantId()).eq("runId", run.getId())
+                    .eq("externalDepartmentId", root.externalDepartmentId());
+            if (store.departments.query(selectedRoot, new PageRequest(0, 1)).isEmpty())
+                throw new JobFailure("DIRECTORY_INITIALIZATION_ROOT_NOT_OBSERVED", false);
+        }
+        // Keep dry-run counts for complete reads with unresolved statuses without producing approval evidence.
+        if (stats.unknownStatus > 0) return;
         String fingerprint = store.initializationFingerprint(run);
         if (approvedPreviewId == null) {
             run.setObservationFingerprint(fingerprint);
