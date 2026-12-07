@@ -804,6 +804,8 @@ public class DirectorySyncConfiguration {
 
     void completeInitialization(DirectorySyncScope scope) {
         var policy = storePolicy(scope);
+        scope.setActivatedAt(Instant.now());
+        DirectorySyncStore.save(store.scopes, scope);
         policy.setSyncRoots(scope.getRoots());
         policy.setSyncPositionId(scope.getPositionId());
         policy.setSyncRoleId(scope.getRoleId());

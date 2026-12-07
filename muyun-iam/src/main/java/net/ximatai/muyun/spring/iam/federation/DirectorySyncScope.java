@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.federation;
 
+import java.time.Instant;
 import lombok.Getter;
 import lombok.Setter;
 import net.ximatai.muyun.database.core.annotation.*;
@@ -21,6 +22,8 @@ public class DirectorySyncScope extends StandardEntity {
     private String positionId;
     @Column(name = "base_scope_id", type = ColumnType.VARCHAR, length = 32, comment = "Active revision reviewed by this proposal")
     private String baseScopeId;
+    @Column(name = "activated_at", type = ColumnType.TIMESTAMP, comment = "Directory proposal activation time")
+    private Instant activatedAt;
     @Column(name = "impact_report", type = ColumnType.TEXT, comment = "Completed scope preview impact counts")
     private String impactReport;
     @Column(name = "report_run_id", type = ColumnType.VARCHAR, length = 32, comment = "Completed scope preview run")

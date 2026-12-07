@@ -53,7 +53,9 @@ public class JobRunManagementService extends AbstractAbilityService<JobRun> impl
         JobRun run = select(recordId);
         boolean available = run != null && ("cancel".equals(actionCode)
                 ? run.canCancel()
-                : run.canRetry(registry.contains(run.getJobType()) ? registry.definition(run.getJobType()) : null));
+                : registry.contains(run.getJobType()) && run.canRetry(registry.definition(run.getJobType()))
+                        && registry.handler(run.getJobType()).manualRetryBlock(
+                                JobService.parameters(run.getParametersJson()), run.getId()).isEmpty());
         return Optional.of(available ? RecordActionAvailabilityDecision.allow()
                 : RecordActionAvailabilityDecision.unavailableText(TextReference.code(
                         "platform.job.run.action-unavailable", "当前作业状态不允许此操作")));

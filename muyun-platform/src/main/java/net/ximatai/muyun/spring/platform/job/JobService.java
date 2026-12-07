@@ -295,6 +295,10 @@ public final class JobService {
             var original = store.run(id); requireFound(original);
             var type = registry.definition(original.getJobType());
             if (!original.canRetry(type)) throw new IllegalStateException("Run cannot be retried");
+            var handler = registry.handler(original.getJobType());
+            var input = parameters(original.getParametersJson());
+            var blocked = handler.manualRetryBlock(input, original.getId());
+            if (blocked.isPresent()) throw new JobFailure(blocked.get(), false);
             if (original.getDeduplicationKey() != null) {
                 store.partition(original.getDeduplicationKey());
                 var existing = store.open("deduplicationKey", original.getDeduplicationKey());
@@ -305,7 +309,7 @@ public final class JobService {
                     return row;
                 }
             }
-            var run = newRun(type, original.getTenantId(), encodeParameters(registry.handler(original.getJobType()).retryParameters(parameters(original.getParametersJson()), original.getId())), original.getMutexKey(), "MANUAL", actor);
+            var run = newRun(type, original.getTenantId(), encodeParameters(handler.retryParameters(input, original.getId())), original.getMutexKey(), "MANUAL", actor);
             run.setPlanId(original.getPlanId()); run.setPlanRevision(original.getPlanRevision());
             run.setIdentityMode(original.getIdentityMode()); run.setDeduplicationKey(original.getDeduplicationKey());
             store.insert(run); recentStatus(run, "PENDING"); signal(run.getChannel()); return run;

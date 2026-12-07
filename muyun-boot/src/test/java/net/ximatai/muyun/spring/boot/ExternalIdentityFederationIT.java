@@ -393,6 +393,7 @@ class ExternalIdentityFederationIT {
         String username;
         String bindingId;
         var sourceRole = new Role();
+        String syncJob;
         try (var current = CurrentUserContext.use(CurrentUser.systemUser("audit-it", "audit-it"));
              var tenant = TenantContext.use(TENANT)) {
             var organization = new Organization();
@@ -416,9 +417,9 @@ class ExternalIdentityFederationIT {
             policy.setSyncRoleId(sourceRole.getId()); policy.setSyncExpression("0 0 * * * *");
             policy.setSyncRoots(json.writeValueAsString(List.of(Map.of("externalDepartmentId", "team", "organizationId", organization.getId()))));
             tenantIdentityPolicyService.insert(policy);
-            tenantIdentityPolicyService.synchronize(policy.getId(), false);
+            syncJob = tenantIdentityPolicyService.synchronize(policy.getId(), false);
         }
-        assertThat(jobs.runOne("directory-sync", "audit-node")).isTrue();
+        runQueuedJob(syncJob, DirectorySyncJob.CHANNEL, "audit-node", "SUCCEEDED");
         try (var tenant = TenantContext.use(TENANT)) {
             var binding = externalIdentityService.list(Criteria.of().eq("providerId", providerId), new PageRequest(0, 1)).getFirst();
             bindingId = binding.getId(); userId = binding.getUserId();
@@ -441,9 +442,10 @@ class ExternalIdentityFederationIT {
                 var provider = identityProviderService.select(providerId);
                 provider.setConfiguration(directoryFixture("departed")); identityProviderService.update(provider);
             }
-            tenantIdentityPolicyService.synchronize(policy.getId(), false);
+            syncJob = tenantIdentityPolicyService.synchronize(policy.getId(), false);
         }
-        assertThat(jobs.runOne("directory-sync", "audit-node")).isTrue();
+        // The explicit unbind excludes this identity from automatic recreation and is reported as a conflict.
+        runQueuedJob(syncJob, DirectorySyncJob.CHANNEL, "audit-node", "PARTIAL");
         token = passwordLogin(username);
         try (var tenant = TenantContext.use(TENANT)) {
             assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isFalse();
@@ -467,9 +469,9 @@ class ExternalIdentityFederationIT {
                     var provider = identityProviderService.select(providerId);
                     provider.setConfiguration(directoryFixture(status)); identityProviderService.update(provider);
                 }
-                tenantIdentityPolicyService.synchronize(policy.getId(), false);
+                syncJob = tenantIdentityPolicyService.synchronize(policy.getId(), false);
             }
-            assertThat(jobs.runOne("directory-sync", "audit-node")).isTrue();
+            runQueuedJob(syncJob, DirectorySyncJob.CHANNEL, "audit-node", "SUCCEEDED");
             passwordLogin(username);
             try (var tenant = TenantContext.use(TENANT)) {
                 assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isEqualTo(status.equals("active"));
@@ -1407,6 +1409,8 @@ class ExternalIdentityFederationIT {
                 + "where source_provider_id = ? and not deleted order by employee_id, department_id, position_id";
         var previousAssignments = jdbcTemplate.queryForList(assignments, providerId);
 
+        jdbcTemplate.update("update iam_organization set title = ? where id = ?", "Renamed imported organization",
+                nestedOrganization);
         var addition = new java.util.HashMap<>(staging);
         addition.put("additionalRootIds", List.of("other"));
         assertThat(directoryJobReceipt(path + "/stage-imported", addition, token, MediaType.TEXT_PLAIN, TENANT))
@@ -1416,18 +1420,98 @@ class ExternalIdentityFederationIT {
         assertThat(appendPreview.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(5);
         assertThat(appendPreview.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(44);
         assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(44);
-        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/confirmScope",
+        String firstAppend = directoryJobReceipt(policyPath + "/confirmScope",
                 Map.of("scopeId", appendPreview.path("scopeId").asText(), "runId", appendPreview.path("runId").asText()),
+                token, MediaType.TEXT_PLAIN, TENANT);
+        jdbcTemplate.execute("""
+                create function fail_remaining_append_fixture() returns trigger language plpgsql as $$
+                begin
+                  if new.directory_activation_scope_id is not null and new.provider_id = 'organization_import_http'
+                    and exists (select 1 from iam_external_identity where
+                        directory_activation_scope_id = new.directory_activation_scope_id and not deleted) then
+                    raise exception 'synthetic append interruption after one committed binding';
+                  end if;
+                  return new;
+                end $$;
+                """);
+        try {
+            jdbcTemplate.execute("""
+                    create trigger fail_remaining_append_fixture before insert on iam_external_identity
+                    for each row execute function fail_remaining_append_fixture()
+                    """);
+            runQueuedJob(firstAppend, DirectorySyncJob.CHANNEL, "append-interruption-it", "PARTIAL");
+        } finally {
+            jdbcTemplate.execute("drop trigger if exists fail_remaining_append_fixture on iam_external_identity");
+            jdbcTemplate.execute("drop function fail_remaining_append_fixture()");
+        }
+        String pendingExternalId = jdbcTemplate.queryForObject("""
+                select external_user_id from iam_external_identity
+                where provider_id = ? and directory_activation_scope_id = ? and not deleted
+                """, String.class, providerId, appendPreview.path("scopeId").asText());
+        assertThat(pendingExternalId).matches("mapped-other|additional-[0-3]");
+        assertThat(directoryRootCount(policyId)).isEqualTo(1);
+
+        String absentExternalId = "absent-original-member";
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("directory-absence-it", "Test"));
+             var tenant = TenantContext.use(TENANT)) {
+            createUser(absentExternalId);
+            var absent = new ExternalIdentity();
+            absent.setUserId(userAccountService.list(Criteria.of().eq("username", absentExternalId),
+                    new PageRequest(0, 1)).getFirst().getId());
+            absent.setProviderId(providerId);
+            absent.setIdentityNamespace(providerId);
+            absent.setExternalEnterpriseId(providerId);
+            absent.setExternalUserId(absentExternalId);
+            absent.setBindingSource(ExternalIdentityBindingSource.DIRECTORY_SYNC);
+            absent.setBoundAt(Instant.now());
+            absent.setSourceStatus("active");
+            externalIdentityService.insert(absent);
+        }
+        passwordLogin(absentExternalId);
+        String oldScopeSync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
+        runQueuedJob(oldScopeSync, DirectorySyncJob.CHANNEL, "append-old-scope-it", "SUCCEEDED");
+        assertThat(directorySourceStatus(providerId, absentExternalId)).isEqualTo("missing");
+        assertThat(directorySourceStatus(providerId, pendingExternalId)).isEqualTo("active");
+        assertThat(jdbcTemplate.queryForObject("""
+                select count(*) from iam_employment_role_grant g
+                join iam_employee_position p on p.id = g.employee_position_id
+                join iam_employee_account a on a.employee_id = p.employee_id
+                join iam_external_identity x on x.user_id = a.user_id
+                where x.provider_id = ? and x.external_user_id = ? and not g.deleted and g.enabled
+                """, Integer.class, providerId, pendingExternalId)).isEqualTo(1);
+
+        assertThat(directoryJobReceipt(path + "/stage-imported", addition, token, MediaType.TEXT_PLAIN, TENANT))
+                .isEqualTo(policyId);
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/preview", Map.of(), token, MediaType.TEXT_PLAIN, TENANT), token);
+        var retryPreview = initializationExchange(HttpMethod.POST, policyPath + "/scopeImpact", Map.of(), token).getBody();
+        assertThat(retryPreview.path("statistics").path("expectedAccountsCreated").asInt()).isEqualTo(4);
+        assertThat(retryPreview.path("statistics").path("expectedAccountsReused").asInt()).isEqualTo(45);
+        assertCanOpenDirectoryJob(directoryJobReceipt(policyPath + "/confirmScope",
+                Map.of("scopeId", retryPreview.path("scopeId").asText(), "runId", retryPreview.path("runId").asText()),
                 token, MediaType.TEXT_PLAIN, TENANT), token);
-        assertThat(jdbcTemplate.queryForList(
-                "select user_id from iam_external_identity where provider_id = ?", String.class, providerId))
-                .hasSize(49).containsAll(previousEmployees);
+        assertThat(jdbcTemplate.queryForList("""
+                select user_id from iam_external_identity
+                where provider_id = ? and external_user_id <> ? order by user_id
+                """, String.class, providerId, absentExternalId)).hasSize(49).containsAll(previousEmployees);
         assertThat(jdbcTemplate.queryForList(assignments, providerId)).containsAll(previousAssignments);
         var nextState = initializationExchange(HttpMethod.POST, path + "/state", Map.of("providerId", providerId), token).getBody();
         assertThat(nextState.path("importedRequest").path("additionalRootIds").get(0).asText()).isEqualTo("other");
         String nextSync = directoryJobReceipt(policyPath + "/synchronize", Map.of(), token, MediaType.TEXT_PLAIN, TENANT);
         assertCanOpenDirectoryJob(nextSync, token);
-        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(49);
+        assertThat(count("iam_external_identity", "provider_id", providerId)).isEqualTo(50);
+        assertThat(directorySourceStatus(providerId, pendingExternalId)).isEqualTo("active");
+    }
+
+    private int directoryRootCount(String policyId) {
+        return jdbcTemplate.queryForObject("""
+                select jsonb_array_length(sync_roots::jsonb) from iam_tenant_identity_policy where id = ?
+                """, Integer.class, policyId);
+    }
+
+    private String directorySourceStatus(String providerId, String externalId) {
+        return jdbcTemplate.queryForObject("""
+                select source_status from iam_external_identity where provider_id = ? and external_user_id = ?
+                """, String.class, providerId, externalId);
     }
 
     @Test
@@ -1730,11 +1814,12 @@ class ExternalIdentityFederationIT {
         assertThat(recent.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(recent.getBody().path("recent").valueStream().map(row -> row.path("id").asText()))
                 .contains(reviewed).doesNotContain(expired);
+        String retentionJob;
         try (var actor = CurrentUserContext.use(CurrentUser.systemUser("reclaim-retention-fixture", "Test"));
              var system = TenantContext.system("Synthetic reclaim retention")) {
-            jobs.enqueue(DirectorySyncRetentionJob.TYPE, null, Map.of(), null);
+            retentionJob = jobs.enqueue(DirectorySyncRetentionJob.TYPE, null, Map.of(), null).getId();
         }
-        assertThat(jobs.runOne("default", "reclaim-retention")).isTrue();
+        runQueuedJob(retentionJob, "default", "reclaim-retention", "SUCCEEDED");
         assertThat(count("iam_external_identity_reclaim_batch", "id", expired)).isZero();
         assertThat(count("iam_external_identity_reclaim_item", "batch_id", expired)).isZero();
         assertReclaimUnavailable(expired, token, body);
@@ -1747,8 +1832,7 @@ class ExternalIdentityFederationIT {
              var tenant = TenantContext.use(TENANT)) {
             assertThat(roles.deleteAccountRoleGrant(roleId, grantId, TENANT)).isEqualTo(1);
         }
-        assertThat(jobs.runOne(DirectorySyncJob.CHANNEL, "reclaim-revoked")).isTrue();
-        assertThat(jobRuns.findById(job).getStatus()).isEqualTo("PARTIAL");
+        runQueuedJob(job, DirectorySyncJob.CHANNEL, "reclaim-revoked", "PARTIAL");
         assertThat(count("iam_external_identity", "id", item.id())).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("select outcome_reason from iam_external_identity_reclaim_item where batch_id=?",
                 String.class, reviewed)).isEqualTo("PERMISSION_WITHDRAWN");
@@ -1864,6 +1948,15 @@ class ExternalIdentityFederationIT {
         }
         assertThat(accepted.getBody()).isNotBlank();
         return accepted.getBody();
+    }
+
+    private void runQueuedJob(String id, String channel, String node, String expectedStatus) {
+        var run = jobRuns.findById(id);
+        for (int i = 0; i < 50 && "PENDING".equals(run.getStatus()); i++) {
+            if (!jobs.runOne(channel, node)) break;
+            run = jobRuns.findById(id);
+        }
+        assertThat(run.getStatus()).as("Job %s, result %s", id, run.getResultCode()).isEqualTo(expectedStatus);
     }
 
     private void assertCanOpenDirectoryJob(String jobRunId, String token) {

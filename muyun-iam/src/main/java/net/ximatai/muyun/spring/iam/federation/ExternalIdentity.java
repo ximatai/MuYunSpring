@@ -92,4 +92,8 @@ public class ExternalIdentity extends StandardEntity {
     private Instant sourceCheckedAt;
     @Column(name = "last_sync_run_id", type = ColumnType.VARCHAR, length = 32, comment = "Last observed directory run")
     private String lastSyncRunId;
+
+    @Column(name = "directory_activation_scope_id", type = ColumnType.VARCHAR, length = 32,
+            comment = "Directory proposal that first published this binding")
+    private String directoryActivationScopeId;
 }

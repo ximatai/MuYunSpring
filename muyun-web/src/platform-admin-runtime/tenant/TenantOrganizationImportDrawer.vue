@@ -31,7 +31,7 @@ type Report = { rows: Row[]; fingerprint?: string };
 type Result = { createdOrganizations: number; createdDepartments: number; reused: number };
 const props = defineProps<{
   context: ModulePageDrawerContext;
-  openPersonnel?: (rootId: string) => void;
+  openPersonnel?: () => void;
   deferPersonnel?: () => void;
   initialSource?: { providerId: string; rootId?: string };
   selectScope?: (source: { providerId: string; rootId: string; path: Node[] }) => void;
@@ -236,16 +236,6 @@ function verify(id = rootId.value, fromBrowse = false) {
 function useScope() {
   const root = rootPath.value.at(-1);
   if (root) props.selectScope?.({ providerId: providerId.value, rootId: root.id, path: rootPath.value });
-}
-function authorize() {
-  void run(async () => {
-    const root = rootPath.value.at(-1);
-    if (!root) return;
-    const source = { providerId: providerId.value, rootId: root.id };
-    if (!chosenApproval.value)
-      await request('grant', { providerId: source.providerId, departmentIds: [root.id], append: true });
-    await readAuthorizedTree(source);
-  });
 }
 async function readAuthorizedTree(source: { providerId: string; rootId: string }) {
   const directory = await request<{ nodes: Node[]; mappings?: Record<string, ExistingMapping> }>(
@@ -487,9 +477,6 @@ const counts = computed(() =>
         {{ t('platform.federation.initialization-no-providers', '暂无可用的通讯录身份源。') }}
       </p>
       <template v-else>
-        <p v-if="!selectScope && !openPersonnel">
-          {{ t('platform.directory-import.scope-only', '此处导入组织架构，人员开户需另行配置。') }}
-        </p>
         <label class="picker">
           <span>{{ t('platform.federation.initialization-source', '外部身份源') }}</span>
           <UiSelect
@@ -876,18 +863,6 @@ const counts = computed(() =>
           {{ t('platform.directory-provisioning.use-scope', '使用此目录范围') }}
         </UiButton>
         <UiButton
-          v-else-if="!tree.length && rootPath.length && !fixedImportRoot"
-          type="primary"
-          :loading="busy"
-          @click="authorize"
-        >
-          {{
-            chosenApproval
-              ? t('platform.directory-import.load-approved', '继续组织导入')
-              : t('platform.directory-import.authorize', '授权此部门及下级并加载目录')
-          }}
-        </UiButton>
-        <UiButton
           v-else-if="!tree.length && providerId && !fixedImportRoot"
           type="primary"
           :disabled="!rootId.trim()"
@@ -897,9 +872,6 @@ const counts = computed(() =>
           {{ t('platform.directory-import.verify', '核对部门') }}
         </UiButton>
         <template v-else-if="tree.length && !report">
-          <UiButton v-if="!fixedImportRoot" :disabled="busy" @click="resetRoot">
-            {{ t('platform.directory-import.change-root', '更换目录范围') }}
-          </UiButton>
           <UiButton :disabled="busy || !selected.size" @click="selected.clear()">
             {{ t('platform.directory-import.clear', '清空选择') }}
           </UiButton>
@@ -924,7 +896,7 @@ const counts = computed(() =>
         <UiButton v-if="result && deferPersonnel" @click="deferPersonnel()">
           {{ t('platform.directory-provisioning.defer-personnel', '稍后开户') }}
         </UiButton>
-        <UiButton v-if="result && openPersonnel" type="primary" @click="openPersonnel(tree[0]!.id)">
+        <UiButton v-if="result && openPersonnel" type="primary" @click="openPersonnel()">
           {{ t('platform.directory-import.next-personnel', '下一步：核对人员同步范围') }}
         </UiButton>
       </DrawerOperationBar>

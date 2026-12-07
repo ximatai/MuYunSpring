@@ -569,6 +569,7 @@ export interface ModulePageScopeContext {
 /** Small state-only context used while resolving a toolbar action's visibility or enabled state. */
 export interface ModulePageActionStateContext {
   module: ModuleContext<QueryListRecord>;
+  currentUser?: CurrentUser;
   scope?: ModulePageScopeContext;
 }
 

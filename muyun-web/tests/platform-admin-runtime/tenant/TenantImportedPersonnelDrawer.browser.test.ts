@@ -28,6 +28,7 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
   let unknownPreview = false;
   let settingsPolicy: string | undefined;
   let revision = false;
+  let resumingFormal = false;
   let edited = false;
   const targets = [
     {
@@ -112,6 +113,8 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
           initialized: completed,
           completedJobId: completed ? 'formal-job' : undefined,
           previewJobId: previewReceipt,
+          jobId: resumingFormal ? 'formal-job' : undefined,
+          discardable: resumingFormal && formalStatus === 'FAILED',
           departments: [
             { id: 'root', title: '来源事业部' },
             { id: 'extra', title: '新增分支' },
@@ -253,7 +256,7 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
           actions: [
             { actionCode: 'view', available: true },
             { actionCode: 'cancel', available: formalStatus === 'RUNNING' },
-            { actionCode: 'retry', available: formalStatus === 'FAILED' },
+            { actionCode: 'retry', available: false },
           ],
         } as never;
       if (options.path === '/platform.job_run/view/formal-job') {
@@ -434,7 +437,7 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
       .element()
       .closest('header')!;
     expect(failedHeader.querySelector('.ant-tag-error')?.textContent?.trim()).toBe('运行失败');
-    await expect.element(page.getByRole('button', { name: '重试失败运行' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: '重试失败运行' })).not.toBeInTheDocument();
     await expect.element(page.getByRole('button', { name: '取消运行' })).not.toBeInTheDocument();
     await page.getByRole('button', { name: '关闭', exact: true }).click();
     formalStatus = 'RUNNING';
@@ -442,6 +445,16 @@ it('loads the reviewed personnel plan, filters assigned and unresolved people, a
     await expect.element(page.getByRole('button', { name: '取消运行' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: '重试失败运行' })).not.toBeInTheDocument();
 
+    resumingFormal = true;
+    drawerSession.value++;
+    await expect.element(page.getByRole('heading', { name: '正在开户' })).toBeVisible();
+    await expect.element(page.getByRole('button', { name: '修改开户配置' })).not.toBeInTheDocument();
+    formalStatus = 'FAILED';
+    await page.getByRole('button', { name: '刷新状态' }).click();
+    await expect.element(page.getByRole('button', { name: '修改开户配置' })).toBeVisible();
+    await expect.element(page.getByText('本次开户未完成。请修改或复核开户配置，再生成新预览后确认。')).toBeVisible();
+
+    resumingFormal = false;
     completed = true;
     revision = true;
     previewReceipt = undefined;

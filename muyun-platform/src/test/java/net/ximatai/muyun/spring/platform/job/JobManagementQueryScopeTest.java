@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -103,6 +105,11 @@ class JobManagementQueryScopeTest {
             assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "cancel", "run")
                     .orElseThrow().available()).isFalse();
             run.setStatus("FAILED");
+            var previewInput = Map.<String, Object>of("preview", true);
+            run.setParametersJson(JobService.encodeParameters(previewInput));
+            when(handler.manualRetryBlock(previewInput, "run")).thenReturn(Optional.of("FRESH_PREVIEW_REQUIRED"));
+            assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "retry", "run")
+                    .orElseThrow().available()).isFalse();
             run.setJobType("unregistered");
             assertThat(service.availability(JobRunManagementService.MODULE_ALIAS, "retry", "run")
                     .orElseThrow().available()).isFalse();

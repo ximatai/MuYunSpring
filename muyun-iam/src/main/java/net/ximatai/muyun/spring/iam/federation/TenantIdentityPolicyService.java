@@ -365,7 +365,7 @@ public class TenantIdentityPolicyService extends TenantActiveScopedService<Tenan
                     && (!roots.containsAll(DirectorySyncConfiguration.roots(active.getRoots()))
                         || !Objects.equals(active.getPositionId(), request.positionId())
                         || !Objects.equals(active.getRoleId(), request.roleId())
-                        || !targets.containsAll(DirectoryImportedPlacements.targets(active))))
+                        || !DirectoryImportedPlacements.preservesTargets(targets, DirectoryImportedPlacements.targets(active))))
                 throw new IllegalArgumentException("Adding directory roots must preserve existing placements, position and role");
             directory.validateImportedRole(tenantId, request.roleId());
             for (var root : roots)

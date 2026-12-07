@@ -5349,19 +5349,20 @@ export function useModulePageSession(
   }
 
   function modulePageActionStateContext(): ModulePageActionStateContext {
+    const actionContext = { module: context, currentUser: currentUser?.value };
     if (navigatorEntryPolicy.value.hidden) {
-      return { module: context };
+      return actionContext;
     }
     const primaryNavigator = navigatorLevels.value[0];
     return primaryNavigator
       ? {
-          module: context,
+          ...actionContext,
           scope: {
             moduleAlias: primaryNavigator.descriptor.sourceModuleAlias,
             record: selectedNavigatorRecords.value[primaryNavigator.descriptor.key],
           },
         }
-      : { module: context };
+      : actionContext;
   }
 
   function reloadModulePage() {

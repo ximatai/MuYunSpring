@@ -81,6 +81,21 @@ public class DirectoryImportedPlacements {
         return List.copyOf(result);
     }
 
+    // Titles describe the targets to an operator. They do not change the approved placement.
+    static boolean preservesTargets(List<Target> proposed, List<Target> active) {
+        var proposedKeys = new java.util.HashSet<PlacementKey>();
+        proposed.forEach(target -> proposedKeys.add(PlacementKey.of(target)));
+        return active.stream().map(PlacementKey::of).allMatch(proposedKeys::contains);
+    }
+
+    private record PlacementKey(String externalId, String organizationId, String departmentId,
+                                boolean direct, String organizationParentId, String departmentParentId) {
+        static PlacementKey of(Target target) {
+            return new PlacementKey(target.externalId(), target.organizationId(), target.departmentId(),
+                    target.direct(), target.organizationParentId(), target.departmentParentId());
+        }
+    }
+
     static List<Target> targets(DirectorySyncScope scope) {
         return scope.getImportedPlacements() == null ? List.of()
                 : List.of(DirectorySyncStore.decode(scope.getImportedPlacements(), Target[].class));

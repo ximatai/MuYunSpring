@@ -844,6 +844,50 @@ class DirectorySyncIT {
     }
 
     @Test
+    void missingRetirementWaitsForDirectoryProposalActivation() {
+        setPeople(List.of(person("a1", List.of("a1"), "active"),
+                new ExternalDirectoryProtocol.Person("bob", "Bob", "002", "a1", List.of("a1"), "active", null, null)), List.of());
+        enqueue(false);
+        execute();
+        tenant("tenant-a", () -> {
+            var active = scopes.findById(policy.getSyncScopeId());
+            var proposal = new DirectorySyncScope();
+            proposal.setTenantId(active.getTenantId());
+            proposal.setPolicyId(active.getPolicyId());
+            proposal.setProviderId(active.getProviderId());
+            proposal.setRoots(active.getRoots());
+            proposal.setPositionId(active.getPositionId());
+            proposal.setRoleId(active.getRoleId());
+            proposal.setBaseScopeId(active.getId());
+            DirectorySyncStore.insert(scopes, proposal);
+            var pending = identityRows.query(Criteria.of().eq("externalUserId", "bob"), new PageRequest(0, 1)).getFirst();
+            pending.setDirectoryActivationScopeId(proposal.getId());
+            DirectorySyncStore.save(identityRows, pending);
+
+            var run = new DirectorySyncRun();
+            run.setId("missing-round");
+            run.setTenantId("tenant-a");
+            var tx = new TransactionTemplate(transactions);
+            var cursor = new DirectorySyncJob.Cursor();
+            cursor.phase = "FINALIZING";
+            while (!"FINISHED".equals(cursor.phase))
+                tx.executeWithoutResult(status -> writer.finalizeMissing(run, active, cursor));
+            assertThat(identityRows.findById(pending.getId()).getSourceStatus()).isEqualTo("active");
+            assertThat(identityRows.query(Criteria.of().eq("externalUserId", "alice"), new PageRequest(0, 1))
+                    .getFirst().getSourceStatus()).isEqualTo("missing");
+
+            proposal.setActivatedAt(Instant.now());
+            DirectorySyncStore.save(scopes, proposal);
+            var afterActivation = new DirectorySyncJob.Cursor();
+            afterActivation.phase = "FINALIZING";
+            while (!"FINISHED".equals(afterActivation.phase))
+                tx.executeWithoutResult(status -> writer.finalizeMissing(run, proposal, afterActivation));
+            assertThat(identityRows.findById(pending.getId()).getSourceStatus()).isEqualTo("missing");
+            return null;
+        });
+    }
+
+    @Test
     void deletingBindingBetweenFinalizationBatchesDoesNotReuseItsPositionCursor() {
         setPeople(List.of(person("a1", List.of("a1"), "active"),
                 new ExternalDirectoryProtocol.Person("bob", "Bob", "002", "a1", List.of("a1"), "active", null, null)), List.of());
@@ -1575,9 +1619,13 @@ class DirectorySyncIT {
                     }
                     return null;
                 });
+        var retryInput = Map.<String, Object>of("tenantId", fact.getTenantId());
+        assertThat(global(() -> handler.manualRetryBlock(retryInput, original))).isEmpty();
         String cleanup = cleanTopic();
         assertThat(jobRuns.findById(cleanup).getResultCode()).isEqualTo("BATCH_LIMIT_REACHED");
         assertThat(syncRuns.findById(fact.getId()).getRetentionStarted()).isTrue();
+        assertThat(global(() -> handler.manualRetryBlock(retryInput, original)))
+                .contains("DIRECTORY_CONTINUATION_EXPIRED");
         assertThatThrownBy(() -> global(() -> jobs.retry(original)))
                 .isInstanceOf(JobFailure.class)
                 .hasMessageContaining("DIRECTORY_CONTINUATION_EXPIRED");

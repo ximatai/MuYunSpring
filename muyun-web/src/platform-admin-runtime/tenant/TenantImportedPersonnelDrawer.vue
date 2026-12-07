@@ -316,12 +316,16 @@ watch([observedJob, pollRequest], ([id], [previousId], onCleanup) => {
       try {
         await readJob(id!, stopped.signal);
         if (!active || stopped.signal.aborted) return;
-        if (jobStatus.value === 'SUCCEEDED') {
-          if (receipt.value !== id) await run(refresh);
-          return;
-        }
         if (!jobOpen.value) {
-          if (receipt.value !== id) previewUnavailable.value = true;
+          if (receipt.value === id) {
+            const provider = providerId.value;
+            const next = await call<Source>('state', { providerId: provider });
+            if (active && !stopped.signal.aborted && providerId.value === provider && receipt.value === id) {
+              formalJob.value = id;
+              source.value = next;
+            }
+          } else if (jobStatus.value === 'SUCCEEDED') await run(refresh);
+          else previewUnavailable.value = true;
           return;
         }
       } catch (error) {
@@ -881,7 +885,10 @@ const groups = computed(() => {
           </UiButton>
         </header>
         <template v-if="receipt && !editing">
-          <DirectoryJobOutcome v-if="jobRecord && !jobOpen" :record="jobRecord" />
+          <template v-if="jobRecord && !jobOpen">
+            <DirectoryJobOutcome :record="jobRecord" />
+            <p v-if="failedFormalJob" role="status">{{ text('restart-formal-with-preview') }}</p>
+          </template>
           <div v-else class="job-waiting" role="status">
             <span v-if="!pollingPaused" aria-hidden="true"><UiSpin /></span>
             <div>

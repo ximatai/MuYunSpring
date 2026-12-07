@@ -57,7 +57,10 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
         title: '外部目录与开户',
         titleKey: 'platform.directory-provisioning.title',
         state: (record, context) => ({
-          visible: record.enabled !== false && context?.module.can('update', String(record.id)) === true,
+          visible:
+            record.enabled !== false &&
+            context?.currentUser?.system === true &&
+            context.module.can('update', String(record.id)),
         }),
         run({ openDrawer, openPage }) {
           openDrawer({

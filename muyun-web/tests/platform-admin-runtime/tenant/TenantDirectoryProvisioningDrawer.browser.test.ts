@@ -72,6 +72,14 @@ it.each(['mapped', 'single'] as const)(
     const action = tenantModulePageEnhancement.detail!.actions!.find(
       (entry) => entry.key === 'tenant-directory-provisioning',
     )!;
+    const actionState = (system: boolean, canUpdate = true) =>
+      ({
+        module: { can: () => canUpdate },
+        currentUser: { system },
+      }) as unknown as Parameters<NonNullable<typeof action.state>>[1];
+    expect(action.state?.(tenant, actionState(false))).toEqual({ visible: false });
+    expect(action.state?.(tenant, actionState(true, false))).toEqual({ visible: false });
+    expect(action.state?.(tenant, actionState(true))).toEqual({ visible: true });
     const drawers: ModulePageDrawer[] = [];
     await action.run({
       record: tenant,
@@ -147,14 +155,12 @@ it.each(['mapped', 'single'] as const)(
       expect(pickerRect().width).toBeGreaterThanOrEqual(240);
       expect(Math.abs(pickerRect().top - resumeRect().top)).toBeLessThan(3);
       expect(append.element().getBoundingClientRect().width).toBeLessThan(panel.clientWidth / 2);
-      await page.screenshot({ path: '../../../test-results/directory-provisioning-overview-1154.png' });
 
       await page.viewport(390, 780);
       await expect.element(append).toBeVisible();
       expect(pickerRect().width).toBeGreaterThanOrEqual(180);
       expect(resumeRect().top).toBeGreaterThanOrEqual(pickerRect().bottom);
       expect(panel.scrollWidth).toBe(panel.clientWidth);
-      await page.screenshot({ path: '../../../test-results/directory-provisioning-overview-390.png' });
 
       await page.viewport(1154, 774);
       await picker.click();
@@ -162,6 +168,12 @@ it.each(['mapped', 'single'] as const)(
       mapped = true;
       await button('继续实施').click();
       await expect.element(page.getByText('此范围已有组织映射，可继续核对人员归属。')).toBeVisible();
+      await button('补导组织').click();
+      await expect.element(button('预览导入结果')).toBeVisible();
+      await button('返回实施总览').click();
+      await picker.click();
+      await page.getByText('试点部门', { exact: true }).click();
+      await button('继续实施').click();
       await button('继续人员开户').click();
       await expect.poll(() => calls.some(({ path }) => path.endsWith('/imported-options'))).toBe(true);
       expect(calls.filter(({ path }) => path.endsWith('/grant'))).toHaveLength(1);

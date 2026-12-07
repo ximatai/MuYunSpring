@@ -62,9 +62,7 @@ watch(
 
 const activeRoots = computed(() => status.value?.activeRootIds ?? []);
 const approved = computed(() => status.value?.departments.some(({ id }) => id === selected.value?.rootId));
-const resumable = computed(() =>
-  (status.value?.departments ?? []).filter(({ id }) => !activeRoots.value.includes(id)),
-);
+const resumable = computed(() => status.value?.departments ?? []);
 const alternateMode = computed(() => !status.value?.initialized && !preparedMappings.value);
 const activeJob = computed(
   () => status.value?.completedJobId ?? (status.value?.initialized ? status.value.jobId : undefined),
@@ -174,7 +172,8 @@ async function readScope(rootId: string) {
   return request<Option[]>('organization-root', { providerId: providerId.value, rootId });
 }
 async function prepareScope(candidate: DirectoryScope, resuming = false) {
-  if (status.value?.initialized) {
+  const existingRoot = resuming && activeRoots.value.includes(candidate.rootId);
+  if (status.value?.initialized && !existingRoot) {
     if (candidate.path.some(({ id }) => activeRoots.value.includes(id)))
       throw new Error(text('scope-overlap'));
     for (const id of activeRoots.value) {
@@ -370,6 +369,9 @@ function resumeExisting() {
           {{ text('back-overview') }}
         </UiButton>
         <UiButton :disabled="busy" @click="switchTo('scope')">{{ text('change-scope') }}</UiButton>
+        <UiButton v-if="approved && preparedMappings" :disabled="busy" @click="switchTo('organization')">
+          {{ text('supplement-organization') }}
+        </UiButton>
         <UiButton type="primary" :loading="busy" @click="authorizeOrContinue">{{
           text(
             !approved

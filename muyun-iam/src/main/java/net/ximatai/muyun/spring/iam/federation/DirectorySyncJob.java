@@ -10,7 +10,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.*;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /** Paginated directory reader. Vendor calls precede short fenced page commits. */
@@ -86,23 +85,24 @@ public class DirectorySyncJob implements JobHandler {
         store.stateChanged(run);
     }
 
-    public Map<String, Object> retryParameters(Map<String, Object> original, String originalRunId) {
+    @Override
+    public Optional<String> manualRetryBlock(Map<String, Object> original, String originalRunId) {
         if (original.containsKey("initializationPreviewId") || Boolean.TRUE.equals(original.get("initializationPreview")))
-            throw new JobFailure("DIRECTORY_INITIALIZATION_REQUIRES_FRESH_PREVIEW", false);
+            return Optional.of("DIRECTORY_INITIALIZATION_REQUIRES_FRESH_PREVIEW");
+        return continuation(original, originalRunId).filter(run -> Boolean.TRUE.equals(run.getRetentionStarted()))
+                .map(run -> "DIRECTORY_CONTINUATION_EXPIRED");
+    }
+
+    @Override
+    public Map<String, Object> retryParameters(Map<String, Object> original, String originalRunId) {
         var copy = new LinkedHashMap<>(original);
-        var rows =
-                store.runs.query(
-                        Criteria.of()
-                                .eq("tenantId", original.get("tenantId"))
-                                .eq("jobRunId", originalRunId),
-                        new PageRequest(0, 1));
-        if (!rows.isEmpty()) {
-            if (Boolean.TRUE.equals(rows.getFirst().getRetentionStarted())) {
-                throw new JobFailure("DIRECTORY_CONTINUATION_EXPIRED", false);
-            }
-            copy.put("syncRunId", rows.getFirst().getId());
-        }
+        continuation(original, originalRunId).ifPresent(run -> copy.put("syncRunId", run.getId()));
         return Map.copyOf(copy);
+    }
+
+    private Optional<DirectorySyncRun> continuation(Map<String, Object> input, String jobRunId) {
+        return store.runs.query(Criteria.of().eq("tenantId", input.get("tenantId")).eq("jobRunId", jobRunId),
+                new PageRequest(0, 1)).stream().findFirst();
     }
 
     public static class Cursor {
@@ -275,7 +275,7 @@ public class DirectorySyncJob implements JobHandler {
                     commit(context, run, cursor, stats, () -> {
                         if (applyingInitialization && Boolean.TRUE.equals(run.getCompleted())) {
                             providers.requireDirectoryAuthority(context.tenantId(), provider);
-                            directoryInitializationTargets(scope, roots.getFirst());
+                            for (var root : roots) directoryInitializationTargets(scope, root);
                             configuration.completeInitialization(scope);
                         }
                         configuration.completeScopePreview(run);

@@ -6,7 +6,7 @@ import type { HttpClient, HttpRequestOptions } from '@muyun/web-core';
 import { UiThemeProvider } from '@muyun/vue-ui-antdv';
 import { RecordDetailDrawer } from '@muyun/platform-components';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
-import TenantOrganizationImportDrawer from '@/platform-admin-runtime/tenant/TenantOrganizationImportDrawer.vue';
+import TenantDirectoryProvisioningDrawer from '@/platform-admin-runtime/tenant/TenantDirectoryProvisioningDrawer.vue';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
@@ -30,6 +30,7 @@ it.each([
     ];
     const record = { id: 'tenant-browser', title: '试点租户', enabled: true };
     const calls: HttpRequestOptions[] = [];
+    let granted = false;
     type Selected = { id: string; kind: string; title?: string; organizationId?: string };
     const http: HttpClient = {
       async request(options) {
@@ -50,8 +51,13 @@ it.each([
             } as never;
           case 'organization-root':
             return [{ id: 'enterprise', title: '企业' }, nodes[0]] as never;
+          case 'state':
+            return { initialized: false, imported: false, departments: granted ? [nodes[0]] : [] } as never;
           case 'grant':
+            granted = true;
             return {} as never;
+          case 'imported-options':
+            return { targets: [], receivingDepartments: [] } as never;
           case 'targets':
             if (!hasOrganizations) return { records: [], total: 0 } as never;
             return {
@@ -80,26 +86,30 @@ it.each([
         }
       },
     };
-    const personnelRoots: string[] = [];
-    const context = { record, module: { http }, setCloseBlocked() {} } as unknown as ModulePageDrawerContext;
+    const context = {
+      record,
+      module: { http },
+      setOperation() {},
+      setBeforeClose() {},
+      setTitleActions() {},
+      setSubtitle() {},
+      setCloseBlocked() {},
+    } as unknown as ModulePageDrawerContext;
     const wrapper = mount(
       {
         render: () =>
           h(UiThemeProvider, {}, () =>
             h(
               RecordDetailDrawer,
-              { open: true, title: '导入外部组织', renderMode: 'inline', width: 'wide' },
-              () =>
-                h(TenantOrganizationImportDrawer, {
-                  context,
-                  openPersonnel: (id) => personnelRoots.push(id),
-                }),
+              { open: true, title: '外部目录与开户', renderMode: 'inline', width: 'wide' },
+              () => h(TenantDirectoryProvisioningDrawer, { context, openPage() {} }),
             ),
           ),
       },
       { attachTo: document.body, global: { stubs: { transition: false } } },
     );
     try {
+      await page.getByRole('button', { name: '选择目录范围' }).click();
       if (hasOrganizations) {
         const browse = page.getByRole('button', { name: '浏览目录' });
         const dialog = page.getByRole('dialog', { name: '选择导入起点' });
@@ -165,7 +175,10 @@ it.each([
         await page.getByRole('textbox', { name: '导入起点' }).fill('pilot');
         await page.getByRole('button', { name: '核对部门' }).click();
       }
-      await page.getByRole('button', { name: '授权此部门及下级并加载目录' }).click();
+      await page.getByRole('button', { name: '使用此目录范围' }).click();
+      expect(granted).toBe(false);
+      await page.getByRole('button', { name: '确认授权' }).click();
+      await expect.poll(() => calls.filter(({ path }) => path.endsWith('/grant')).length).toBe(1);
       await page.getByRole('button', { name: '下级公司', exact: true }).click();
       await expect.element(page.getByRole('checkbox', { name: '下级公司' })).not.toBeChecked();
       await page.getByRole('checkbox', { name: '试点事业部' }).click();
@@ -185,7 +198,7 @@ it.each([
       await page.getByRole('button', { name: '预览导入结果' }).click();
       const details = page.getByRole('region', { name: '组织导入明细' });
       await expect.element(details).toBeVisible();
-      expect(page.getByText('导入外部组织', { exact: true }).elements()).toHaveLength(1);
+      expect(page.getByText('外部目录与开户', { exact: true }).elements()).toHaveLength(1);
       const container = details.element() as HTMLElement;
       const confirm = page.getByRole('button', { name: '确认导入组织' });
       const originalPosition = confirm.element().getBoundingClientRect().top;
@@ -202,7 +215,9 @@ it.each([
       );
       expect(calls.at(-1)?.body).toEqual({ selection: preview.body, fingerprint: 'reviewed' });
       await page.getByRole('button', { name: '下一步：核对人员同步范围' }).click();
-      expect(personnelRoots).toEqual(['pilot']);
+      await expect
+        .poll(() => calls.find(({ path }) => path.endsWith('/imported-options'))?.body)
+        .toMatchObject({ providerId: 'source', rootId: 'pilot' });
     } finally {
       wrapper.unmount();
     }
