@@ -16,6 +16,10 @@ export function createConfirmAction(confirm: typeof Modal.confirm) {
       const overlay = registerUiBlockingOverlay();
       overlay.setVisible(true);
       const requiredText = options.requiredText;
+      const confirmButton = {
+        danger: options.danger,
+        class: options.danger ? 'ui-button--danger-solid' : 'ui-button--theme-solid',
+      };
       let typedText = '';
       let modal: ReturnType<typeof confirm>;
       let stopLanguageWatch: (() => void) | undefined;
@@ -42,7 +46,7 @@ export function createConfirmAction(confirm: typeof Modal.confirm) {
                     typedText = value;
                     modal.update({
                       okButtonProps: {
-                        danger: options.danger,
+                        ...confirmButton,
                         disabled: !matchesRequiredText(requiredText, typedText),
                       },
                     });
@@ -73,7 +77,7 @@ export function createConfirmAction(confirm: typeof Modal.confirm) {
         modal = confirm({
           ...modalPresentation(),
           ...(options.layer === 'notification' ? { zIndex: uiOverlayLayers.notificationConfirmation } : {}),
-          okButtonProps: { danger: options.danger, disabled: Boolean(requiredText) },
+          okButtonProps: { ...confirmButton, disabled: Boolean(requiredText) },
           onOk: () => {
             if (!matchesRequiredText(requiredText, typedText)) {
               return Promise.reject(new Error('Confirmation text does not match'));

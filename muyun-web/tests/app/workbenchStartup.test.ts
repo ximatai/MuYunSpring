@@ -1,4 +1,5 @@
 import { assert, it } from 'vitest';
+import { AppError } from '@/web-core/errors';
 import type { CurrentUser, MenuTab, MenuTreeNode } from '@muyun/web-contracts';
 import {
   activeTabUrlOf,
@@ -332,6 +333,23 @@ it('continues workbench startup with the default mark when tenant branding is un
   assert.equal(state.session.tenantBranding, undefined);
   assert.equal(state.activeTabKey, 'menu:metadata');
 });
+
+it.each([404, 500])(
+  'separates an absent theme endpoint from a policy request failure (%s)',
+  async (status) => {
+    const state = await loadWorkbenchStartupState({
+      sessionClient: {
+        current: async () => currentUser,
+        workbenchThemePolicy: async () => {
+          throw new AppError('theme request failed', { status });
+        },
+      },
+      menuClient: { mine: async () => ({ records: menus }) },
+    });
+    assert.equal(state.session.workbenchThemePolicy, undefined);
+    assert.equal(state.session.workbenchThemePolicyUnavailable, status === 500 ? true : undefined);
+  },
+);
 
 it('loadWorkbenchStartupState skips disabled navigation menus', async () => {
   const state = await loadWorkbenchStartupState({

@@ -4,22 +4,31 @@ import type { UserPreferenceStore } from '@muyun/web-core';
 export const themeSkinPreferenceKey = 'workbench.theme-skin';
 export type ThemeSkinPreferenceFailure = 'save-failed';
 
-export async function restoreThemeSkinPreference(
+export function restoreThemeSkinPreference(
   store: UserPreferenceStore,
   fallback: UiThemeSkinId,
   isCurrent: () => boolean = () => true,
 ) {
+  return restoreCatalogSkinPreference(store, fallback, isCurrent, (id) => uiThemeSkinById(id).id);
+}
+
+export async function restoreCatalogSkinPreference<Id extends string>(
+  store: UserPreferenceStore,
+  fallback: Id,
+  isCurrent: () => boolean,
+  resolveId: (value: unknown) => Id,
+) {
   const restored = await store.restore(themeSkinPreferenceKey, fallback, { persistence: 'backend' });
   if (!isCurrent()) return fallback;
-  const skinId = uiThemeSkinById(restored).id;
+  const skinId = resolveId(restored);
   await store.set(themeSkinPreferenceKey, skinId, { persistence: 'local' });
   return skinId;
 }
 
-export async function saveThemeSkinPreference(
+export async function saveThemeSkinPreference<Id extends string>(
   store: UserPreferenceStore,
-  skinId: UiThemeSkinId,
-  previousSkinId: UiThemeSkinId,
+  skinId: Id,
+  previousSkinId: Id,
   isCurrent: () => boolean = () => true,
 ) {
   await store.set(themeSkinPreferenceKey, skinId, { persistence: 'local' });

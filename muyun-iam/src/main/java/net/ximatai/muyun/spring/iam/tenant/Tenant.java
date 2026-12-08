@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.tenant;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import net.ximatai.muyun.database.core.annotation.Table;
 import net.ximatai.muyun.database.core.annotation.Column;
 import net.ximatai.muyun.database.core.builder.ColumnType;
@@ -37,8 +38,20 @@ public class Tenant extends StandardEnabledSortableEntity {
     @Column(name = "workbench_subtitle", type = ColumnType.VARCHAR, length = 200, comment = "Workbench brand secondary title")
     private String workbenchSubtitle;
 
+    @JsonIgnore
+    @Column(name = "workbench_theme_policy", type = ColumnType.TEXT, comment = "Workbench theme policy as JSON")
+    private String workbenchThemePolicy;
+
     @Children
     private List<TenantApplication> applications;
+
+    public String getWorkbenchThemePolicy() {
+        return workbenchThemePolicy;
+    }
+
+    public void setWorkbenchThemePolicy(String workbenchThemePolicy) {
+        this.workbenchThemePolicy = workbenchThemePolicy;
+    }
 
     public String getAlias() {
         return getId();

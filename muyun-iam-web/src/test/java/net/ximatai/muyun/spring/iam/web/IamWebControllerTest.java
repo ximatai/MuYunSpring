@@ -213,7 +213,8 @@ class IamWebControllerTest {
                 .moduleUiDefinition().page()).detail().editor().fields())
                 .extracting(field -> field.fieldRef().fieldName())
                 .contains("alias", "title", "workbenchBrandMode", "workbenchTitle", "workbenchSubtitle",
-                        "lightLogoAssetId", "darkLogoAssetId");
+                        "lightLogoAssetId", "darkLogoAssetId")
+                .doesNotContain("workbenchThemePolicy");
         assertThat(((net.ximatai.muyun.spring.platform.web.FlatManagementPageDefinition) new TenantWebController()
                 .moduleUiDefinition().page()).detail().editor().formGroups())
                 .singleElement()

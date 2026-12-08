@@ -81,10 +81,9 @@ await withPreparationLock(() =>
         }
       }
       const contractFixtures = join(webRoot, 'tests', 'consumer', 'packaged');
-      cpSync(
-        join(contractFixtures, 'ExplorerConsumer.vue'),
-        join(temporaryExampleRoot, 'src', 'ExplorerConsumer.vue'),
-      );
+      for (const fixture of ['ExplorerConsumer.vue', 'LegacyThemeConsumer.vue']) {
+        cpSync(join(contractFixtures, fixture), join(temporaryExampleRoot, 'src', fixture));
+      }
       cpSync(
         join(contractFixtures, 'recordRead.mjs'),
         join(temporaryExampleRoot, 'record-read-contract.mjs'),

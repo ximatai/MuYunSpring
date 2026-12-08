@@ -1,5 +1,9 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import net.ximatai.muyun.spring.web.StandardMutationKind;
+import net.ximatai.muyun.spring.common.platform.ActionEndpoint;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.platform.web.StaticModuleOpenApi;
 import net.ximatai.muyun.spring.platform.web.CrudWeb;
 import net.ximatai.muyun.spring.web.SystemScope;
@@ -13,6 +17,14 @@ import net.ximatai.muyun.spring.platform.web.PageTemplates;
 import net.ximatai.muyun.spring.platform.web.StaticModuleUiContributor;
 import net.ximatai.muyun.spring.iam.tenant.Tenant;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
+import net.ximatai.muyun.spring.web.StandardMutation;
+import net.ximatai.muyun.spring.web.StandardMutationResultSupport;
+import net.ximatai.muyun.spring.web.StaticStandardMutationSupport;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,6 +58,41 @@ public class TenantWebController extends StaticModuleWebControllerAdapter<Tenant
                                 .field("darkLogoAssetId", field -> field.label("展示 Logo（暗色模式）")))))
                         .traits(traits -> traits.operations(operations -> operations.standardCrud().recycleBin()))))
                 .build();
+    }
+
+    @GetMapping("/{id}/workbench-theme")
+    @ActionEndpoint(PlatformAction.UPDATE)
+    public TenantService.WorkbenchThemeSettings workbenchTheme(@PathVariable String id) {
+        return webScope(() -> {
+            requireThemeUpdateScope(id);
+            return service().readWorkbenchThemeSettings(id);
+        });
+    }
+
+    @PostMapping("/{id}/workbench-theme")
+    @ActionEndpoint(PlatformAction.UPDATE)
+    @StandardMutation(StandardMutationKind.UPDATE)
+    @Transactional
+    public TenantService.WorkbenchThemeSettings saveWorkbenchTheme(@PathVariable String id,
+                                                                    @RequestBody JsonNode request) {
+        return webScope(() -> {
+            requireThemeUpdateScope(id);
+            JsonNode version = request.path("version");
+            JsonNode policy = request.get("policy");
+            var result = service().saveWorkbenchThemeSettings(id,
+                    version.isIntegralNumber() && version.canConvertToInt() ? version.intValue() : null,
+                    policy == null ? null : policy.toString());
+            StandardMutationResultSupport.updated(this, id);
+            return result;
+        });
+    }
+
+    private void requireThemeUpdateScope(String id) {
+        requireMenuEntryAction(PlatformAction.UPDATE);
+        StaticStandardMutationSupport.requireDataScopeRecord(this, PlatformAction.UPDATE, id);
+        if (hasActiveMenuEntryPolicy()) {
+            requireMenuEntryRecord(PlatformAction.UPDATE, service().requireActiveTenant(id));
+        }
     }
 
 }

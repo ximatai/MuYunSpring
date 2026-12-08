@@ -37,6 +37,7 @@ const resolvedConfirmText = computed(
   () => props.confirmText ?? language.t('platform.screen.UiModal.confirmText', '确认'),
 );
 const resolvedCancelText = computed(() => props.cancelText ?? language.t('platform.action.cancel', '取消'));
+const confirmButton = computed(() => ({ disabled: props.confirmDisabled, class: 'ui-button--theme-solid' }));
 
 const overlayContent = ref<HTMLElement>();
 const updateOverlayVisibility = useUiBlockingOverlayVisibility(() => props.open, overlayContent);
@@ -54,7 +55,7 @@ const emit = defineEmits<{
     :ok-text="resolvedConfirmText"
     :cancel-text="resolvedCancelText"
     :confirm-loading="confirmLoading"
-    :ok-button-props="{ disabled: confirmDisabled }"
+    :ok-button-props="confirmButton"
     :closable="closable"
     :mask-closable="false"
     :keyboard="closable"

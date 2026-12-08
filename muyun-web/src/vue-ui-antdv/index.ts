@@ -74,7 +74,14 @@ export {
   uiThemeSkinById,
   uiThemeSkins,
 } from './theme';
-export type { UiSupportTheme, UiTheme, UiThemeSkin, UiThemeSkinId, UiThemeTone } from './theme';
+export type {
+  UiSkinPickerTheme,
+  UiSupportTheme,
+  UiTheme,
+  UiThemeSkin,
+  UiThemeSkinId,
+  UiThemeTone,
+} from './theme';
 export type {
   UiConfirmOptions,
   UiDataTableColumn,

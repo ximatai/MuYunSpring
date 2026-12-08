@@ -42,6 +42,7 @@ import net.ximatai.muyun.spring.web.WebSort;
 import net.ximatai.muyun.spring.web.endpoint.RegisteredWebEndpointCatalog;
 import net.ximatai.muyun.spring.web.endpoint.ResolvedWebEndpoint;
 import net.ximatai.muyun.spring.ability.deletion.DeletionRecoveryAbility;
+import net.ximatai.muyun.spring.common.exception.PlatformErrorCodes;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
@@ -136,6 +137,7 @@ import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -184,6 +186,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -205,6 +208,124 @@ class MuYunSpringApplicationContextIT {
 
     @Autowired
     private net.ximatai.muyun.spring.platform.job.JobRegistry jobRegistry;
+
+    @Test
+    void workbenchThemeUsesPersistedTenantPolicyAndRejectsUnauthorizedChanges() {
+        String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+        String tenantA = insertActiveTenant("theme_a_" + suffix);
+        String tenantB = insertActiveTenant("theme_b_" + suffix);
+        String userId = "theme_user_" + suffix;
+        insertUser(tenantA, userId, userId);
+        jdbcTemplate.update("update iam_user set password_status = 'normal' where id = ?", userId);
+        String adminToken = issueSuperAdminSessionToken();
+        String userToken = issueActiveSessionToken(tenantA, userId, userId);
+        try {
+            var admin = bearerHeaders(adminToken);
+            var user = bearerHeaders(userToken);
+            String endpoint = "/iam.auth/workbench-theme";
+            String settings = "/iam.tenant/" + tenantA + "/workbench-theme";
+            String archive = "/iam.tenant/update/" + tenantA;
+            assertThat(restTemplate.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(user), JsonNode.class)
+                    .getBody()).isNull();
+            var initialized = restTemplate.exchange(archive, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("title", tenantA, "enabled", true,
+                            "workbenchTitle", "Brand title", "workbenchSubtitle", "Brand subtitle"), admin),
+                    JsonNode.class);
+            assertThat(initialized.getStatusCode()).isEqualTo(HttpStatus.OK);
+            var initialSettings = restTemplate.exchange(settings, HttpMethod.GET, new HttpEntity<>(admin), JsonNode.class);
+            assertThat(initialSettings.getStatusCode()).withFailMessage("Load theme: %s", initialSettings.getBody())
+                    .isEqualTo(HttpStatus.OK);
+            assertThat(initialSettings.getBody().path("policy").isNull()).isTrue();
+            int version = initialSettings.getBody().path("version").asInt();
+
+            var policy = Map.of("defaultSkinId", "dark-graphite", "allowedSkinIds", List.of("light-blue", "dark-graphite"),
+                    "overrides", Map.of("dark-graphite", Map.of("primary", "#74CE9C", "accent", "#FFB668",
+                            "surfaceTone", "cool")));
+            var saved = restTemplate.exchange(settings, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", version, "policy", policy, "title", "must not overwrite"), admin),
+                    JsonNode.class);
+            assertThat(saved.getStatusCode()).withFailMessage("Save theme: %s", saved.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(saved.getBody().path("changes").toString()).contains("iam.tenant", tenantA);
+            assertThat(jdbcTemplate.queryForObject("select workbench_theme_policy from iam_tenant where id = ?",
+                    String.class, tenantA)).contains("#74CE9C", "cool");
+
+            var ordinaryDetail = restTemplate.exchange("/iam.tenant/view/" + tenantA, HttpMethod.GET,
+                    new HttpEntity<>(admin), JsonNode.class).getBody();
+            assertThat(ordinaryDetail.path("title").asText()).isEqualTo(tenantA);
+            assertThat(ordinaryDetail.path("workbenchTitle").asText()).isEqualTo("Brand title");
+            assertThat(ordinaryDetail.path("workbenchSubtitle").asText()).isEqualTo("Brand subtitle");
+            assertThat(ordinaryDetail.has("workbenchThemePolicy")).isFalse();
+            var archiveUpdate = Map.of("version", ordinaryDetail.path("version").asInt(), "title", tenantA,
+                    "enabled", true, "workbenchTitle", "Brand changed", "workbenchThemePolicy", "null");
+            assertThat(restTemplate.exchange(archive, HttpMethod.POST, new HttpEntity<>(archiveUpdate, admin),
+                    JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+            var policyResponse = restTemplate.exchange(endpoint + "?tenantId=" + tenantB, HttpMethod.GET,
+                    new HttpEntity<>(user), JsonNode.class);
+            assertThat(policyResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(policyResponse.getBody().path("defaultSkinId").asText()).isEqualTo("dark-graphite");
+            assertThat(policyResponse.getBody().path("overrides").path("dark-graphite").path("primary").asText())
+                    .isEqualTo("#74CE9C");
+            assertThat(policyResponse.getBody().path("overrides").path("dark-graphite").path("surfaceTone").asText())
+                    .isEqualTo("cool");
+            admin.set(CurrentUserWebFilter.TENANT_HEADER, tenantA);
+            assertThat(restTemplate.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(admin), JsonNode.class)
+                    .getBody()).isNull();
+            admin.remove(CurrentUserWebFilter.TENANT_HEADER);
+
+            String clearPolicy = "{\"version\":%d,\"policy\":null}";
+            HttpHeaders adminJson = new HttpHeaders();
+            adminJson.putAll(admin);
+            adminJson.setContentType(MediaType.APPLICATION_JSON);
+            var stale = restTemplate.exchange(settings, HttpMethod.POST, new HttpEntity<>(clearPolicy.formatted(version), adminJson),
+                    JsonNode.class);
+            assertThat(stale.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(stale.getBody().path("code").asText()).isEqualTo(PlatformErrorCodes.CONFLICT_VERSION);
+            for (String target : List.of(tenantA, tenantB)) {
+                String forbidden = "/iam.tenant/" + target + "/workbench-theme";
+                assertThat(restTemplate.exchange(forbidden, HttpMethod.GET, new HttpEntity<>(user),
+                        JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+                assertThat(restTemplate.exchange(forbidden, HttpMethod.POST,
+                        new HttpEntity<>(Map.of("version", version, "policy", policy), user),
+                        JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            }
+            assertThat(restTemplate.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(user), JsonNode.class)
+                    .getBody()).isEqualTo(policyResponse.getBody());
+
+            int currentVersion = restTemplate.exchange(settings, HttpMethod.GET, new HttpEntity<>(admin),
+                    JsonNode.class).getBody().path("version").asInt();
+            assertThat(restTemplate.exchange(settings, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", currentVersion), admin), JsonNode.class).getStatusCode())
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+            var write = new HttpEntity<>(clearPolicy.formatted(currentVersion), adminJson);
+            var first = CompletableFuture.supplyAsync(() ->
+                    restTemplate.exchange(settings, HttpMethod.POST, write, JsonNode.class).getStatusCode());
+            var second = CompletableFuture.supplyAsync(() ->
+                    restTemplate.exchange(settings, HttpMethod.POST, write, JsonNode.class).getStatusCode());
+            assertThat(List.of(first.join(), second.join())).containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
+            assertThat(restTemplate.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(user), JsonNode.class)
+                    .getBody()).isNull();
+
+            int clearedVersion = restTemplate.exchange(settings, HttpMethod.GET, new HttpEntity<>(admin),
+                    JsonNode.class).getBody().path("version").asInt();
+            assertThat(restTemplate.exchange(settings, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", clearedVersion, "policy", policy), admin),
+                    JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(restTemplate.exchange("/iam.tenant/disable/" + tenantA, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", clearedVersion + 1), admin), JsonNode.class).getStatusCode())
+                    .isEqualTo(HttpStatus.OK);
+            assertThat(restTemplate.exchange(settings, HttpMethod.GET, new HttpEntity<>(admin), JsonNode.class)
+                    .getStatusCode().is4xxClientError()).isTrue();
+            assertThat(restTemplate.exchange("/iam.tenant/enable/" + tenantA, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", clearedVersion + 2), admin), JsonNode.class).getStatusCode())
+                    .isEqualTo(HttpStatus.OK);
+            assertThat(restTemplate.exchange(settings, HttpMethod.GET, new HttpEntity<>(admin), JsonNode.class)
+                    .getBody().path("policy")).isEqualTo(policyResponse.getBody());
+        } finally {
+            userSessionService.logout(adminToken);
+            userSessionService.logout(userToken);
+        }
+    }
 
     @Test
     void personalAccessTokenModuleOwnsActionsWithoutPublishingNavigationOrGenericCredentialCrud() {

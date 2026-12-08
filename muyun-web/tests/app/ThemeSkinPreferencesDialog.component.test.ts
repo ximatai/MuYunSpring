@@ -5,8 +5,8 @@ import { defineComponent, h, nextTick } from 'vue';
 import { createLanguageContext, provideLanguageContext } from '@muyun/web-core';
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
-import ThemeSkinPreferencesDialog from '@/app/ThemeSkinPreferencesDialog.vue';
-import { uiThemeSkins } from '@/vue-ui-antdv/theme';
+import ThemeSkinPreferencesDialog from '@/app/BuiltinThemeSkinPreferencesDialog.vue';
+import { uiThemeSkins, type UiThemeSkinId } from '@/vue-ui-antdv/theme';
 
 describe('ThemeSkinPreferencesDialog', () => {
   it('shows every built-in skin and emits the selected stable ID', async () => {
@@ -43,11 +43,17 @@ describe('ThemeSkinPreferencesDialog', () => {
 it('uses the consumer language for skin labels without changing selection, IDs or theme facts', async () => {
   const language = createLanguageContext({ languageTag: 'en' });
   const original = JSON.stringify(uiThemeSkins);
+  const select = vi.fn<(id: UiThemeSkinId) => void>();
   const Host = defineComponent({
     setup() {
       provideLanguageContext(language);
       return () =>
-        h(ThemeSkinPreferencesDialog, { open: true, skins: uiThemeSkins, activeSkinId: 'light-blue' });
+        h(ThemeSkinPreferencesDialog, {
+          open: true,
+          skins: uiThemeSkins,
+          activeSkinId: 'light-blue',
+          onSelect: select,
+        });
     },
   });
   const wrapper = mount(Host, { global: { stubs: { UiModal: { template: '<div><slot /></div>' } } } });
@@ -60,7 +66,7 @@ it('uses the consumer language for skin labels without changing selection, IDs o
     const cards = wrapper.findAll('[role="radio"]');
     expect(cards[0].attributes('aria-checked')).toBe('true');
     await cards[2].trigger('click');
-    expect(wrapper.findComponent(ThemeSkinPreferencesDialog).emitted('select')).toEqual([['dark-navy']]);
+    expect(select).toHaveBeenCalledExactlyOnceWith('dark-navy');
     expect(JSON.stringify(uiThemeSkins)).toBe(original);
   } finally {
     wrapper.unmount();

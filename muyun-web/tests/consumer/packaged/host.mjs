@@ -1,5 +1,7 @@
 // This entry is built by the independently installed business consumer's Vite.
 export { default as ExplorerConsumer } from './ExplorerConsumer.vue';
+export { default as ProductThemeWorkbenchExample } from './ProductThemeWorkbenchExample.vue';
+export { default as LegacyThemeConsumer } from './LegacyThemeConsumer.vue';
 export { default as TenantScopedOverviewExample } from './views/TenantScopedOverviewExample.vue';
 export { safetyAlertNotificationSection } from './safetyAlertNotificationSection';
 export { useRecordReadSession } from '@ximatai/muyun-web-app/record-read';
@@ -15,6 +17,7 @@ export {
   createAuthClient,
   createLoginContextClient,
   AppWorkbenchShell,
+  createWorkbenchTheme,
   createWorkflowTodoNotificationSection,
   WorkbenchAccountCenter,
   confirmDiscardWorkspaceViewState,

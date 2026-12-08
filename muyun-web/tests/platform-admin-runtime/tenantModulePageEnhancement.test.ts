@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { ModulePageActionStateContext } from '@/dynamic-page-runtime';
 import { createModulePageEnhancementRegistry } from '@/dynamic-page-runtime/modulePageEnhancements.ts';
 import { tenantModulePageEnhancement } from '@/platform-admin-runtime/tenantModulePageEnhancement.ts';
 
@@ -9,6 +10,9 @@ describe('tenant module page enhancement', () => {
     );
 
     expect(enhancement?.form?.contributions).toEqual([]);
+    expect(enhancement?.form?.fieldPolicies?.some((item) => item.fieldName === 'workbenchThemePolicy')).toBe(
+      false,
+    );
     const titlePolicy = enhancement?.form?.fieldPolicies?.find((item) => item.fieldName === 'workbenchTitle');
     expect(
       titlePolicy?.visible?.({
@@ -28,6 +32,35 @@ describe('tenant module page enhancement', () => {
     ).toBe(true);
     expect(enhancement?.detail?.sections?.map((item) => item.key)).toContain('tenant-applications');
     expect(enhancement?.detail?.actions?.map((item) => item.key)).toContain('tenant-configure-applications');
+  });
+
+  it('opens theme settings only for a platform administrator allowed to update the selected record', async () => {
+    const action = tenantModulePageEnhancement.detail!.actions!.find(
+      (item) => item.key === 'tenant-workbench-theme',
+    )!;
+    const record = { id: 'tenant_a', enabled: true };
+    const state = (system: boolean, update: boolean) =>
+      ({
+        currentUser: { userId: 'admin', system },
+        module: { can: (action: string, id: string) => action === 'update' && id === 'tenant_a' && update },
+      }) as unknown as ModulePageActionStateContext;
+    expect(action.state!(record, state(true, true))?.visible).toBe(true);
+    expect(action.state!(record, state(true, false))?.visible).toBe(false);
+    expect(action.state!(record, state(false, true))?.visible).toBe(false);
+    expect(action.state!({ ...record, enabled: false }, state(true, true))?.visible).toBe(false);
+    const drawers: unknown[] = [];
+    await action.run({
+      record,
+      module: {} as never,
+      refreshList: () => undefined,
+      reload: () => undefined,
+      openDrawer: (drawer) => {
+        drawers.push(drawer);
+      },
+      openWorkspaceTab: () => undefined,
+      openPage: () => undefined,
+    });
+    expect(drawers).toMatchObject([{ title: '工作台主题', width: 'extraWide' }]);
   });
 
   it('opens the configured-application drawer through the standard detail action context', async () => {

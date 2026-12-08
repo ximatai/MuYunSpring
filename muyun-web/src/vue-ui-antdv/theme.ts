@@ -50,8 +50,8 @@ export interface UiTheme {
   info: UiThemeTone;
 }
 
-export interface UiThemeSkin {
-  id: UiThemeSkinId;
+export interface UiThemeSkin<Id extends string = UiThemeSkinId> {
+  id: Id;
   title: string;
   description: string;
   titleKey?: string;
@@ -415,9 +415,15 @@ function toKebabCase(name: string) {
   return name.replace(/[A-Z]/g, (character) => `-${character.toLowerCase()}`);
 }
 
+const workbenchDarkAlgorithm: typeof antDesignTheme.darkAlgorithm = (seed, map) => ({
+  ...antDesignTheme.darkAlgorithm(seed, map),
+  // The semantic primary is already chosen for a dark surface and its on-base foreground.
+  colorPrimary: seed.colorPrimary,
+});
+
 export function antDesignThemeOf(theme: UiTheme): ThemeConfig {
   return {
-    algorithm: theme.appearance === 'dark' ? antDesignTheme.darkAlgorithm : antDesignTheme.defaultAlgorithm,
+    algorithm: theme.appearance === 'dark' ? workbenchDarkAlgorithm : antDesignTheme.defaultAlgorithm,
     token: {
       ...antToneTokens('Primary', theme.theme),
       ...antToneTokens('Info', theme.info),
@@ -429,6 +435,7 @@ export function antDesignThemeOf(theme: UiTheme): ThemeConfig {
       colorLinkActive: theme.theme.active,
       colorBgLayout: theme.support.canvas,
       colorBgContainer: theme.support.surface,
+      colorBgElevated: theme.support.elevated,
       colorBgContainerDisabled: theme.support.disabled,
       colorBorder: theme.support.border,
       colorText: theme.support.text,

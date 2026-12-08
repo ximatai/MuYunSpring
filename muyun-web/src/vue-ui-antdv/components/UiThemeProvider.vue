@@ -47,4 +47,12 @@ onUnmounted(() => {
   font-size: var(--muyun-font-size-body);
   line-height: var(--muyun-line-height-body);
 }
+
+/* The adapter marks its own Ant buttons, including teleported platform dialog actions. */
+:global(.ant-btn.ant-btn-primary.ui-button--theme-solid:not(:disabled)) {
+  color: var(--muyun-theme-on-base, #fff);
+}
+:global(.ant-btn.ant-btn-primary.ui-button--danger-solid:not(:disabled)) {
+  color: var(--muyun-danger-on-base, #fff);
+}
 </style>

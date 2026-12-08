@@ -16,6 +16,7 @@ import type {
   OwnExternalIdentities,
   PageBootstrap,
   TenantBranding,
+  TenantWorkbenchThemePolicy,
   TenantLoginContext,
 } from '@muyun/web-contracts';
 import type { HttpClient } from './http';
@@ -23,6 +24,7 @@ import type { HttpClient } from './http';
 export interface SessionClient {
   current(): Promise<CurrentUser>;
   tenantBranding?(): Promise<TenantBranding>;
+  workbenchThemePolicy?(): Promise<TenantWorkbenchThemePolicy | undefined>;
 }
 
 export interface MenuClient {
@@ -64,6 +66,8 @@ export function createSessionClient(http: HttpClient): SessionClient {
   return {
     current: () => http.request<CurrentUser>({ path: '/iam.auth/context' }),
     tenantBranding: () => http.request<TenantBranding>({ path: '/iam.auth/tenant-branding' }),
+    workbenchThemePolicy: () =>
+      http.request<TenantWorkbenchThemePolicy | undefined>({ path: '/iam.auth/workbench-theme' }),
   };
 }
 

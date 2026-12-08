@@ -13,6 +13,13 @@
 | `POST` | `/iam.auth/logout`                            | 当前 Bearer token 登出。token 从 `Authorization: Bearer ...` 读取。                                                                                                                                         |
 | `GET`  | `/iam.auth/context`                           | 返回当前请求解析出的用户上下文，用于前端会话恢复和启动态确认。                                                                                                                                              |
 | `GET`  | `/iam.auth/tenant-branding`                   | 返回当前租户的工作台品牌投影（`lightLogo`、可选的 `darkLogo`）；Logo 以受限 Base64 图片 data URL 保存。                                                                                                     |
+| `GET` | `/iam.auth/workbench-theme` | 返回认证租户的工作台主题配置 `defaultSkinId`、`allowedSkinIds` 及按稳定 ID 索引的 `overrides`。未配置时响应无内容。 |
+
+平台管理员在租户详情通过 `GET /iam.tenant/{id}/workbench-theme` 读取 `version` 和 `policy`，
+通过同路径的 `POST` 提交这两个字段。`policy: null` 恢复产品设置。自定义时，允许列表至少有一项且包含默认主题；
+覆盖项可提供 `primary` 与 `accent` 的 `#RRGGBB` 值，以及 `surfaceTone` 的 `neutral`、`warm` 或 `cool`。
+省略 `surfaceTone` 时沿用该产品皮肤的表面配色。版本冲突返回 HTTP 409，抽屉保留草稿。
+账户读取使用认证租户，登录页读取独立的品牌投影。
 
 后续请求通过 `Authorization: Bearer <token>` 解析当前用户。服务端在 `iam_user_session` 中保存 token hash，不保存明文 token；session 使用滑动过期并受绝对过期时间约束；同一用户允许多端登录。解析成功后，Web Filter 会写入 `CurrentUserContext`；租户用户同步写入 `TenantContext`，系统用户进入系统态。登出和修改密码会撤销对应 session。
 

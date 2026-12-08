@@ -15,6 +15,7 @@ import net.ximatai.muyun.spring.iam.user.CurrentUserProfile;
 import net.ximatai.muyun.spring.iam.user.CurrentUserProfileService;
 import net.ximatai.muyun.spring.iam.tenant.TenantBranding;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
+import net.ximatai.muyun.spring.iam.tenant.TenantWorkbenchThemePolicy;
 import net.ximatai.muyun.spring.platform.web.ActionEndpointContextResolver;
 import net.ximatai.muyun.spring.platform.web.ActionEndpointInterceptor;
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.anyString;
@@ -99,6 +102,36 @@ class LoginWebControllerTest {
     }
 
     @Test
+    void workbenchThemeUsesAuthenticatedTenantDuringExecutionTenantSwitch() throws Exception {
+        TenantService tenantService = mock(TenantService.class);
+        when(tenantService.workbenchThemePolicy("tenant-a"))
+                .thenReturn(new TenantWorkbenchThemePolicy("dark", List.of("dark"),
+                        Map.of("dark", new TenantWorkbenchThemePolicy.Colors("#984011", null, "warm"))));
+        var controller = new LoginWebController(mock(UserSessionService.class), tenantService);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
+                .addFilters(new CurrentUserWebFilter(() -> Optional.of(
+                        CurrentUser.tenantUser("user-1", "Alice", "tenant-a", "org-1"))))
+                .build();
+
+        try (var executionTenant = TenantContext.use("tenant-b")) {
+            mvc.perform(get("/iam.auth/workbench-theme").param("tenantId", "tenant-b"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.defaultSkinId").value("dark"))
+                    .andExpect(jsonPath("$.overrides.dark.primary").value("#984011"))
+                    .andExpect(jsonPath("$.overrides.dark.surfaceTone").value("warm"));
+        }
+        verify(tenantService).workbenchThemePolicy("tenant-a");
+    }
+
+    @Test
+    void workbenchThemeRequiresAuthentication() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new LoginWebController(mock(UserSessionService.class)))
+                .setControllerAdvice(new PlatformWebExceptionHandler())
+                .build();
+        mvc.perform(get("/iam.auth/workbench-theme")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void shouldExposeActiveLockedTenantBrandingBeforeAuthentication() throws Exception {
         TenantService tenantService = mock(TenantService.class);
         when(tenantService.loginBranding("tenant-a"))
@@ -112,7 +145,8 @@ class LoginWebControllerTest {
                 .andExpect(jsonPath("$.tenantId").value("tenant-a"))
                 .andExpect(jsonPath("$.branding.lightLogo").value("data:image/png;base64,bGlnaHQ="))
                 .andExpect(jsonPath("$.branding.title").value("租户 A"))
-                .andExpect(jsonPath("$.branding.subtitle").value("租户专属工作台"));
+                .andExpect(jsonPath("$.branding.subtitle").value("租户专属工作台"))
+                .andExpect(jsonPath("$.branding.workbenchThemePolicy").doesNotExist());
 
         verify(tenantService).loginBranding("tenant-a");
     }

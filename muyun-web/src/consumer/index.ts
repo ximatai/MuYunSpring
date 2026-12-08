@@ -98,14 +98,27 @@ export { usePersonalAccessTokenAccess } from '../app/usePersonalAccessTokenAcces
 export type { AppWorkbenchNavigation } from './workbenchNavigation';
 export { configureUserPreferencePersistence } from './userPreferencePersistence';
 export { default as ChangeOwnPasswordDialog } from '../app/ChangeOwnPasswordDialog.vue';
-export { default as ThemeSkinPreferencesDialog } from '../app/ThemeSkinPreferencesDialog.vue';
+export { default as ThemeSkinPreferencesDialog } from '../app/BuiltinThemeSkinPreferencesDialog.vue';
 export {
   restoreThemeSkinPreference,
   saveThemeSkinPreference,
   themeSkinPreferenceKey,
 } from '../app/themeSkinPreference';
 export { defaultUiThemeSkinId, UiThemeProvider, uiThemeSkinById, uiThemeSkins } from '../vue-ui-antdv/index';
-export type { UiThemeSkin, UiThemeSkinId } from '../vue-ui-antdv/index';
+export type {
+  UiSkinPickerTheme,
+  UiSupportTheme,
+  UiTheme,
+  UiThemeSkin,
+  UiThemeSkinId,
+  UiThemeTone,
+} from '../vue-ui-antdv/index';
+export {
+  createWorkbenchTheme,
+  provideWorkbenchTheme,
+  type WorkbenchTheme,
+  type WorkbenchThemeCatalog,
+} from '../app/workbenchTheme';
 export { default as DateTimeText } from '../platform-components/DateTimeText.vue';
 export { default as BusinessNotificationPanel } from '../platform-components/BusinessNotificationPanel.vue';
 export { default as DurationSecondsInput } from '../platform-components/DurationSecondsInput.vue';

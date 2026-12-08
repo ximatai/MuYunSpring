@@ -5,14 +5,14 @@ import type {
   ModulePageEnhancement,
   ModulePageFormContributionState,
 } from '@muyun/dynamic-page-runtime';
+import TenantWorkbenchThemeDrawer from './tenant/TenantWorkbenchThemeDrawer.vue';
 import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSection.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
 import TenantDirectoryProvisioningDrawer from './tenant/TenantDirectoryProvisioningDrawer.vue';
 
 /**
  * IAM-specific presentation around the descriptor-owned tenant CRUD surface.
- * Standard records remain owned by ModulePageHost; this contribution only
- * renders the tenant application's authorized child-resource capability.
+ * Standard records remain owned by ModulePageHost. Dedicated actions host related IAM configuration.
  */
 export const tenantModulePageEnhancement: ModulePageEnhancement = {
   id: 'iam-tenant-standard-page-enhancement',
@@ -52,6 +52,28 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
   },
   detail: {
     actions: [
+      {
+        key: 'tenant-workbench-theme',
+        title: '工作台主题',
+        titleKey: 'platform.workbench-theme.heading',
+        actionLevel: 'standard',
+        iconName: 'skin',
+        state: (record, context) => ({
+          visible:
+            record.enabled !== false &&
+            context?.currentUser?.system === true &&
+            context.module.can('update', String(record.id)),
+        }),
+        run({ openDrawer }) {
+          openDrawer({
+            title: '工作台主题',
+            titleKey: 'platform.workbench-theme.heading',
+            dismissal: 'dismissible',
+            width: 'extraWide',
+            component: TenantWorkbenchThemeDrawer,
+          });
+        },
+      },
       {
         key: 'tenant-directory-provisioning',
         title: '外部目录与开户',

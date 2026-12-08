@@ -143,6 +143,45 @@ if (allowed) await logout();
 
 处理中的操作会阻止退出；草稿确认期间若开始处理操作，守卫会再次检查并阻止退出。确认丢弃不会清空页面状态，实际销毁由宿主执行。强制失效的登录会话仍应按安全恢复流程清理，不能被草稿确认阻止。
 
+## 产品主题目录
+
+从根包导入 `createWorkbenchTheme`，在应用根创建一次主题状态。无参使用平台四套皮肤和默认工程蓝。传入
+`{ skins, defaultSkinId }` 时，`skins` 按声明顺序替换整份目录。需要保留的内置皮肤可用 `uiThemeSkinById`
+取得并显式加入。每条皮肤提供稳定的 `id`、名称、描述和完整的 `UiTheme`，可选的
+`titleKey` / `descriptionKey` 用于语言资源。空目录、空白或重复 ID、目录内缺少默认 ID 会在创建时抛错。
+
+```vue
+<UiThemeProvider :theme="workbenchTheme.activeSkin.theme" scope="global">
+  <AppWorkbenchShell
+    :startup="startup"
+    :location="route.fullPath"
+    :account-context="accountContext"
+    :workbench-theme="workbenchTheme"
+  />
+</UiThemeProvider>
+```
+
+选择皮肤时，工作台更新同一份主题状态，根 Provider 随即更新页面和浮层。直接使用
+`WorkbenchAccountCenter` 的宿主也传入 `workbench-theme`，并将 `workbenchTheme.activeSkin.theme.appearance`
+传给低层 `Workbench` 的 `theme-appearance`。目录模式通过这份状态读取当前皮肤。现有宿主仍可直接
+使用四个内置 ID 的 `v-model:skin-id`。
+
+账户偏好仍以 `workbench.theme-skin` 保存稳定的字符串 ID。未配置租户主题时，沿用产品目录和设备缓存。
+选色立即生效，账户保存成功后才确认该选择。保存失败或切换会话时回退尚未确认的选择。
+
+接入租户主题时，在登录后用带认证的 HTTP client 请求 `GET /iam.auth/workbench-theme`，并将结果填入
+`startup.session.workbenchThemePolicy`。该字段由 `AppWorkbenchShell` 交给标准账户中心。直接使用账户中心的
+宿主可传入 `tenant-theme-policy`，并用 `provideWorkbenchTheme(() => workbenchTheme)` 向租户管理子树提供
+基础目录。租户配置所用的产品 ID 由 1–64 个 ASCII 字母、数字、点、连字符或下划线组成，首字符为字母或数字。
+
+切换会话时，宿主应在认证启动数据就绪后替换 `startup.session` 快照。工作台等待新快照期间回到产品配色。
+策略请求临时失败时传入 `startup.session.workbenchThemePolicyUnavailable: true`，标准账户中心暂停选色及主题偏好写入。旧接口的 404 和无配置仍沿用产品主题。
+
+选择顺序为有效的账户偏好、有效的租户默认、可用的产品默认、目录中首个允许主题。下架主题不会覆写已存偏好。
+当旧策略引用的主题全部下架时，账户菜单会说明原因并恢复完整产品目录。本地模式使用
+`accountContext.preferencePersistence: 'local'`。启用租户主题时，本地选色按认证租户和账户保存；未配置时沿用
+原设备偏好。完整配色与装配见 [产品主题消费示例](../../muyun-web/examples/business-web/src/ProductThemeWorkbenchExample.vue)。
+
 ## 同一模块的自定义菜单页面
 
 宿主在代码菜单中使用 `@PlatformMenu(route = "/app/todo")`，或在菜单配置 API 中填写同一个 `route`。同模块保留一条空 `route` 的菜单即可独立打开标准管理页。宿主直接消费 `/platform.menu/mine`，通过 `AppWorkbenchShell` 的 `resolveOptions.businessMenuRoutes` 传入精确的路径与模块映射，例如 `{ '/app/todo': 'demo.todo_item' }`。页面注册和渲染使用同一份目录，只有描述符的 `target.route` 和 `target.moduleAlias` 都与目录项匹配时才装载该组件。

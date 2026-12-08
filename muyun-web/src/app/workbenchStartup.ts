@@ -1,4 +1,5 @@
 import {
+  normalizeError,
   platformLanguageContext,
   type LanguageContext,
   type MenuClient,
@@ -51,19 +52,34 @@ export async function loadWorkbenchStartupState(
   clients: WorkbenchStartupClients,
   options: PageDescriptorResolveOptions = {},
 ): Promise<WorkbenchStartupState> {
-  const [currentUser, menuResponse, tenantBranding] = await Promise.all([
+  const [currentUser, menuResponse, tenantBranding, themeSettings] = await Promise.all([
     clients.sessionClient.current(),
     clients.menuClient.mine(),
     loadTenantBranding(clients.sessionClient),
+    loadTenantTheme(clients.sessionClient),
   ]);
   const initialTab = initialTabOf(menuResponse.records, options);
 
   return {
-    session: { currentUser, ...(tenantBranding ? { tenantBranding } : {}) },
+    session: {
+      currentUser,
+      ...(tenantBranding ? { tenantBranding } : {}),
+      ...themeSettings,
+    },
     menus: menuResponse.records,
     tabs: initialTab ? [initialTab] : [],
     activeTabKey: initialTab?.key,
   };
+}
+
+async function loadTenantTheme(sessionClient: SessionClient) {
+  try {
+    const workbenchThemePolicy = await sessionClient.workbenchThemePolicy?.();
+    return workbenchThemePolicy ? { workbenchThemePolicy } : {};
+  } catch (error) {
+    // Hosts may connect to a server predating this optional endpoint.
+    return normalizeError(error).status === 404 ? {} : { workbenchThemePolicyUnavailable: true };
+  }
 }
 
 /** Branding is decorative; a transient failure must not prevent an authenticated workbench from starting. */

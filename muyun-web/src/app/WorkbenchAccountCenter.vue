@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import {
   createAuthClient,
   createExternalLoginClient,
@@ -29,18 +29,29 @@ import { useCurrentUserProfile } from './useCurrentUserProfile';
 import { usePersonalAccessTokenAccess } from './usePersonalAccessTokenAccess';
 import {
   themeSkinPreferenceKey,
-  restoreThemeSkinPreference,
-  saveThemeSkinPreference,
+  restoreCatalogSkinPreference,
   type ThemeSkinPreferenceFailure,
 } from './themeSkinPreference';
+import {
+  attachWorkbenchThemePolicy,
+  detachWorkbenchThemePolicy,
+  type WorkbenchTheme,
+} from './workbenchTheme';
+import type { TenantWorkbenchThemePolicy } from '@muyun/web-contracts';
 
 defineOptions({ name: 'WorkbenchAccountCenter', inheritAttrs: false });
-const props = defineProps<{
-  context?: WorkbenchAccountContext;
-  menu?: WorkbenchAccountMenuOptions;
-  beforeCommand?: WorkbenchAccountCommandGuard;
-  skinId?: UiThemeSkinId;
-}>();
+const props = withDefaults(
+  defineProps<{
+    context?: WorkbenchAccountContext;
+    menu?: WorkbenchAccountMenuOptions;
+    beforeCommand?: WorkbenchAccountCommandGuard;
+    skinId?: UiThemeSkinId;
+    workbenchTheme?: WorkbenchTheme;
+    tenantThemePolicy?: TenantWorkbenchThemePolicy;
+    tenantThemeUnavailable?: boolean;
+  }>(),
+  { tenantThemeUnavailable: undefined },
+);
 const emit = defineEmits<{
   userCommand: [key: string];
   logout: [reason: 'requested' | 'passwordChanged'];
@@ -64,6 +75,12 @@ const profileHttp = computed(() => {
     : undefined;
 });
 const token = () => props.context?.token;
+const policyPending = ref(false);
+watch([token, () => props.tenantThemePolicy], ([next, policy], [previous, oldPolicy]) => {
+  if (policy !== oldPolicy || !policy) policyPending.value = false;
+  else if (next !== previous) policyPending.value = true;
+});
+const themeUnavailable = computed(() => props.tenantThemeUnavailable ?? policyPending.value);
 const identity = () => {
   const user = props.context?.currentUser;
   return JSON.stringify([token(), user?.userId, user?.tenantId, user?.organizationId, user?.system]);
@@ -93,29 +110,36 @@ const access = usePersonalAccessTokenAccess({
   sessionToken: () =>
     props.context?.currentUser && !props.menu?.hiddenCommands?.includes('accessTokens') ? token() : undefined,
 });
-const items = computed(() =>
-  props.context ? createWorkbenchAccountMenu(language, props.menu, access.available.value) : undefined,
-);
+const items = computed(() => {
+  if (!props.context) return undefined;
+  const commands = createWorkbenchAccountMenu(language, props.menu, access.available.value);
+  return themeUnavailable.value ? commands.filter(({ key }) => key !== 'themeSkin') : commands;
+});
 const active = ref<WorkbenchAccountCommand>();
 const mandatoryPasswordRecovery = ref(false);
-const busy = ref(false);
+const accountBusy = ref(false);
+const pendingTheme = shallowRef<{ id: string; rollback: () => void }>();
+const busy = computed(() => accountBusy.value || !!pendingTheme.value);
 const loading = ref(false);
 const error = ref<() => string>();
 const currentPassword = ref('');
 const newPassword = ref('');
 const confirmPassword = ref('');
-const selectedSkin = ref(
+const legacySkinId = ref(
   uiThemeSkinById(props.skinId ?? userPreferences.get(themeSkinPreferenceKey, defaultUiThemeSkinId)).id,
 );
+const selectedSkinId = computed(() => props.workbenchTheme?.activeSkin.id ?? legacySkinId.value);
 const themeFailure = ref<ThemeSkinPreferenceFailure>();
 let epoch = 0;
 let commandRevision = 0;
 let profileLoadRevision = 0;
 let themeRevision = 0;
+let accountThemePreference: unknown;
+const themeOwner = Symbol('workbench account theme');
 watch(
   () => props.skinId,
   (id) => {
-    if (id) selectedSkin.value = uiThemeSkinById(id).id;
+    if (id) legacySkinId.value = uiThemeSkinById(id).id;
   },
 );
 function clearPassword() {
@@ -126,22 +150,44 @@ function clearPassword() {
 function reset() {
   ++epoch;
   ++commandRevision;
-  ++themeRevision;
   active.value = undefined;
   mandatoryPasswordRecovery.value = false;
-  busy.value = false;
+  accountBusy.value = false;
   loading.value = false;
   error.value = undefined;
-  themeFailure.value = undefined;
   clearPassword();
 }
+function invalidateThemeSelection(restore = true) {
+  ++themeRevision;
+  const pending = pendingTheme.value;
+  pendingTheme.value = undefined;
+  if (restore) pending?.rollback();
+  themeFailure.value = undefined;
+}
+watch(accountScope, reset, { flush: 'sync' });
 watch(
-  [identity, () => props.context?.http, token],
-  () => {
-    reset();
-    if (token() && props.context?.currentUser) void restoreSkin();
+  [
+    accountScope,
+    () => props.context?.preferencePersistence === 'local',
+    () => props.workbenchTheme,
+    themeUnavailable,
+  ],
+  ([, , theme], previous) => {
+    invalidateThemeSelection(previous?.[2] === theme);
+    if (previous?.[2] !== theme) detachWorkbenchThemePolicy(previous?.[2], themeOwner);
+    accountThemePreference = undefined;
+    applyTenantPolicy();
+    if (preferenceIdentity.value && !themeUnavailable.value) void restoreSkin();
   },
-  { immediate: true, flush: 'sync' },
+  { immediate: true },
+);
+watch(
+  () => props.tenantThemePolicy,
+  () => {
+    const pending = pendingTheme.value?.id;
+    applyTenantPolicy(pending);
+    if (pending && selectedSkinId.value !== pending) invalidateThemeSelection();
+  },
 );
 watch(
   active,
@@ -160,8 +206,10 @@ watch(items, (value) => {
     !mandatoryPasswordRecovery.value &&
     value &&
     !value.some((item) => item.key === active.value)
-  )
+  ) {
+    invalidateThemeSelection();
     reset();
+  }
 });
 function close() {
   if (!busy.value) {
@@ -176,43 +224,107 @@ function showError(cause: unknown) {
   const failure = normalizeError(cause);
   error.value = () => userFacingErrorMessage(failure, language);
 }
-function setSkin(id: UiThemeSkinId) {
-  selectedSkin.value = id;
-  emit('update:skinId', id);
+function setSkin(id: string, theme: WorkbenchTheme | undefined) {
+  if (theme) {
+    theme.setSkinId(id);
+    return;
+  }
+  legacySkinId.value = uiThemeSkinById(id).id;
+  emit('update:skinId', legacySkinId.value);
+}
+function effectiveTenantPolicy() {
+  return props.context?.currentUser && !themeUnavailable.value ? props.tenantThemePolicy : undefined;
+}
+function deviceThemePreferenceKey(policy = effectiveTenantPolicy()) {
+  const user = props.context?.currentUser;
+  return policy && user && props.workbenchTheme?.setTenantPolicy
+    ? `${themeSkinPreferenceKey}:${JSON.stringify([user.tenantId ?? null, user.userId])}`
+    : themeSkinPreferenceKey;
+}
+function applyTenantPolicy(pending?: string) {
+  const theme = props.workbenchTheme;
+  if (!theme?.setTenantPolicy) return;
+  const policy = effectiveTenantPolicy();
+  const preferred =
+    props.context?.preferencePersistence === 'local'
+      ? userPreferences.get(deviceThemePreferenceKey(policy), undefined)
+      : (accountThemePreference ??
+        (policy ? undefined : userPreferences.get(themeSkinPreferenceKey, undefined)));
+  attachWorkbenchThemePolicy(theme, themeOwner, policy, pending ?? preferred);
 }
 async function restoreSkin() {
-  if (props.context?.preferencePersistence === 'local') return;
   const run = ++themeRevision;
+  const theme = props.workbenchTheme;
+  const resolveSkin = (value: unknown) => (theme ? theme.resolveSkin(value) : uiThemeSkinById(value));
+  const fallback = resolveSkin(selectedSkinId.value).id;
   try {
-    const id = await restoreThemeSkinPreference(
-      userPreferences,
-      selectedSkin.value,
-      () => run === themeRevision,
-    );
-    if (run === themeRevision) setSkin(id);
-  } catch {
-    /* A preference service failure does not block the workbench. */
-  }
-}
-async function selectSkin(id: UiThemeSkinId) {
-  if (busy.value || id === selectedSkin.value) return;
-  const run = ++themeRevision;
-  const previous = selectedSkin.value;
-  setSkin(id);
-  busy.value = true;
-  themeFailure.value = undefined;
-  try {
-    if (props.context?.preferencePersistence === 'local') {
-      await userPreferences.set(themeSkinPreferenceKey, id, { persistence: 'local' });
+    if (theme?.setTenantPolicy) {
+      const preferred = await userPreferences.restore<unknown>(themeSkinPreferenceKey, undefined, {
+        persistence: 'backend',
+      });
+      if (run !== themeRevision) return;
+      accountThemePreference = preferred;
+      const policy = effectiveTenantPolicy();
+      applyTenantPolicy();
+      // Unconfigured workbenches share the device preference.
+      if (!policy)
+        await userPreferences.set(themeSkinPreferenceKey, theme.activeSkin.id, { persistence: 'local' });
       return;
     }
-    const result = await saveThemeSkinPreference(userPreferences, id, previous, () => run === themeRevision);
+    const id = await restoreCatalogSkinPreference(
+      userPreferences,
+      fallback,
+      () => run === themeRevision,
+      (value) => resolveSkin(value).id,
+    );
+    if (run === themeRevision) setSkin(id, theme);
+  } catch {
+    // The active theme already supplies the fallback while the account preference is unavailable.
+  }
+}
+async function selectSkin(id: string) {
+  if (
+    themeUnavailable.value ||
+    busy.value ||
+    id === selectedSkinId.value ||
+    (props.workbenchTheme && !props.workbenchTheme.skins.some((skin) => skin.id === id))
+  )
+    return;
+  const run = ++themeRevision;
+  const theme = props.workbenchTheme;
+  const previous = selectedSkinId.value;
+  themeFailure.value = undefined;
+  if (props.context?.preferencePersistence === 'local') {
+    void userPreferences.set(deviceThemePreferenceKey(), id, { persistence: 'local' });
+    setSkin(id, theme);
+    return;
+  }
+
+  const rollback = () => {
+    if (theme?.setTenantPolicy) {
+      applyTenantPolicy();
+    } else if ((theme?.activeSkin.id ?? legacySkinId.value) === id) {
+      setSkin(previous, theme);
+    }
+  };
+  pendingTheme.value = { id, rollback };
+  setSkin(id, theme);
+  try {
+    if (run !== themeRevision) return;
+    await userPreferences.set(themeSkinPreferenceKey, id, { persistence: 'backend' });
+    // The device cache supplies the next account's fallback, so only mirror a confirmed selection.
     if (run === themeRevision) {
-      setSkin(result.skinId);
-      themeFailure.value = result.failure;
+      accountThemePreference = id;
+      if (!effectiveTenantPolicy())
+        await userPreferences.set(themeSkinPreferenceKey, id, { persistence: 'local' });
+    }
+  } catch {
+    if (run === themeRevision) {
+      rollback();
+      themeFailure.value = 'save-failed';
     }
   } finally {
-    if (run === themeRevision) busy.value = false;
+    if (run === themeRevision) pendingTheme.value = undefined;
   }
 }
 async function select(key: string) {
@@ -275,7 +387,7 @@ async function loadProfile() {
 async function saveProfile(value: { mobile: string; email: string; avatarAssetId?: string }) {
   if (busy.value) return;
   const run = epoch;
-  busy.value = true;
+  accountBusy.value = true;
   error.value = undefined;
   try {
     if ((await profile.save(value)) && run === epoch) {
@@ -285,7 +397,7 @@ async function saveProfile(value: { mobile: string; email: string; avatarAssetId
   } catch (cause) {
     if (run === epoch) showError(cause);
   } finally {
-    if (run === epoch) busy.value = false;
+    if (run === epoch) accountBusy.value = false;
   }
 }
 function passwordError() {
@@ -315,7 +427,7 @@ async function savePassword() {
     return;
   }
   const run = epoch;
-  busy.value = true;
+  accountBusy.value = true;
   error.value = undefined;
   try {
     await auth.changeOwnPassword(
@@ -330,17 +442,22 @@ async function savePassword() {
   } catch (cause) {
     if (run === epoch) showError(cause);
   } finally {
-    if (run === epoch) busy.value = false;
+    if (run === epoch) accountBusy.value = false;
   }
 }
 /** Mandatory credential recovery is independent of optional menu visibility and business guards. */
 async function requestPasswordChange() {
   await nextTick();
+  invalidateThemeSelection();
   reset();
   mandatoryPasswordRecovery.value = true;
   active.value = 'changePassword';
 }
-onBeforeUnmount(reset);
+onBeforeUnmount(() => {
+  invalidateThemeSelection(false);
+  detachWorkbenchThemePolicy(props.workbenchTheme, themeOwner);
+  reset();
+});
 defineExpose({ requestPasswordChange });
 </script>
 
@@ -350,7 +467,7 @@ defineExpose({ requestPasswordChange });
     :select="select"
     :refresh="access.refresh"
     :profile="profile.profile.value"
-    :skin-id="selectedSkin"
+    :skin-id="legacySkinId"
   />
   <WorkbenchLanguageSettings
     v-if="context"
@@ -388,8 +505,10 @@ defineExpose({ requestPasswordChange });
   />
   <ThemeSkinPreferencesDialog
     :open="active === 'themeSkin'"
-    :skins="uiThemeSkins"
-    :active-skin-id="selectedSkin"
+    :skins="workbenchTheme?.skins ?? uiThemeSkins"
+    :unavailable-policy="workbenchTheme?.unavailablePolicy"
+    :local-only="context?.preferencePersistence === 'local'"
+    :active-skin-id="selectedSkinId"
     :saving="busy"
     :failure="themeFailure"
     @close="close"

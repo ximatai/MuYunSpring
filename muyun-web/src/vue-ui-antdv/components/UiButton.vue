@@ -109,14 +109,6 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-:deep(.ant-btn-primary.ui-button--theme-solid:not(:disabled)) {
-  color: var(--muyun-theme-on-base);
-}
-
-:deep(.ant-btn-primary.ant-btn-dangerous.ui-button--danger-solid:not(:disabled)) {
-  color: var(--muyun-danger-on-base);
-}
-
 /* Selected tools stay visibly active without competing with primary submit actions. */
 :global(.ant-btn.ui-button--selected.ui-button--selected:not(:disabled)) {
   border-color: color-mix(in srgb, var(--muyun-primary) 24%, transparent);

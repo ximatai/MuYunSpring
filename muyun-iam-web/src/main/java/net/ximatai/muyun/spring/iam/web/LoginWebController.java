@@ -14,6 +14,7 @@ import net.ximatai.muyun.spring.iam.user.CurrentUserProfileService;
 import net.ximatai.muyun.spring.iam.user.UpdateCurrentUserProfileRequest;
 import net.ximatai.muyun.spring.iam.user.UserSessionService;
 import net.ximatai.muyun.spring.iam.tenant.TenantBranding;
+import net.ximatai.muyun.spring.iam.tenant.TenantWorkbenchThemePolicy;
 import net.ximatai.muyun.spring.iam.tenant.TenantLoginContext;
 import net.ximatai.muyun.spring.iam.tenant.TenantLoginMethodContributor;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
@@ -119,6 +120,12 @@ public class LoginWebController {
         return tenantId == null || tenantId.isBlank() || tenantService == null
                 ? TenantBranding.empty()
                 : tenantService.branding(tenantId);
+    }
+
+    @GetMapping("/workbench-theme")
+    public TenantWorkbenchThemePolicy workbenchTheme() {
+        String tenantId = currentUser().tenantId();
+        return tenantId == null || tenantService == null ? null : tenantService.workbenchThemePolicy(tenantId);
     }
 
     /**

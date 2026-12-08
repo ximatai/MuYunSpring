@@ -1,8 +1,8 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="SkinId extends string">
 import { computed } from 'vue';
 import type { ThemeSkinPreferenceFailure } from './themeSkinPreference';
 import { useLanguageContext } from '@muyun/web-core';
-import { UiModal, type UiThemeSkin, type UiThemeSkinId } from '@muyun/vue-ui-antdv';
+import { UiModal, type UiThemeSkin } from '@muyun/vue-ui-antdv';
 
 const language = useLanguageContext();
 
@@ -11,9 +11,11 @@ defineOptions({ name: 'ThemeSkinPreferencesDialog' });
 const props = withDefaults(
   defineProps<{
     open: boolean;
-    skins: readonly UiThemeSkin[];
-    activeSkinId: UiThemeSkinId;
+    skins: readonly Readonly<UiThemeSkin<SkinId>>[];
+    activeSkinId: SkinId;
     saving?: boolean;
+    unavailablePolicy?: boolean;
+    localOnly?: boolean;
     error?: string;
     failure?: ThemeSkinPreferenceFailure;
   }>(),
@@ -31,7 +33,7 @@ const displayError = computed(() =>
 
 const emit = defineEmits<{
   close: [];
-  select: [skinId: UiThemeSkinId];
+  select: [skinId: SkinId];
 }>();
 
 function moveSkinFocus(event: KeyboardEvent, currentIndex: number) {
@@ -39,19 +41,19 @@ function moveSkinFocus(event: KeyboardEvent, currentIndex: number) {
   if (!keys.includes(event.key)) return;
   event.preventDefault();
   const group = event.currentTarget instanceof HTMLElement ? event.currentTarget.parentElement : undefined;
-  const count = group?.children.length ?? 0;
-  if (!count) return;
+  const count = props.skins.length;
+  if (!group || !count) return;
   const nextIndex =
     event.key === 'Home'
       ? 0
       : event.key === 'End'
         ? count - 1
         : (currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + count) % count;
-  const nextCard = group?.children.item(nextIndex) as HTMLElement | null;
-  const nextSkin = nextCard?.dataset.skinId;
+  const nextCard = group.children.item(nextIndex);
+  const nextSkin = props.skins[nextIndex];
   if (!nextSkin) return;
-  emit('select', nextSkin as UiThemeSkinId);
-  nextCard?.focus();
+  emit('select', nextSkin.id);
+  if (nextCard instanceof HTMLElement) nextCard.focus();
 }
 </script>
 
@@ -76,13 +78,23 @@ function moveSkinFocus(event: KeyboardEvent, currentIndex: number) {
         </h2>
         <p>
           {{
-            language.t(
-              'platform.screen.ThemeSkinPreferencesDialog.your-appearance-preference-is-saved-to-this-account',
-              '皮肤会同步保存到当前账号，并在下次启动时优先恢复。',
-            )
+            localOnly
+              ? language.t('platform.workbench-theme.saved-on-device', '皮肤会保存在当前浏览器。')
+              : language.t(
+                  'platform.screen.ThemeSkinPreferencesDialog.your-appearance-preference-is-saved-to-this-account',
+                  '皮肤会同步保存到当前账号，并在下次启动时优先恢复。',
+                )
           }}
         </p>
       </header>
+      <p v-if="unavailablePolicy" role="status">
+        {{
+          language.t(
+            'platform.workbench-theme.policy-unavailable',
+            '租户配置的主题已下架，当前可使用产品主题。',
+          )
+        }}
+      </p>
       <p v-if="displayError" class="theme-skin-error" role="alert">{{ displayError }}</p>
       <div
         class="theme-skin-grid"

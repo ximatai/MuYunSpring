@@ -16,7 +16,9 @@ import type {
 import { userPreferences } from '../web-core';
 import Workbench from '../platform-workbench/Workbench.vue';
 import WorkbenchAccountCenter from '../app/WorkbenchAccountCenter.vue';
+import { provideCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
 import type { UiThemeSkinId } from '@muyun/vue-ui-antdv';
+import { provideWorkbenchTheme, type WorkbenchTheme } from '../app/workbenchTheme';
 import type {
   WorkbenchAccountContext,
   WorkbenchAccountMenuOptions,
@@ -76,6 +78,8 @@ const props = withDefaults(
     accountMenu?: WorkbenchAccountMenuOptions;
     beforeAccountCommand?: WorkbenchAccountCommandGuard;
     skinId?: UiThemeSkinId;
+    /** Shared with the host's UiThemeProvider when using a workbench theme catalog. */
+    workbenchTheme?: WorkbenchTheme;
     /** Host-owned authenticated menu loader; refreshing preserves all page instances. */
     loadMenus?: () => Promise<MenuTreeNode[]>;
     /** The consumer router's current full path, including search and hash. */
@@ -100,6 +104,7 @@ const props = withDefaults(
     accountMenu: undefined,
     beforeAccountCommand: undefined,
     skinId: undefined,
+    workbenchTheme: undefined,
     currentUserEmployeeName: undefined,
     resolveOptions: () => ({}),
     loadMenus: undefined,
@@ -128,15 +133,33 @@ providePlatformTimeZoneContext(
   computed(() => props.startup.session.currentUser?.timeZone ?? hostTimeZone?.value),
 );
 
+provideWorkbenchTheme(() => props.workbenchTheme);
+const sessionPending = ref(false);
+watch(
+  [() => props.accountContext?.token, () => props.startup.session],
+  ([token, session], [previousToken, previousSession]) => {
+    if (session !== previousSession) sessionPending.value = false;
+    else if (token !== previousToken) sessionPending.value = true;
+  },
+);
+const sessionUser = computed(() =>
+  props.workbenchTheme && sessionPending.value ? undefined : props.startup.session.currentUser,
+);
+provideCurrentUserContext(
+  sessionUser,
+  computed(() => {
+    void props.accountContext?.token;
+    return Symbol();
+  }),
+);
+
 const notificationScope = computed(() => {
   void props.accountContext?.token;
   void props.notificationScopeKey;
   return Symbol();
 });
 const resolvedAccountContext = computed(() =>
-  props.accountContext
-    ? { ...props.accountContext, currentUser: props.startup.session.currentUser }
-    : undefined,
+  props.accountContext ? { ...props.accountContext, currentUser: sessionUser.value } : undefined,
 );
 async function guardAccountCommand(command: {
   key: string;
@@ -525,6 +548,11 @@ async function restoreLockedTabs() {
     :menu="accountMenu"
     :before-command="guardAccountCommand"
     :skin-id="skinId"
+    :workbench-theme="workbenchTheme"
+    :tenant-theme-policy="sessionPending ? undefined : startup.session.workbenchThemePolicy"
+    :tenant-theme-unavailable="
+      !!workbenchTheme && (sessionPending || startup.session.workbenchThemePolicyUnavailable === true)
+    "
     @user-command="emit('userCommand', $event)"
     @logout="emit('logout', $event)"
     @update:skin-id="emit('update:skinId', $event)"
@@ -545,7 +573,7 @@ async function restoreLockedTabs() {
       :notification-resolve-options="resolveOptions"
       :notification-scope-key="notificationScope"
       :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
-      :theme-appearance="themeAppearance"
+      :theme-appearance="workbenchTheme?.activeSkin.theme.appearance ?? themeAppearance"
       @select-menu="selectMenu"
       @change-tab="changeTab"
       @close-tab="closeTab"

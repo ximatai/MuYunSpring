@@ -35,14 +35,7 @@ import {
   pageDescriptorToUrl,
   type WorkbenchRealtimeStatus,
 } from '@muyun/platform-workbench';
-import {
-  UiThemeProvider,
-  UiLanguageProvider,
-  confirmAction,
-  defaultUiThemeSkinId,
-  uiThemeSkinById,
-  type UiThemeSkinId,
-} from '@muyun/vue-ui-antdv';
+import { UiThemeProvider, UiLanguageProvider, confirmAction } from '@muyun/vue-ui-antdv';
 import {
   presentPlatformError,
   presentPlatformSuccess,
@@ -161,7 +154,7 @@ import {
   workbenchRouteWriteFor,
   type WorkbenchNavigationIntent,
 } from './app/workbenchRouteSync';
-import { themeSkinPreferenceKey } from './app/themeSkinPreference';
+import { createWorkbenchTheme, provideWorkbenchTheme } from './app/workbenchTheme';
 
 // Local host demonstration; excluded from production builds.
 const DevelopmentTopbarActions = import.meta.env.DEV
@@ -421,14 +414,17 @@ const loginLoading = ref(false);
 const logoutLoading = ref(false);
 const accountCenter = ref<InstanceType<typeof WorkbenchAccountCenter>>();
 const accountSessionToken = useEffectiveAuthToken(import.meta.env.VITE_MUYUN_AUTH_TOKEN);
+const startupSessionToken = shallowRef<string>();
 const notificationScope = computed(() => {
   void accountSessionToken.value;
   return Symbol();
 });
-const themeSkinId = ref<UiThemeSkinId>(
-  uiThemeSkinById(userPreferences.get(themeSkinPreferenceKey, defaultUiThemeSkinId)).id,
-);
-const activeThemeSkin = computed(() => uiThemeSkinById(themeSkinId.value));
+const workbenchTheme = createWorkbenchTheme();
+provideWorkbenchTheme(() => workbenchTheme);
+let workbenchLoadRevision = 0;
+onUnmounted(() => {
+  ++workbenchLoadRevision;
+});
 const lockedTabs = ref<MenuTab[]>([]);
 const securityNotification = ref<WebUserNotification>();
 const businessNotifications = ref<WebBusinessNotification[]>([]);
@@ -466,7 +462,13 @@ let lockedTabPreferenceWrite = Promise.resolve();
 
 configureModuleContext({ httpFactory: createBackendHttpClient });
 provideModuleContextConfig({ httpFactory: createBackendHttpClient });
-provideCurrentUserContext(currentUser);
+provideCurrentUserContext(
+  currentUser,
+  computed(() => {
+    void accountSessionToken.value;
+    return Symbol();
+  }),
+);
 providePlatformTimeZoneContext(currentTimeZone);
 const menuRefresh = createWorkbenchMenuRefresh({
   ready: () => Boolean(startup.value) && !loginRequired.value && !logoutLoading.value,
@@ -522,7 +524,7 @@ const accountContext = computed(() => ({
   http: anonymousHttpClient,
   preferencePersistence: usesMockStartup() ? ('local' as const) : ('backend' as const),
   token: accountSessionToken.value,
-  currentUser: currentUser.value,
+  currentUser: startupSessionToken.value === accountSessionToken.value ? currentUser.value : undefined,
 }));
 const assistantAvailability = useAssistantAvailability({
   identity: () => {
@@ -622,11 +624,15 @@ watch(
 );
 
 async function loadWorkbench() {
+  const loadRevision = ++workbenchLoadRevision;
+  const sessionToken = accountSessionToken.value;
+  const current = () => loadRevision === workbenchLoadRevision && sessionToken === accountSessionToken.value;
   menuRefresh.invalidate();
   loading.value = true;
   error.value = undefined;
   try {
     const startupState = await loadAppWorkbenchStartupState();
+    if (!current()) return;
     syncModulePageWorkspaceViewContributions();
     const sessionTabs = restoreWorkbenchSessionTabs(startupState.session.currentUser.userId);
     const restoredSessionTabs = sessionTabs
@@ -649,16 +655,20 @@ async function loadWorkbench() {
       state.menus,
       platformAdminRouteResolveOptions,
     );
+    if (!current()) return;
     lockedTabs.value = restoredLockedTabs;
     const arrangedState = { ...state, tabs: arrangeLockedMenuTabs(state.tabs ?? [], restoredLockedTabs) };
+    startupSessionToken.value = sessionToken;
     startup.value = arrangedState;
     await ensureMenuRoutes(arrangedState.menus);
+    if (!current()) return;
     activeTabKey.value = arrangedState.activeTabKey;
     commitRenderedTab(arrangedState.activeTabKey);
     loginRequired.value = false;
     reconnectRealtime();
     syncBrowserUrl(arrangedState, 'replace');
   } catch (cause) {
+    if (!current()) return;
     if (isPasswordChangeRequiredError(cause)) {
       openChangeOwnPasswordDialog();
       return;
@@ -674,7 +684,7 @@ async function loadWorkbench() {
     }
     error.value = userFacingErrorMessage(normalizeError(cause));
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -905,6 +915,7 @@ function forceLocalLogout() {
   if (loginRequired.value && !startup.value) {
     return;
   }
+  ++workbenchLoadRevision;
   menuRefresh.invalidate();
   clearSecurityLogoutTimer();
   clearAuthToken();
@@ -1413,11 +1424,16 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
 
 <template>
   <UiLanguageProvider :context="platformLanguageContext" scope="global">
-    <UiThemeProvider :theme="activeThemeSkin.theme" scope="global">
+    <UiThemeProvider :theme="workbenchTheme.activeSkin.theme" scope="global">
       <WorkbenchAccountCenter
         ref="accountCenter"
         v-slot="account"
-        v-model:skin-id="themeSkinId"
+        :workbench-theme="workbenchTheme"
+        :tenant-theme-policy="startup?.session.workbenchThemePolicy"
+        :tenant-theme-unavailable="
+          startupSessionToken !== accountSessionToken ||
+          startup?.session.workbenchThemePolicyUnavailable === true
+        "
         :context="accountContext"
         :before-command="beforeAccountCommand"
         @logout="handleAccountLogout"
@@ -1454,7 +1470,7 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
           :notification-resolve-options="platformAdminRouteResolveOptions"
           :notification-scope-key="notificationScope"
           :subscribe-notification-section-changes="subscribeAppNotificationSectionChanges"
-          :theme-appearance="activeThemeSkin.theme.appearance"
+          :theme-appearance="workbenchTheme.activeSkin.theme.appearance"
           :locked-tab-keys="lockedTabKeys()"
           :assistant-available="assistantAvailability.available.value"
           :assistant-request-turn="assistantRequestTurn"

@@ -8,6 +8,8 @@ import net.ximatai.muyun.database.core.orm.PageResult;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.exception.PlatformErrorCodes;
+import net.ximatai.muyun.spring.common.identity.CurrentUser;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.tenant.TenantCreationProvisioner;
 import net.ximatai.muyun.spring.platform.attachment.ManagedFileAssetService;
@@ -71,6 +73,42 @@ class TenantServiceContractTest {
             assertThatThrownBy(() -> service.requireMutationContext(tenant("tenant_b", "Tenant B")))
                     .isInstanceOf(PlatformException.class)
                     .hasMessageContaining("system context");
+        }
+    }
+
+    @Test
+    void workbenchThemeRequiresPlatformIdentityEvenInsideSystemExecutionScope() {
+        TenantDao dao = mock(TenantDao.class);
+        TenantService service = TenantServiceTestFactory.create(dao);
+        var existing = tenant("tenant_a", "Tenant A");
+        var incoming = tenant("tenant_a", "Tenant A");
+        String policy = """
+                {"defaultSkinId":"dark","allowedSkinIds":["light","dark"]}
+                """;
+        incoming.setWorkbenchThemePolicy(policy);
+
+        try (var systemExecution = TenantContext.system("controller execution");
+             var user = CurrentUserContext.use(CurrentUser.tenantUser("user", "User", "tenant_a"))) {
+            assertThatThrownBy(() -> service.insert(incoming))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+            assertThatThrownBy(() -> service.beforeUpdate(incoming, existing))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+        }
+        org.mockito.Mockito.verifyNoInteractions(dao);
+        assertThat(existing.getWorkbenchThemePolicy()).isNull();
+
+        try (var user = CurrentUserContext.use(CurrentUser.systemUser("admin", "Admin"))) {
+            service.beforeUpdate(incoming, existing);
+            assertThat(TenantWorkbenchThemePolicy.parse(incoming.getWorkbenchThemePolicy()).defaultSkinId())
+                    .isEqualTo("dark");
+
+            var legacyUpdate = tenant("tenant_a", "New title");
+            service.beforeUpdate(legacyUpdate, incoming);
+            assertThat(legacyUpdate.getWorkbenchThemePolicy()).isEqualTo(incoming.getWorkbenchThemePolicy());
+
+            legacyUpdate.setWorkbenchThemePolicy("null");
+            service.beforeUpdate(legacyUpdate, incoming);
+            assertThat(TenantWorkbenchThemePolicy.parse(legacyUpdate.getWorkbenchThemePolicy())).isNull();
         }
     }
 

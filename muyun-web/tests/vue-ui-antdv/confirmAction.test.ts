@@ -25,10 +25,13 @@ it('required confirmation text enables destructive confirmation only after an ex
   updateValue('demo ');
   updateValue('demo');
 
-  assert.deepEqual(updates, [
-    { okButtonProps: { danger: true, disabled: true } },
-    { okButtonProps: { danger: true, disabled: false } },
-  ]);
+  assert.deepEqual(
+    updates.map(({ okButtonProps }) => [okButtonProps?.danger, okButtonProps?.disabled]),
+    [
+      [true, true],
+      [true, false],
+    ],
+  );
   options.onOk?.();
   assert.equal(await confirming, true);
 });

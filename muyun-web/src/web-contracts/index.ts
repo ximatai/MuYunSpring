@@ -318,6 +318,24 @@ export interface UpdateCurrentUserProfileRequest {
 export interface SessionContext {
   currentUser: CurrentUser;
   tenantBranding?: TenantBranding;
+  workbenchThemePolicy?: TenantWorkbenchThemePolicy;
+  /** A supported policy request failed, so the account theme must wait for a fresh snapshot. */
+  workbenchThemePolicyUnavailable?: boolean;
+}
+
+export type WorkbenchSurfaceTone = 'neutral' | 'warm' | 'cool';
+
+export interface WorkbenchThemeColors {
+  primary?: string | null;
+  accent?: string | null;
+  surfaceTone?: WorkbenchSurfaceTone | null;
+}
+
+/** Workbench settings of the authenticated tenant. Skin IDs come from the product catalog. */
+export interface TenantWorkbenchThemePolicy {
+  defaultSkinId: string;
+  allowedSkinIds: readonly string[];
+  overrides?: Readonly<Record<string, WorkbenchThemeColors>>;
 }
 
 export interface TenantBranding {
