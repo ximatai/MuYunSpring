@@ -19,6 +19,7 @@ import WorkbenchAccountCenter from '../app/WorkbenchAccountCenter.vue';
 import { provideCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
 import type { UiThemeSkinId } from '@muyun/vue-ui-antdv';
 import { provideWorkbenchTheme, type WorkbenchTheme } from '../app/workbenchTheme';
+import { useWorkbenchThemeSession } from '../app/useWorkbenchThemeSession';
 import type {
   WorkbenchAccountContext,
   WorkbenchAccountMenuOptions,
@@ -134,24 +135,15 @@ providePlatformTimeZoneContext(
 );
 
 provideWorkbenchTheme(() => props.workbenchTheme);
-const sessionPending = ref(false);
-watch(
-  [() => props.accountContext?.token, () => props.startup.session],
-  ([token, session], [previousToken, previousSession]) => {
-    if (session !== previousSession) sessionPending.value = false;
-    else if (token !== previousToken) sessionPending.value = true;
-  },
+const themeSession = useWorkbenchThemeSession(
+  () => props.accountContext?.token,
+  () => props.startup.session,
 );
 const sessionUser = computed(() =>
-  props.workbenchTheme && sessionPending.value ? undefined : props.startup.session.currentUser,
+  props.workbenchTheme ? themeSession.currentUser.value : props.startup.session.currentUser,
 );
-provideCurrentUserContext(
-  sessionUser,
-  computed(() => {
-    void props.accountContext?.token;
-    return Symbol();
-  }),
-);
+const themeSettings = computed(() => (props.workbenchTheme ? themeSession.themeSettings.value : {}));
+provideCurrentUserContext(sessionUser, themeSession.authenticationScope);
 
 const notificationScope = computed(() => {
   void props.accountContext?.token;
@@ -549,10 +541,7 @@ async function restoreLockedTabs() {
     :before-command="guardAccountCommand"
     :skin-id="skinId"
     :workbench-theme="workbenchTheme"
-    :tenant-theme-policy="sessionPending ? undefined : startup.session.workbenchThemePolicy"
-    :tenant-theme-unavailable="
-      !!workbenchTheme && (sessionPending || startup.session.workbenchThemePolicyUnavailable === true)
-    "
+    v-bind="themeSettings"
     @user-command="emit('userCommand', $event)"
     @logout="emit('logout', $event)"
     @update:skin-id="emit('update:skinId', $event)"

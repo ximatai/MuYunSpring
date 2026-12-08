@@ -37,6 +37,7 @@ import {
   detachWorkbenchThemePolicy,
   type WorkbenchTheme,
 } from './workbenchTheme';
+import { useScopedThemeSnapshot } from './useWorkbenchThemeSession';
 import type { TenantWorkbenchThemePolicy } from '@muyun/web-contracts';
 
 defineOptions({ name: 'WorkbenchAccountCenter', inheritAttrs: false });
@@ -75,16 +76,14 @@ const profileHttp = computed(() => {
     : undefined;
 });
 const token = () => props.context?.token;
-const policyPending = ref(false);
-watch([token, () => props.tenantThemePolicy], ([next, policy], [previous, oldPolicy]) => {
-  if (policy !== oldPolicy || !policy) policyPending.value = false;
-  else if (next !== previous) policyPending.value = true;
-});
-const themeUnavailable = computed(() => props.tenantThemeUnavailable ?? policyPending.value);
 const identity = () => {
   const user = props.context?.currentUser;
   return JSON.stringify([token(), user?.userId, user?.tenantId, user?.organizationId, user?.system]);
 };
+const directPolicy = useScopedThemeSnapshot(identity, () => props.tenantThemePolicy);
+const themeUnavailable = computed(
+  () => props.tenantThemeUnavailable ?? (!!props.tenantThemePolicy && !directPolicy.value),
+);
 const preferenceIdentity = computed(() =>
   props.context?.currentUser && token() && props.context.preferencePersistence !== 'local'
     ? identity()

@@ -155,6 +155,7 @@ import {
   type WorkbenchNavigationIntent,
 } from './app/workbenchRouteSync';
 import { createWorkbenchTheme, provideWorkbenchTheme } from './app/workbenchTheme';
+import { useWorkbenchThemeSession } from './app/useWorkbenchThemeSession';
 
 // Local host demonstration; excluded from production builds.
 const DevelopmentTopbarActions = import.meta.env.DEV
@@ -415,6 +416,15 @@ const logoutLoading = ref(false);
 const accountCenter = ref<InstanceType<typeof WorkbenchAccountCenter>>();
 const accountSessionToken = useEffectiveAuthToken(import.meta.env.VITE_MUYUN_AUTH_TOKEN);
 const startupSessionToken = shallowRef<string>();
+const {
+  currentUser: accountSessionUser,
+  authenticationScope,
+  themeSettings,
+} = useWorkbenchThemeSession(
+  () => accountSessionToken.value,
+  () => startup.value?.session,
+  () => startupSessionToken.value,
+);
 const notificationScope = computed(() => {
   void accountSessionToken.value;
   return Symbol();
@@ -462,13 +472,7 @@ let lockedTabPreferenceWrite = Promise.resolve();
 
 configureModuleContext({ httpFactory: createBackendHttpClient });
 provideModuleContextConfig({ httpFactory: createBackendHttpClient });
-provideCurrentUserContext(
-  currentUser,
-  computed(() => {
-    void accountSessionToken.value;
-    return Symbol();
-  }),
-);
+provideCurrentUserContext(accountSessionUser, authenticationScope);
 providePlatformTimeZoneContext(currentTimeZone);
 const menuRefresh = createWorkbenchMenuRefresh({
   ready: () => Boolean(startup.value) && !loginRequired.value && !logoutLoading.value,
@@ -524,7 +528,7 @@ const accountContext = computed(() => ({
   http: anonymousHttpClient,
   preferencePersistence: usesMockStartup() ? ('local' as const) : ('backend' as const),
   token: accountSessionToken.value,
-  currentUser: startupSessionToken.value === accountSessionToken.value ? currentUser.value : undefined,
+  currentUser: accountSessionUser.value,
 }));
 const assistantAvailability = useAssistantAvailability({
   identity: () => {
@@ -1429,11 +1433,7 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
         ref="accountCenter"
         v-slot="account"
         :workbench-theme="workbenchTheme"
-        :tenant-theme-policy="startup?.session.workbenchThemePolicy"
-        :tenant-theme-unavailable="
-          startupSessionToken !== accountSessionToken ||
-          startup?.session.workbenchThemePolicyUnavailable === true
-        "
+        v-bind="themeSettings"
         :context="accountContext"
         :before-command="beforeAccountCommand"
         @logout="handleAccountLogout"

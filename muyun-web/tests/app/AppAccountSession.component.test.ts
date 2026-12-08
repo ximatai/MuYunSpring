@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
+import type { WorkbenchStartupState } from '@muyun/web-contracts';
 import App from '@/App.vue';
 import { router } from '@/app/router';
 import Workbench from '@/platform-workbench/Workbench.vue';
@@ -9,16 +10,18 @@ import ChangeOwnPasswordDialog from '@/app/ChangeOwnPasswordDialog.vue';
 import { clearAuthToken, saveAuthToken } from '@/platform-admin-runtime/authSession';
 
 const request = vi.hoisted(() => vi.fn());
+const loadStartup = vi.hoisted(() => vi.fn<() => Promise<WorkbenchStartupState>>());
 vi.mock('@/platform-admin-runtime/backendHttp', () => ({ createBackendHttpClient: () => ({ request }) }));
 vi.mock('@/app/appWorkbenchStartup', () => ({
   usesMockStartup: () => true,
-  loadAppWorkbenchStartupState: async () => ({
+  loadAppWorkbenchStartupState: loadStartup,
+}));
+beforeEach(() => {
+  loadStartup.mockResolvedValue({
     session: { currentUser: { userId: 'a', system: true } },
     menus: [],
     tabs: [],
-  }),
-}));
-beforeEach(() => {
+  });
   vi.stubGlobal(
     'matchMedia',
     vi.fn().mockReturnValue({
@@ -33,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   clearAuthToken();
   request.mockReset();
+  loadStartup.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -105,3 +109,49 @@ it.each(['storage', 'focus'] as const)(
     }
   },
 );
+
+it('applies only the built-in workbench startup snapshot belonging to the active login', async () => {
+  const tenantStartup = (tenantId: string, color: string): WorkbenchStartupState => ({
+    session: {
+      currentUser: { userId: 'member', tenantId, system: false },
+      workbenchThemePolicy: {
+        defaultSkinId: 'light-blue',
+        allowedSkinIds: ['light-blue'],
+        overrides: { 'light-blue': { primary: color } },
+      },
+    },
+    menus: [],
+    tabs: [],
+  });
+  let resolveStartup!: (snapshot: WorkbenchStartupState) => void;
+  loadStartup.mockResolvedValueOnce(tenantStartup('tenant_a', '#734294')).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveStartup = resolve;
+      }),
+  );
+  request.mockResolvedValue({});
+  saveAuthToken('session-a');
+  await router.replace('/');
+  const wrapper = mount(App, {
+    global: { plugins: [createPinia(), router], stubs: { Workbench: true, BusinessNotificationPanel: true } },
+  });
+  const account = () => wrapper.getComponent(WorkbenchAccountCenter).props();
+  try {
+    await flushPromises();
+    expect(account().workbenchTheme?.activeSkin.theme.theme.base).toBe('#734294');
+    saveAuthToken('session-b');
+    await flushPromises();
+    expect(account().tenantThemeUnavailable).toBe(true);
+    expect(account().context?.currentUser).toBeUndefined();
+    expect(account().workbenchTheme?.activeSkin.theme.theme.base).toBe('#0062B0');
+    wrapper.getComponent(Workbench).vm.$emit('retryLoad');
+    await flushPromises();
+    resolveStartup(tenantStartup('tenant_b', '#19694E'));
+    await flushPromises();
+    expect(account().context?.currentUser?.tenantId).toBe('tenant_b');
+    expect(account().workbenchTheme?.activeSkin.theme.theme.base).toBe('#19694E');
+  } finally {
+    wrapper.unmount();
+  }
+});
