@@ -42,10 +42,12 @@ import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -255,34 +257,41 @@ class OrganizationRepositoryContractTest {
         return names;
     }
 
-    @SuppressWarnings("unchecked")
     private IDatabaseOperations<Object> mockedOperations() {
-        IDatabaseOperations<Object> operations = mock(IDatabaseOperations.class);
-        when(operations.getDBInfo()).thenReturn(new DBInfo("POSTGRESQL").setName("muyun_test"));
-        when(operations.withFreshDBInfo(any())).thenAnswer(invocation ->
-                invocation.<Function<DBInfo, Object>>getArgument(0).apply(operations.getDBInfo()));
-        when(operations.getDefaultSchemaName()).thenReturn(SCHEMA);
-        return operations;
+        return mockedOperations(new DBInfo("POSTGRESQL").setName("muyun_test"));
     }
 
     @SuppressWarnings("unchecked")
-    private IDatabaseOperations<Object> mockedOperationsWithExistingOrganizationTable() {
-        IMetaDataLoader loader = mock(IMetaDataLoader.class);
-        DBInfo dbInfo = new DBInfo("POSTGRESQL").setName("muyun_test");
-        DBSchema schema = new DBSchema(SCHEMA);
-        schema.addTable(new DBTable(loader).setName(TABLE).setSchema(SCHEMA));
-        dbInfo.addSchema(schema);
-
-        when(loader.getDBInfo()).thenReturn(dbInfo);
-        when(loader.getColumnMap(SCHEMA, TABLE)).thenReturn(organizationColumns());
-        when(loader.getIndexList(SCHEMA, TABLE)).thenReturn(List.of(index("iam_organization_code_uindex", true, "code")));
-
+    private IDatabaseOperations<Object> mockedOperations(DBInfo dbInfo) {
         IDatabaseOperations<Object> operations = mock(IDatabaseOperations.class);
-        when(operations.getMetaDataLoader()).thenReturn(loader);
         when(operations.getDBInfo()).thenReturn(dbInfo);
         when(operations.withFreshDBInfo(any())).thenAnswer(invocation ->
                 invocation.<Function<DBInfo, Object>>getArgument(0).apply(operations.getDBInfo()));
         when(operations.getDefaultSchemaName()).thenReturn(SCHEMA);
+        doCallRealMethod().when(operations).withFreshTableInfo(any(), any());
+        return operations;
+    }
+
+    private IDatabaseOperations<Object> mockedOperationsWithExistingOrganizationTable() {
+        return mockedOperationsWithExistingTable(TABLE, organizationColumns(),
+                index("iam_organization_code_uindex", true, "code"));
+    }
+
+    private IDatabaseOperations<Object> mockedOperationsWithExistingTable(String tableName, Map<String, DBColumn> columns,
+                                                                          DBIndex existingIndex) {
+        IMetaDataLoader loader = mock(IMetaDataLoader.class);
+        DBInfo dbInfo = new DBInfo("POSTGRESQL").setName("muyun_test");
+        DBSchema schema = new DBSchema(SCHEMA);
+        schema.addTable(new DBTable(loader).setName(tableName).setSchema(SCHEMA));
+        dbInfo.addSchema(schema);
+
+        when(loader.getDBInfo()).thenReturn(dbInfo);
+        when(loader.getColumnMap(SCHEMA, tableName)).thenReturn(columns);
+        when(loader.getIndexList(SCHEMA, tableName)).thenReturn(List.of(existingIndex));
+        doCallRealMethod().when(loader).withTableMetadataCache(anyBoolean(), any());
+
+        IDatabaseOperations<Object> operations = mockedOperations(dbInfo);
+        when(operations.getMetaDataLoader()).thenReturn(loader);
         return operations;
     }
 
@@ -323,25 +332,9 @@ class OrganizationRepositoryContractTest {
         return columns;
     }
 
-    @SuppressWarnings("unchecked")
     private IDatabaseOperations<Object> mockedOperationsWithExistingDemoStaticTable() {
-        IMetaDataLoader loader = mock(IMetaDataLoader.class);
-        DBInfo dbInfo = new DBInfo("POSTGRESQL").setName("muyun_test");
-        DBSchema schema = new DBSchema(SCHEMA);
-        schema.addTable(new DBTable(loader).setName(DEMO_TABLE).setSchema(SCHEMA));
-        dbInfo.addSchema(schema);
-
-        when(loader.getDBInfo()).thenReturn(dbInfo);
-        when(loader.getColumnMap(SCHEMA, DEMO_TABLE)).thenReturn(demoStaticColumns());
-        when(loader.getIndexList(SCHEMA, DEMO_TABLE)).thenReturn(List.of(index("demo_static_code_uindex", true, "code")));
-
-        IDatabaseOperations<Object> operations = mock(IDatabaseOperations.class);
-        when(operations.getMetaDataLoader()).thenReturn(loader);
-        when(operations.getDBInfo()).thenReturn(dbInfo);
-        when(operations.withFreshDBInfo(any())).thenAnswer(invocation ->
-                invocation.<Function<DBInfo, Object>>getArgument(0).apply(operations.getDBInfo()));
-        when(operations.getDefaultSchemaName()).thenReturn(SCHEMA);
-        return operations;
+        return mockedOperationsWithExistingTable(DEMO_TABLE, demoStaticColumns(),
+                index("demo_static_code_uindex", true, "code"));
     }
 
     private Map<String, DBColumn> demoStaticColumns() {

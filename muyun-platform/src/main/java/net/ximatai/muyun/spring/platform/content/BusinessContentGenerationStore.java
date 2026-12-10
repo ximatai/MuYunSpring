@@ -1,8 +1,6 @@
 package net.ximatai.muyun.spring.platform.content;
 
-import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.*;
-import net.ximatai.muyun.spring.common.schema.PlatformEntityManagers;
 import net.ximatai.muyun.spring.ability.*;
 import net.ximatai.muyun.spring.platform.job.*;
 import org.springframework.beans.factory.ObjectProvider;
@@ -17,14 +15,10 @@ class BusinessContentGenerationStore {
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     static final Duration RETENTION = Duration.ofDays(30);
     private final BusinessContentGenerationDao jobs;
-    private final RuntimeTableGateway generationTable;
     private final ObjectProvider<JobService> queue;
     private final JobRunDao runs;
 
-    BusinessContentGenerationStore(BusinessContentGenerationDao jobs, ObjectProvider<JobService> queue,
-                                   JobRunDao runs, IDatabaseOperations<?> operations) {
-        this.generationTable = RuntimeTableGateway.of(operations,
-                PlatformEntityManagers.entityMetaResolver().resolve(BusinessContentGeneration.class).asTableMeta());
+    BusinessContentGenerationStore(BusinessContentGenerationDao jobs, ObjectProvider<JobService> queue, JobRunDao runs) {
         this.jobs = Objects.requireNonNull(jobs); this.queue = Objects.requireNonNull(queue); this.runs = Objects.requireNonNull(runs);
     }
     BusinessContentGeneration find(String id) { return jobs.findById(id); }
@@ -92,7 +86,7 @@ class BusinessContentGenerationStore {
     }
 
     List<String> expired(Instant now) {
-        return generationTable.queryFields(List.of("id"), Criteria.of().lt("finishedAt", now.minus(RETENTION)),
+        return jobs.queryFields(List.of("id"), Criteria.of().lt("finishedAt", now.minus(RETENTION)),
                 PageRequest.of(1, 200), Sort.asc("finishedAt"), Sort.asc("id"))
                 .stream().map(row -> (String) row.get("id")).toList();
     }

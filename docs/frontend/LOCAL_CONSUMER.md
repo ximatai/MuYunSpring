@@ -173,6 +173,7 @@ if (allowed) await logout();
 `startup.session.workbenchThemePolicy`。该字段由 `AppWorkbenchShell` 交给标准账户中心。直接使用账户中心的
 宿主可传入 `tenant-theme-policy`，并用 `provideWorkbenchTheme(() => workbenchTheme)` 向租户管理子树提供
 基础目录。租户配置所用的产品 ID 由 1–64 个 ASCII 字母、数字、点、连字符或下划线组成，首字符为字母或数字。
+其他非空 ID 可在产品目录中使用，租户管理员可预览这些皮肤。租户策略的候选和默认主题均从符合格式的皮肤中选取。
 
 切换会话时，宿主应在认证启动数据就绪后替换 `startup.session` 快照。工作台等待新快照期间回到产品配色。
 策略请求临时失败时传入 `startup.session.workbenchThemePolicyUnavailable: true`，标准账户中心暂停选色及主题偏好写入。旧接口的 404 和无配置仍沿用产品主题。

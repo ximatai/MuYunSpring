@@ -61,10 +61,10 @@ public final class JobService {
                     return null;
                 });
             }
-            int page = 1;
+            SeekCursor cursor = null;
             while (true) {
-                var plans = store.plans.query(Criteria.of(), PageRequest.of(page++, 200), Sort.asc("id"));
-                for (var candidate : plans) {
+                var page = store.plans.seek(Criteria.of(), 200, cursor, Sort.asc("id"));
+                for (var candidate : page.records()) {
                     boolean available = registry.contains(candidate.getJobType());
                     if (!Objects.equals(candidate.getAvailable(), available)
                             || available && candidate.getManagedBy() != null && Boolean.TRUE.equals(candidate.getEnabled())
@@ -88,7 +88,8 @@ public final class JobService {
                             return null;
                         });
                 }
-                if (plans.size() < 200) break;
+                if (!page.hasMore()) break;
+                cursor = page.nextCursor();
             }
             return null;
         });

@@ -5,6 +5,8 @@
     "messages": {
       "platform.workbench-theme.saved-on-device": "皮肤会保存在当前浏览器。",
       "platform.workbench-theme.allowed-limit": "最多启用 64 套主题。",
+      "platform.workbench-theme.no-tenant-compatible-skins": "当前产品目录没有主题可用于租户配置。",
+      "platform.workbench-theme.product-only-skin": "仅用于产品，主题 ID 不符合租户配置要求。",
       "platform.workbench-theme.surface-tone": "表面色调",
       "platform.workbench-theme.surface-product": "沿用产品配色",
       "platform.workbench-theme.surface-neutral": "中性",
@@ -4646,6 +4648,8 @@
     "messages": {
       "platform.workbench-theme.saved-on-device": "The skin is saved in this browser.",
       "platform.workbench-theme.allowed-limit": "Enable up to 64 themes.",
+      "platform.workbench-theme.no-tenant-compatible-skins": "No themes in this product catalog can be configured for a tenant.",
+      "platform.workbench-theme.product-only-skin": "Product only. The theme ID does not meet tenant configuration requirements.",
       "platform.workbench-theme.surface-tone": "Surface tone",
       "platform.workbench-theme.surface-product": "Use product colors",
       "platform.workbench-theme.surface-neutral": "Neutral",
@@ -9322,6 +9326,8 @@
     "messages": {
       "platform.workbench-theme.saved-on-device": "Le thème est enregistré dans ce navigateur.",
       "platform.workbench-theme.allowed-limit": "Activez jusqu’à 64 thèmes.",
+      "platform.workbench-theme.no-tenant-compatible-skins": "Aucun thème du catalogue produit ne peut être configuré pour un locataire.",
+      "platform.workbench-theme.product-only-skin": "Réservé au produit. L’identifiant du thème ne respecte pas les règles de configuration du locataire.",
       "platform.workbench-theme.surface-tone": "Teinte des surfaces",
       "platform.workbench-theme.surface-product": "Utiliser les couleurs du produit",
       "platform.workbench-theme.surface-neutral": "Neutre",

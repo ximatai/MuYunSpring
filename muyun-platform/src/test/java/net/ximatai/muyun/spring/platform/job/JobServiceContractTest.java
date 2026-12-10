@@ -208,7 +208,15 @@ class JobServiceContractTest {
     private JobRun enqueue(String key) {
         try (var tenant = TenantContext.use("tenant-a")) { return service.enqueue("test.contract", "tenant-a", Map.of(), key); }
     }
-    static class Plans extends TestMemoryDao<JobPlan> implements JobPlanDao { }
+    static class Plans extends TestMemoryDao<JobPlan> implements JobPlanDao {
+        @Override
+        public CursorPage<JobPlan> seek(Criteria criteria, int limit, SeekCursor after, Sort... sorts) {
+            assertThat(after).isNull();
+            var rows = query(criteria, PageRequest.of(1, limit), sorts);
+            assertThat(rows).hasSizeLessThan(limit);
+            return new CursorPage<>(rows, null, false);
+        }
+    }
     static class Runs extends TestMemoryDao<JobRun> implements JobRunDao { }
     static class LocalTransactions extends AbstractPlatformTransactionManager {
         @Override protected Object doGetTransaction() { return new Object(); }

@@ -4,11 +4,22 @@ import type {
   ModulePageDrawerContext,
   ModulePageEnhancement,
   ModulePageFormContributionState,
+  ModulePageRecordActionContribution,
 } from '@muyun/dynamic-page-runtime';
 import TenantWorkbenchThemeDrawer from './tenant/TenantWorkbenchThemeDrawer.vue';
 import TenantApplicationsDetailSection from './tenant/TenantApplicationsDetailSection.vue';
 import TenantApplicationConfigurationDrawer from './tenant/TenantApplicationConfigurationDrawer.vue';
 import TenantDirectoryProvisioningDrawer from './tenant/TenantDirectoryProvisioningDrawer.vue';
+
+const systemTenantConfigurationState: NonNullable<ModulePageRecordActionContribution['state']> = (
+  record,
+  context,
+) => ({
+  visible:
+    record.enabled !== false &&
+    context?.currentUser?.system === true &&
+    context.module.can('update', String(record.id)),
+});
 
 /**
  * IAM-specific presentation around the descriptor-owned tenant CRUD surface.
@@ -58,12 +69,7 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
         titleKey: 'platform.workbench-theme.heading',
         actionLevel: 'standard',
         iconName: 'skin',
-        state: (record, context) => ({
-          visible:
-            record.enabled !== false &&
-            context?.currentUser?.system === true &&
-            context.module.can('update', String(record.id)),
-        }),
+        state: systemTenantConfigurationState,
         run({ openDrawer }) {
           openDrawer({
             title: '工作台主题',
@@ -78,12 +84,7 @@ export const tenantModulePageEnhancement: ModulePageEnhancement = {
         key: 'tenant-directory-provisioning',
         title: '外部目录与开户',
         titleKey: 'platform.directory-provisioning.title',
-        state: (record, context) => ({
-          visible:
-            record.enabled !== false &&
-            context?.currentUser?.system === true &&
-            context.module.can('update', String(record.id)),
-        }),
+        state: systemTenantConfigurationState,
         run({ openDrawer, openPage }) {
           openDrawer({
             title: '外部目录与开户',

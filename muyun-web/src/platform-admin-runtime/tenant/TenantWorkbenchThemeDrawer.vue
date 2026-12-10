@@ -61,6 +61,10 @@ function t(key: string, fallback: string, args?: Record<string, string>) {
 }
 
 const known = computed(() => new Set(catalog.value.skins.map(({ id }) => id)));
+// Product-only skins can use IDs outside the tenant policy's persisted format.
+const tenantSkinIds = computed(
+  () => new Set([...known.value].filter((id) => /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id))),
+);
 const allowedIds = computed(() => new Set(draft.value?.allowedSkinIds ?? []));
 const allowedSkinLimit = 64;
 const atAllowedSkinLimit = computed(() => allowedIds.value.size >= allowedSkinLimit);
@@ -85,7 +89,7 @@ const dirty = computed(
 const invalid = computed(
   () =>
     draft.value !== null &&
-    (retired.value.length > 0 ||
+    (draft.value.allowedSkinIds.some((id) => !tenantSkinIds.value.has(id)) ||
       allowedIds.value.size > allowedSkinLimit ||
       !allowedIds.value.has(draft.value.defaultSkinId) ||
       Object.values(draft.value.overrides ?? {}).some(({ primary, accent }) =>
@@ -128,27 +132,25 @@ function colorsFor(id: string) {
   const overrides = draft.value?.overrides;
   return overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined;
 }
-function isEnabled(id: string) {
-  return !draft.value || allowedIds.value.has(id);
-}
 function setMode(custom: boolean) {
   if (!custom) {
     lastCustom.value = draft.value ?? undefined;
     draft.value = null;
     return;
   }
+  const ids = [...tenantSkinIds.value];
+  const productDefault = catalog.value.defaultSkinId;
+  const defaultSkinId = tenantSkinIds.value.has(productDefault) ? productDefault : ids[0];
+  if (!defaultSkinId) return;
   draft.value = lastCustom.value ?? {
-    defaultSkinId: catalog.value.defaultSkinId,
-    allowedSkinIds:
-      catalog.value.skins.length > allowedSkinLimit
-        ? [catalog.value.defaultSkinId]
-        : catalog.value.skins.map(({ id }) => id),
+    defaultSkinId,
+    allowedSkinIds: ids.length > allowedSkinLimit ? [defaultSkinId] : ids,
     overrides: {},
   };
 }
 function toggleAllowed(id: string, checked: boolean) {
-  if (!draft.value || (!checked && (draft.value.defaultSkinId === id || enabledKnownCount.value <= 1)))
-    return;
+  if (!draft.value || !tenantSkinIds.value.has(id)) return;
+  if (!checked && (draft.value.defaultSkinId === id || enabledKnownCount.value <= 1)) return;
   if (checked && atAllowedSkinLimit.value) return;
   const next = new Set(allowedIds.value);
   if (checked) next.add(id);
@@ -158,7 +160,9 @@ function toggleAllowed(id: string, checked: boolean) {
   draft.value = { ...draft.value, allowedSkinIds: [...next], overrides };
 }
 function selectDefault(id: string) {
-  if (draft.value && isEnabled(id)) draft.value = { ...draft.value, defaultSkinId: id };
+  if (draft.value && tenantSkinIds.value.has(id) && allowedIds.value.has(id)) {
+    draft.value = { ...draft.value, defaultSkinId: id };
+  }
 }
 function removeRetired() {
   if (!draft.value) return;
@@ -174,7 +178,7 @@ function removeRetired() {
 }
 function updateColors(next: WorkbenchThemeColors) {
   const id = previewSkin.value.id;
-  if (!draft.value || !isEnabled(id)) return;
+  if (!draft.value || !tenantSkinIds.value.has(id) || !allowedIds.value.has(id)) return;
   const overrides = { ...draft.value.overrides };
   if (next.primary || next.accent || next.surfaceTone) overrides[id] = next;
   else delete overrides[id];
@@ -358,7 +362,13 @@ watchEffect(() => {
             <strong>{{ t('inherit-mode', '沿用产品') }}</strong>
           </label>
           <label>
-            <input type="radio" :name="`${instanceId}-mode`" :checked="!!draft" @change="setMode(true)" />
+            <input
+              type="radio"
+              :name="`${instanceId}-mode`"
+              :checked="!!draft"
+              :disabled="tenantSkinIds.size === 0"
+              @change="setMode(true)"
+            />
             <strong>{{ t('custom-mode', '自定义') }}</strong>
           </label>
         </fieldset>
@@ -375,6 +385,9 @@ watchEffect(() => {
                 )
           }}
         </p>
+        <p v-if="tenantSkinIds.size === 0" class="tenant-theme-note" role="status">
+          {{ t('no-tenant-compatible-skins', '当前产品目录没有主题可用于租户配置。') }}
+        </p>
         <div v-if="retired.length" class="tenant-theme-notice tenant-theme-warning" role="status">
           <p>{{ t('retired', '以下主题已下架，清理后才能保存：{skins}', { skins: retired.join('、') }) }}</p>
           <UiButton size="small" :disabled="loading || saving" @click="removeRetired">
@@ -386,7 +399,7 @@ watchEffect(() => {
           <p v-if="draft" class="tenant-theme-note">
             {{ t('default-help', '默认主题必须启用。停用当前默认主题前，请先设定新的默认。') }}
           </p>
-          <p v-if="draft && catalog.skins.length > allowedSkinLimit" class="tenant-theme-note">
+          <p v-if="draft && tenantSkinIds.size > allowedSkinLimit" class="tenant-theme-note">
             {{ t('allowed-limit', '最多启用 64 套主题。') }}
           </p>
           <div
@@ -417,13 +430,13 @@ watchEffect(() => {
                 >
               </span>
             </button>
-            <div v-if="draft" class="tenant-theme-skin-controls">
+            <div v-if="draft && tenantSkinIds.has(skin.id)" class="tenant-theme-skin-controls">
               <label>
                 <input
                   type="checkbox"
-                  :checked="isEnabled(skin.id)"
+                  :checked="allowedIds.has(skin.id)"
                   :disabled="
-                    isEnabled(skin.id)
+                    allowedIds.has(skin.id)
                       ? draft.defaultSkinId === skin.id || enabledKnownCount <= 1
                       : atAllowedSkinLimit
                   "
@@ -437,13 +450,16 @@ watchEffect(() => {
                   type="radio"
                   :name="`${instanceId}-default`"
                   :checked="draft.defaultSkinId === skin.id"
-                  :disabled="!isEnabled(skin.id)"
+                  :disabled="!allowedIds.has(skin.id)"
                   :aria-label="t('default-named', '将{skin}设为默认', { skin: skinName(skin) })"
                   @change="selectDefault(skin.id)"
                 />
                 {{ t('default', '默认') }}
               </label>
             </div>
+            <small v-else-if="draft">{{
+              t('product-only-skin', '仅用于产品，主题 ID 不符合租户配置要求。')
+            }}</small>
             <small v-else-if="skin.id === catalog.defaultSkinId">{{ t('default', '默认') }}</small>
           </div>
           <p v-if="draft && !allowedIds.has(draft.defaultSkinId)" class="tenant-theme-error" role="status">
@@ -451,7 +467,7 @@ watchEffect(() => {
           </p>
         </fieldset>
         <fieldset
-          v-if="draft && isEnabled(previewSkin.id)"
+          v-if="draft && tenantSkinIds.has(previewSkin.id) && allowedIds.has(previewSkin.id)"
           class="tenant-theme-colors"
           :disabled="loading || saving"
         >

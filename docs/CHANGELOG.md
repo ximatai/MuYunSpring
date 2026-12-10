@@ -2,6 +2,23 @@
 
 本文件记录面向 MuYunSpring 使用者的正式发布内容：新增能力、行为变化、兼容性影响和迁移要求。
 
+## 0.26.46 - 2026-12-10
+
+### Added
+
+- 产品宿主可以通过 `createWorkbenchTheme` 提供自己的皮肤目录和默认主题。平台继续提供四套内置皮肤，原 `v-model:skin-id` 接入可继续使用。见[产品主题目录](frontend/LOCAL_CONSUMER.md#产品主题目录)。
+- 平台管理员可从租户详情打开「工作台主题」，设置允许的皮肤和默认皮肤，并覆盖主色、品牌点缀和表面色调。保存前可对照预览产品原配色和草稿，保存后的设置在租户用户重新进入工作台时应用。
+
+### Changed
+
+- 个人偏好在当前租户允许的主题中生效。切换账号、更新令牌或卸载工作台时清理旧主题会话。主题设置使用认证租户，工作台内切换业务执行租户不会改变配色。
+- MuYunDatabase 升级到 `3.27.2`。后台作业启动核对按主键游标扫描计划，内容生成留存使用静态仓储投影读取候选 ID。
+
+### Compatibility
+
+- 手工迁移或仅校验 schema 的部署需在 `iam_tenant` 增加可空的 `workbench_theme_policy`（`TEXT`）列。已有租户无需回填，空值表示沿用产品主题。见[主题配置接口](platform/topics/identity-permission/WEB_API.md)。
+- 直接通过 Java record pattern 解构 MuYunDatabase `AggregateQuery` 的下游源码需适配新版组件列表。原两参数构造器和工厂方法可继续使用。见 [MuYunDatabase 读取契约](https://github.com/ximatai/MuYunDatabase/blob/v3.27.2/docs/SINGLE_TABLE_READS.md)。
+
 ## 0.26.45 - 2026-12-07
 
 ### Added

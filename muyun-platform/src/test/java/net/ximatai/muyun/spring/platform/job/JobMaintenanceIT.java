@@ -9,7 +9,12 @@ import net.ximatai.muyun.spring.platform.logging.*;
 import net.ximatai.muyun.spring.ability.logging.*;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
+import org.jdbi.v3.core.Jdbi;
+import org.jdbi.v3.core.statement.SqlLogger;
+import org.jdbi.v3.core.statement.SqlStatements;
+import org.jdbi.v3.core.statement.StatementContext;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
@@ -45,6 +50,7 @@ class JobMaintenanceIT extends PlatformPostgresIntegrationTest {
     @Autowired JobPlanDao plans;
     @Autowired JobRunDao runs;
     @Autowired DataSource source;
+    @Autowired Jdbi jdbi;
     @Autowired BusinessLogRetentionService retention;
     @Autowired WorkflowNodeOvertimeScanService scans;
     @Autowired WorkflowNodeInstanceDao nodes;
@@ -155,6 +161,39 @@ class JobMaintenanceIT extends PlatformPostgresIntegrationTest {
             assertThat(plan.getIntervalMillis()).isEqualTo(7200000L);
             assertThat(plan.getConfigRevision()).isEqualTo(2);
         });
+    }
+
+    @Test void defaultRegistrationReconcilesPlansBeyondTheFirstCursorPage() {
+        var jdbc = new JdbcTemplate(source);
+        jdbc.update("""
+                insert into platform_job_plan (id, job_type, scope, object_key, plan_key, schedule_kind,
+                    enabled, available, identity_mode, parameters_json, consecutive_failures, skipped_count, config_revision)
+                select 'retired-' || lpad(n::text, 3, '0'), 'removed.type', 'PLATFORM', n::text, 'retired:' || n,
+                    'FIXED_DELAY', false, true, 'SYSTEM', '{}', 0, 0, 2
+                from generate_series(1, 201) n
+                """);
+
+        var scanSql = new ArrayList<String>();
+        var previousLogger = jdbi.getConfig(SqlStatements.class).getSqlLogger();
+        jdbi.setSqlLogger(new SqlLogger() {
+            @Override public void logBeforeExecution(StatementContext context) {
+                String sql = context.getRenderedSql();
+                if (sql.contains("\"platform_job_plan\"") && sql.contains("ORDER BY") && sql.contains("LIMIT")) {
+                    scanSql.add(sql);
+                }
+            }
+        });
+        try {
+            jobs.registerDefaults();
+        } finally {
+            jdbi.setSqlLogger(previousLogger);
+        }
+        assertThat(scanSql).hasSize(2).allSatisfy(sql -> assertThat(sql).doesNotContain("OFFSET"));
+        assertThat(scanSql.get(1)).contains("\"id\" > :");
+        assertThat(jdbc.queryForObject("""
+                select count(*) from platform_job_plan
+                where job_type = 'removed.type' and not available and not enabled and config_revision = 2
+                """, Long.class)).isEqualTo(201L);
     }
 
     private void enableLogin() {

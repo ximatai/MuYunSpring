@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, shallowRef } from 'vue';
 import type { ModulePageDrawerContext } from '@/dynamic-page-runtime';
 import { AppError, platformErrorCodes } from '@/web-core';
+import { createWorkbenchTheme, provideWorkbenchTheme } from '@/app/workbenchTheme';
 import TenantWorkbenchThemeDrawer from '@/platform-admin-runtime/tenant/TenantWorkbenchThemeDrawer.vue';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
+import { uiThemeSkinById } from '@/vue-ui-antdv';
 
 const { confirmAction } = vi.hoisted(() => ({ confirmAction: vi.fn() }));
 vi.mock('@/vue-ui-antdv/confirm', () => ({ confirmAction }));
@@ -39,8 +41,26 @@ function harness(request = vi.fn(), record: ModulePageDrawerContext['record'] = 
 function select(wrapper: ReturnType<typeof mount<typeof TenantWorkbenchThemeDrawer>>, label: string) {
   return wrapper.get(`input[aria-label="${label}"]`).setValue(true);
 }
-function chooseCustom(wrapper: ReturnType<typeof mount<typeof TenantWorkbenchThemeDrawer>>) {
+function chooseCustom(wrapper: Pick<ReturnType<typeof mount<typeof TenantWorkbenchThemeDrawer>>, 'findAll'>) {
   return wrapper.findAll('input[type="radio"]')[1].setValue(true);
+}
+function mountWithContext(context: ModulePageDrawerContext, provideContext: () => void) {
+  return mount(
+    defineComponent({
+      setup() {
+        provideContext();
+        return () => h(TenantWorkbenchThemeDrawer, { context });
+      },
+    }),
+  );
+}
+function mountWithProductThemes(context: ModulePageDrawerContext, ids: string[]) {
+  const theme = uiThemeSkinById('light-blue').theme;
+  const workbenchTheme = createWorkbenchTheme({
+    defaultSkinId: ids[0],
+    skins: ids.map((id) => ({ id, title: id, description: id, theme })),
+  });
+  return mountWithContext(context, () => provideWorkbenchTheme(() => workbenchTheme));
 }
 
 describe('tenant workbench theme drawer', () => {
@@ -53,6 +73,53 @@ describe('tenant workbench theme drawer', () => {
     }));
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps product-only skins available for preview and uses the first eligible default in the saved policy', async () => {
+    const policy = {
+      defaultSkinId: 'Product.v2_dark-1',
+      allowedSkinIds: ['Product.v2_dark-1'],
+      overrides: {},
+    };
+    const state = harness(
+      vi
+        .fn()
+        .mockResolvedValueOnce({ version: 3, policy: null })
+        .mockResolvedValueOnce({ version: 4, policy }),
+    );
+    const host = mountWithProductThemes(state.context, ['产品 默认', policy.defaultSkinId]);
+    try {
+      const wrapper = host.getComponent(TenantWorkbenchThemeDrawer);
+      await flushPromises();
+      await chooseCustom(wrapper);
+      expect(wrapper.text()).toContain('仅用于产品，主题 ID 不符合租户配置要求。');
+      expect(wrapper.find('input[aria-label="启用产品 默认"]').exists()).toBe(false);
+      expect(
+        wrapper.get<HTMLInputElement>('input[aria-label="将Product.v2_dark-1设为默认"]').element.checked,
+      ).toBe(true);
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text().includes('产品 默认'))!
+        .trigger('click');
+      expect(wrapper.find('input[type="text"]').exists()).toBe(false);
+      await state.save()!.run();
+      expect(state.request.mock.calls[1][0].body).toEqual({ version: 3, policy });
+    } finally {
+      host.unmount();
+    }
+  });
+
+  it('explains when no product theme can be configured for a tenant', async () => {
+    const state = harness(vi.fn().mockResolvedValue({ version: 3, policy: null }));
+    const host = mountWithProductThemes(state.context, ['产品 默认', 'x'.repeat(65)]);
+    try {
+      await flushPromises();
+      expect(host.text()).toContain('当前产品目录没有主题可用于租户配置。');
+      expect(host.findAll<HTMLInputElement>('input[type="radio"]')[1].element.disabled).toBe(true);
+      expect(state.save()?.disabled).toBe(true);
+    } finally {
+      host.unmount();
+    }
+  });
 
   it('loads fresh settings, validates colors, and performs one versioned mutation while busy', async () => {
     let resolve!: (response: unknown) => void;
@@ -143,13 +210,8 @@ describe('tenant workbench theme drawer', () => {
       .mockResolvedValueOnce({ version: 8, policy: null });
     const authScope = shallowRef(Symbol());
     const state = harness(request);
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          provideCurrentUserContext(shallowRef({ userId: 'administrator', system: true }), authScope);
-          return () => h(TenantWorkbenchThemeDrawer, { context: state.context });
-        },
-      }),
+    const wrapper = mountWithContext(state.context, () =>
+      provideCurrentUserContext(shallowRef({ userId: 'administrator', system: true }), authScope),
     );
     try {
       authScope.value = Symbol();
