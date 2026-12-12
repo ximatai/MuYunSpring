@@ -173,6 +173,15 @@ it.each([
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('打开来源记录'));
     expect(dialog()?.textContent).toContain('未读');
     expect(dialog()?.textContent).toContain('待知悉');
+    // Opening the panel schedules a count refresh independently of its lazy inbox component.
+    await vi.waitFor(() =>
+      expect(request.mock.calls.filter(([call]) => call.path.endsWith('/count'))).toHaveLength(2),
+    );
+    expect(request.mock.calls.map(([call]) => call.path).sort()).toEqual([
+      '/platform.retained_reminder/count',
+      '/platform.retained_reminder/count',
+      '/platform.retained_reminder/inbox',
+    ]);
     button('打开来源记录').click();
     expect(openPage).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -182,11 +191,8 @@ it.each([
         tabPolicy: { identity: 'by-params', closable: true, cacheable: true },
       }),
     );
-    expect(request.mock.calls.map(([call]) => call.path)).toEqual([
-      '/platform.retained_reminder/count',
-      '/platform.retained_reminder/inbox',
-    ]);
     await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(request).toHaveBeenCalledTimes(3);
     wrapper.unmount();
   },
 );
