@@ -40,6 +40,41 @@ function fixture() {
   return { proposal, preview, request, http: { request } as unknown as HttpClient };
 }
 
+it('identifies references and dictionary choices by purpose in the review, retaining storage details', async () => {
+  const { http, proposal } = fixture();
+  proposal.relationDrafts[0].fieldDrafts.push(
+    {
+      operation: 'ADD',
+      field: { fieldName: 'supplierId', title: '供应商', fieldSpecAlias: 'string' },
+      property: { kind: 'MODULE_REFERENCE', referenceConfig: { targetModuleAlias: 'demo.supplier' } },
+    },
+    {
+      operation: 'ADD',
+      field: { fieldName: 'unit', title: '计量单位', fieldSpecAlias: 'string' },
+      property: { kind: 'DICTIONARY', dictionaryConfig: { dictionaryCategoryAlias: 'unit' } },
+    },
+  );
+  const review = await prepareMetadataChangeSetSubmission(
+    http,
+    'demo.order',
+    proposal,
+    () => true,
+    undefined,
+    {
+      string: '短文本',
+    },
+  );
+  expect(review.lines).toEqual(
+    expect.arrayContaining([
+      '新增「供应商」：模块引用',
+      '新增「计量单位」：数据字典',
+      expect.stringContaining('新增「备注」：短文本'),
+    ]),
+  );
+  expect(review.details.join('\n')).toContain('demo.supplier');
+  expect(review.details.join('\n')).toContain('类型 string');
+});
+
 it('captures the reviewed payload and fingerprint, with one submission even after a transport failure', async () => {
   const { http, request, proposal } = fixture();
   const submission = await prepareMetadataChangeSetSubmission(http, 'demo.order', proposal, () => true);

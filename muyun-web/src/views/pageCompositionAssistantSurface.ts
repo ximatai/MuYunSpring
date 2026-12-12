@@ -16,7 +16,7 @@ export interface PageCompositionAssistantAdapter {
   readonly language?: LanguageContext;
   describe(): { moduleAlias: string; title?: string; editable: boolean; [key: string]: unknown };
   relations?(input: { relationCode?: string; offset: number }): unknown;
-  candidate(): { changes: string[]; [key: string]: unknown };
+  candidate(): { saved?: boolean; changes: string[]; [key: string]: unknown };
   prepareEditing?(): AssistantOperationProposal;
   prepareConfirmation?(signal: AbortSignal): Promise<AssistantOperationProposal>;
   prepare(input: PageCompositionCandidateInput): () => unknown;
@@ -32,6 +32,7 @@ export function createPageCompositionAssistantSurface(
   let prepared: AssistantOperationProposal | undefined;
   const read = (code: string, description: string, value: () => unknown): AssistantCapability => ({
     effect: 'read',
+    schemaDiscovery: 'eager',
     descriptor: { code, description, inputSchema: emptyAssistantCapabilityInputSchema() },
     parseInput: parseEmptyAssistantCapabilityInput,
     async execute() {
@@ -145,7 +146,7 @@ export function createPageCompositionAssistantSurface(
       ),
       read(
         'configuration.describe-page-candidate',
-        'Read current visible candidate changes relative to the saved draft. These are unsaved page configuration changes, not metadata changes.',
+        'Read page configuration changes relative to the saved draft. saved=true means no local edits are pending. It does not indicate whether this draft was published.',
         () => adapter.candidate(),
       ),
       ...(adapter.describe().editable
@@ -183,7 +184,7 @@ export function createPageCompositionAssistantSurface(
         descriptor: {
           code: 'configuration.preview-page-candidate',
           description:
-            'Validate the current visible page candidate through the standard template compiler without saving or activating. Returns candidate changes and validation; use a valid result to prepare publication confirmation; do not repeat unless the candidate changes.',
+            'Validate the current visible page candidate through the standard template compiler without saving or activating. Preview before requesting publication confirmation. Do not repeat after publication or unless the candidate changes.',
           inputSchema: emptyAssistantCapabilityInputSchema(),
         },
         parseInput: parseEmptyAssistantCapabilityInput,
@@ -196,19 +197,24 @@ export function createPageCompositionAssistantSurface(
         present(result) {
           return {
             title: language.t(
-              'platform.screen.pageCompositionAssistantSurface.page-candidate-precheck-not-active',
-              '页面候选预检（尚未生效）',
+              'platform.screen.pageCompositionAssistantSurface.page-configuration-precheck',
+              '页面配置预检',
             ),
             lines: [
-              result.valid
+              !result.valid
                 ? language.t(
-                    'platform.screen.pageCompositionAssistantSurface.template-validation-passed-human-save-and-activation-are-still-required',
-                    '模板校验通过，仍需人工保存并生效。',
-                  )
-                : language.t(
                     'platform.screen.pageCompositionAssistantSurface.template-validation-failed',
                     '模板校验未通过。',
-                  ),
+                  )
+                : result.candidate.saved === false
+                  ? language.t(
+                      'platform.screen.pageCompositionAssistantSurface.template-validation-passed-human-save-and-activation-are-still-required',
+                      '模板校验通过，仍需人工保存并生效。',
+                    )
+                  : language.t(
+                      'platform.screen.pageCompositionAssistantSurface.template-validation-passed',
+                      '模板校验通过。本次预检未改变页面发布状态。',
+                    ),
               ...result.errors.slice(0, 8),
               ...result.candidate.changes.slice(0, 10),
             ].map((line) => line.slice(0, 500)),

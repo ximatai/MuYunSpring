@@ -426,8 +426,12 @@ async function settleAssistantNavigation(signal?: AbortSignal, requireFormal = f
   }
 }
 function workbenchAssistantCapabilities() {
-  const configuration = props.assistantWorkspaceContribution?.capabilities(settleAssistantNavigation) ?? [];
-  return [
+  const editor = configurationEditor.value;
+  const configuration = configurationCollaboration.project(
+    props.assistantWorkspaceContribution?.capabilities(settleAssistantNavigation) ?? [],
+    editor,
+  );
+  const general = [
     ...createWorkbenchAssistantCapabilities(
       () => props.startup?.menus ?? [],
       (menu) => {
@@ -443,8 +447,10 @@ function workbenchAssistantCapabilities() {
       language,
     ),
     ...(constructionPlan?.capabilities() ?? []),
-    ...configurationCollaboration.project(configuration, configurationEditor.value),
   ];
+  // The page's own controls come first. Spend remaining direct slots on the selected
+  // editor before general navigation, without preloading inactive workspaces.
+  return editor ? [...configuration, ...general] : [...general, ...configuration];
 }
 provideAssistantSurfaceHost({
   registry: assistantSurfaceRegistry,

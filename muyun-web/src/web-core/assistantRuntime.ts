@@ -25,6 +25,8 @@ import {
 } from './assistantSurface';
 
 const MAX_CALLS_PER_STEP = 8;
+const HISTORY_LIMIT = 12;
+const HISTORY_MESSAGE_LIMIT = 4_000;
 
 /** Shared transport limits: newest dialogue and display observations fit the existing history contract. */
 export function boundedAssistantConversationHistory(
@@ -33,26 +35,45 @@ export function boundedAssistantConversationHistory(
   const selected = new Map<number, AssistantConversationMessage>();
   let remaining = 16_000;
   const retain = (index: number) => {
-    if (selected.has(index) || selected.size >= 12) return;
+    if (selected.has(index) || selected.size >= HISTORY_LIMIT) return;
     const item = history[index]!;
-    const text = item.text.slice(0, 4_000);
+    const text = item.text.slice(0, HISTORY_MESSAGE_LIMIT);
     if (text.length > remaining) return;
     selected.set(index, { role: item.role, text });
     remaining -= text.length;
   };
-  // Keep explicit requirements and corrections ahead of generated commentary. They remain
-  // dialogue, never a restored authorization or a platform-owned business workflow.
-  let requests = 0;
-  for (let index = history.length - 1; index >= 0 && requests < 3; index -= 1) {
-    if (history[index]!.role !== 'user') continue;
-    retain(index);
-    requests += 1;
+  // Keep recent requests and the original goal separate. Reserve space for recent
+  // outcomes and the four possible display observations before older discussion.
+  const requests: number[] = [];
+  const context: number[] = [];
+  history.forEach(({ role }, index) => (role === 'user' ? requests : context).push(index));
+  requests.slice(-3).reverse().forEach(retain);
+  if (requests.length) retain(requests[0]!);
+  context.slice(-4).reverse().forEach(retain);
+
+  // At the message limit only, group adjacent older user turns in the retained
+  // dialogue. Keep complete text in order, never crossing a retained result or
+  // merging with the original goal, a recent request or the visible transcript.
+  let adjacent: AssistantConversationMessage | undefined;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (selected.has(index)) {
+      adjacent = undefined;
+      continue;
+    }
+    const item = history[index]!;
+    if (item.role !== 'user') continue;
+    if (selected.size < HISTORY_LIMIT) {
+      retain(index);
+      adjacent = selected.get(index);
+    } else if (adjacent) {
+      const addition = item.text + '\n\n';
+      if (addition.length > remaining || addition.length + adjacent.text.length > HISTORY_MESSAGE_LIMIT)
+        break;
+      adjacent.text = addition + adjacent.text;
+      remaining -= addition.length;
+    }
   }
-  // Small followups such as “continue” must not evict the original business goal.
-  // Keep it as dialogue within the same budget; later corrections and cancellations take precedence.
-  const original = history.findIndex((item) => item.role === 'user');
-  if (original >= 0) retain(original);
-  for (let index = history.length - 1; index >= 0 && selected.size < 12; index -= 1) retain(index);
+  for (let index = history.length - 1; index >= 0 && selected.size < HISTORY_LIMIT; index -= 1) retain(index);
   return [...selected].sort(([left], [right]) => left - right).map(([, item]) => item);
 }
 
@@ -131,7 +152,21 @@ function capabilityFailure(error: unknown) {
 /** Observations are decision context, never execution authorization or a cache of invocations. */
 interface AssistantReadContext {
   token?: AssistantInvocationToken;
+  /** The most recent tool batch can outlive the snapshot across a rejected decision or a refresh. */
+  resultToken?: AssistantInvocationToken;
   results: AssistantCapabilityResult[];
+  readCatalog?: ReturnType<typeof createCatalogReader>;
+}
+
+/** Calls run sequentially. Retain only successful source reads, never their derived tool results. */
+function createCatalogReader() {
+  const catalogs = new Map<() => Promise<unknown>, unknown>();
+  return async function readCatalog<T>(load: () => Promise<T>): Promise<T> {
+    if (catalogs.has(load)) return catalogs.get(load) as T;
+    const catalog = await load();
+    catalogs.set(load, catalog);
+    return catalog;
+  };
 }
 
 function sameDefinitionScope(left: AssistantInvocationToken | undefined, right: AssistantInvocationToken) {
@@ -158,11 +193,17 @@ function isDefinitionObservation(result: AssistantCapabilityResult) {
 
 function withReadContext(
   current: AssistantCapabilityResult[],
-  memory: AssistantReadContext | undefined,
+  memory: AssistantReadContext,
   token: AssistantInvocationToken,
 ): AssistantCapabilityResult[] {
-  if (!memory) return current;
+  if (memory.resultToken && !sameAssistantInvocationToken(memory.resultToken, token)) {
+    const keepDefinitions = sameDefinitionScope(memory.resultToken, token);
+    current = current.filter(
+      (result) => result.execution !== 'read' || (keepDefinitions && isDefinitionObservation(result)),
+    );
+  }
   if (!sameAssistantInvocationToken(memory.token, token)) {
+    memory.readCatalog = undefined;
     // Retain names only; the live catalog rebuilds schemas and permissions on every request.
     memory.results = sameDefinitionScope(memory.token, token)
       ? memory.results.filter(isDefinitionObservation)
@@ -381,7 +422,7 @@ export async function runAssistantConversation(
   let results: AssistantCapabilityResult[] = [];
   let unexecutedCapabilities: string[] | undefined;
   const completedEffects: AssistantCapabilityResult[] = [];
-  const readContext: AssistantReadContext = { results: [] };
+  let readContext: AssistantReadContext = { results: [] };
   let settledCalls = new Map<string, AssistantCapabilityResult>();
   let expectedReplacementToken: AssistantInvocationToken | undefined;
   let decisionFeedback: AssistantTurnInput['decisionFeedback'];
@@ -523,8 +564,7 @@ export async function runAssistantConversation(
       displayObservations.clear();
       results = [];
       completedEffects.length = 0;
-      readContext.results = [];
-      readContext.token = undefined;
+      readContext = { results: [] };
     }
     if (
       !crossedScope &&
@@ -557,6 +597,7 @@ export async function runAssistantConversation(
       options.onExecutionScopeChange?.();
       continue;
     }
+    readContext.resultToken = step.continuationToken ?? readContext.token;
     await options.onStep?.(outcome === 'repeated-call' ? { ...publicStep, results: [] } : publicStep);
     if (outcome !== 'continue') {
       if (outcome === 'repeated-call') {
@@ -588,6 +629,7 @@ export async function runAssistantConversation(
       !observationToken ||
       !sameAssistantInvocationToken(readContext.token, observationToken)
     ) {
+      readContext.readCatalog = undefined;
       readContext.results = observationToken
         ? withReadContext(
             sameDefinitionScope(readContext.token, observationToken)
@@ -763,7 +805,7 @@ async function runAssistantStepWithSettledCalls({
   onActivity,
   onDiagnostic,
   onTextDelta,
-  readContext,
+  readContext = { results: [] },
   capabilitySelection,
   executionPolicy,
   executionBudget,
@@ -861,6 +903,7 @@ async function runAssistantStepWithSettledCalls({
   let attemptedCallCount = 0;
   let appliedEffectCount = 0;
   let restoredReadContext = false;
+  readContext.readCatalog ??= createCatalogReader();
   for (const call of output.toolCalls) {
     const callKey = capabilityCallKey(snapshot.token, call.code, call.input);
     // Definition selection changes the next request even when the same observation remains in history.
@@ -893,7 +936,13 @@ async function runAssistantStepWithSettledCalls({
     attemptedCallCount += 1;
     const capabilityStarted = performance.now();
     try {
-      const invocation = await environment.invoke(call, snapshot.token, signal, executionPolicy);
+      const invocation = await environment.invoke(
+        call,
+        snapshot.token,
+        signal,
+        executionPolicy,
+        readContext.readCatalog,
+      );
       const result: AssistantCapabilityResult = {
         callId: call.id,
         capabilityCode: call.code,

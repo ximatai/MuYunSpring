@@ -191,6 +191,7 @@ export function createBusinessRuleWorkspace(
         {
           effect: 'read',
           changesReadState: true,
+          schemaDiscovery: selected ? undefined : 'eager',
           descriptor: {
             code: 'rules.select-module',
             description:

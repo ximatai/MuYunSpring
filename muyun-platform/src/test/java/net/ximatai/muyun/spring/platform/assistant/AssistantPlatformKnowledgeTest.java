@@ -9,6 +9,25 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AssistantPlatformKnowledgeTest {
+    @Test
+    void guidesOnlyTheModuleCreationFormToUseAConfigurableKindForLowCode() {
+        var module = Map.<String, Object>of("surface", "module-page", "facts",
+                Map.of("moduleAlias", "platform.module", "editorMode", "create",
+                        "capabilityIndex", List.of(Map.of("code", "form.patch-draft"))));
+        assertThat(AssistantPlatformKnowledge.appendTo("base", module, List.of()))
+                .contains("moduleKind", "dynamic", "static", "explicit");
+
+        var patch = List.of(new AiToolDefinition("form.patch-draft", "Edit", Map.of()));
+        for (var facts : List.of(
+                Map.of("moduleAlias", "platform.module", "editorMode", "edit"),
+                Map.of("moduleAlias", "platform.application", "editorMode", "create"),
+                Map.of("moduleAlias", "platform.module", "editorMode", "create",
+                        "editorOwner", Map.of("kind", "NAVIGATOR", "moduleAlias", "platform.application")))) {
+            assertThat(AssistantPlatformKnowledge.appendTo("base",
+                    Map.of("surface", "module-page", "facts", facts), patch)).doesNotContain("moduleKind");
+        }
+    }
+
     @Test void serverContributionsSeeDiscoveryButCannotPromoteClientDescriptions() {
         var contribution = new AssistantGuidance(
                 scope -> scope.capabilities().contains("example.inspect"), "Review the observed version.");
@@ -70,12 +89,15 @@ class AssistantPlatformKnowledgeTest {
                         "Draft-only requests remain unsaved")
                 .doesNotContain("platform.menu", "customer", "product");
         assertThat(AssistantPlatformKnowledge.appendTo("base", Map.of("surface", "business-rule-governance"), List.of()))
-                .contains("Server save recalculates", "browser previews support only declared portable calculations")
+                .contains("Server save recalculates", "browser previews support only declared portable calculations",
+                        "clarify any unspecified rounding", "trial fractional inputs")
                 .doesNotContain("do not promise browser-local instant child calculation");
         assertThat(AssistantPlatformKnowledge.appendTo("base", Map.of("surface", "page-composition"), List.of()))
                 .contains("Reuse supplied catalogs", "revise and preview the candidate",
                         "do not repeat discovery", "human publication confirmation",
-                        "Opening the editor does not change the candidate");
+                        "Opening the editor does not change the candidate", "detail shares the form layout",
+                        "Stay in page composition", "verify the actual form after publication",
+                        "Use the publication receipt");
     }
 
     @Test

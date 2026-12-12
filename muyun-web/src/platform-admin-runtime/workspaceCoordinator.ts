@@ -1,4 +1,18 @@
-import { shallowReactive, shallowRef } from 'vue';
+import { computed, shallowReactive, shallowRef } from 'vue';
+
+/** Moving focus invalidates reviews but leaves the visible page unchanged.
+ * A page edit advances both the page and the review revision. */
+export function createEditorRevision() {
+  const pageRevision = shallowRef(0);
+  const invalidations = shallowRef(0);
+  return {
+    pageRevision,
+    revision: computed(() => pageRevision.value + invalidations.value),
+    invalidateConfirmations() {
+      invalidations.value++;
+    },
+  };
+}
 
 export interface Workspace {
   clearFocus(): void;

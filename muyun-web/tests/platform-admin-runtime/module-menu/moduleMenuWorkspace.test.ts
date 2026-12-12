@@ -102,6 +102,23 @@ describe('thin menu assistant adapter', () => {
     expect(t.capabilities()).toEqual([]);
   });
 
+  it('reports pending edits only when the user or assistant changed the initial menu candidate', async () => {
+    const t = setup();
+    const session = await openCandidate(t);
+    expect(t.workspace.editor()?.hasUnsavedChanges).toBe(false);
+    expect(t.capability('menu.prepare-add')).toBeDefined();
+    const title = session.title.value;
+    await session.update({ title: '周末报名' });
+    expect(t.workspace.editor()?.hasUnsavedChanges).toBe(true);
+    await session.load();
+    expect(t.workspace.editor()?.hasUnsavedChanges).toBe(true);
+    await session.update({ title });
+    expect(t.workspace.editor()?.hasUnsavedChanges).toBe(false);
+    const revise = t.capability('menu.revise-draft');
+    await revise.execute(revise.parseInput({ openMode: 'window' }), t.context);
+    expect(t.workspace.editor()?.hasUnsavedChanges).toBe(true);
+  });
+
   it('accepts only issued selection keys and invalidates them when the shared candidate changes', async () => {
     const t = setup();
     const session = await openCandidate(t);

@@ -275,7 +275,7 @@ class AssistantTurnServiceTest {
                             "Do not turn unobserved business conventions into requirements or blockers",
                             "Navigation changes execution authority, not read evidence",
                             "never restore IDs, candidates, permissions or confirmation authority")
-                    .doesNotContain("Use only declared capabilities");
+                    .doesNotContain("Use only declared capabilities", "Act within scope now");
             assertThat(request.getValue().messages().getLast().content()).contains("executionBudget", "summary", "observations", "当前业务");
             assertThat(request.getValue().messages()).noneMatch(message -> message.role() == AiChatMessage.Role.TOOL);
             when(gateway.complete(org.mockito.ArgumentMatchers.any())).thenReturn(
@@ -707,6 +707,7 @@ class AssistantTurnServiceTest {
                 .contains("standard MuYun record workspace", "Patch known ordinary fields together",
                         "draft-preview requests authorize local drafting", "never saving", "do not reconfirm the requested draft",
                         "already complete and must not start a draft", "End at executionBoundaries.endDecisionAfter",
+                        "Text ends the turn", "Act within scope now or stop for review, gaps or pauses",
                         "Load indexed schemas first; match them", "用户使用中文时，所有说明与进展均使用中文",
                         "facts.workspace.menuCatalog", "facts.activeRelationRow.form",
                         "Draft-only requests remain unsaved",

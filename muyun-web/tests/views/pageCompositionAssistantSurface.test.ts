@@ -201,6 +201,32 @@ describe('template constrained page candidates', () => {
     ).toContain('快速查询：名称 → 无');
   });
 
+  it('distinguishes previewing a saved draft from a request to publish pending edits', () => {
+    const surface = createPageCompositionAssistantSurface(
+      {
+        describe: () => ({ moduleAlias: 'education.exam', editable: true }),
+        candidate: () => ({ saved: true, changes: [] }),
+        prepare: vi.fn(),
+        preview: vi.fn(),
+      },
+      vi.fn(),
+    );
+    const preview = surface
+      .capabilities()
+      .find((tool) => tool.descriptor.code === 'configuration.preview-page-candidate')!;
+    const present = (saved: boolean) =>
+      preview.present!({
+        valid: true,
+        errors: [],
+        candidate: { saved, changes: saved ? [] : ['列表增加名称'] },
+      });
+    expect(present(true)).toMatchObject({
+      title: '页面配置预检',
+      lines: ['模板校验通过。本次预检未改变页面发布状态。'],
+    });
+    expect(present(false).lines).toEqual(['模板校验通过，仍需人工保存并生效。', '列表增加名称']);
+  });
+
   it('exposes only local candidate effects and rejects a stale preview result', async () => {
     const commit = vi.fn(() => ({ saved: false }));
     const prepare = vi.fn(() => commit);

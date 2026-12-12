@@ -5,18 +5,9 @@ import {
   useAssistantSurfaceHost,
   createAssistantTurnRequester,
 } from '@muyun/web-core';
-import {
-  computed,
-  inject,
-  isRef,
-  onActivated,
-  onDeactivated,
-  onMounted,
-  onUnmounted,
-  type Ref,
-  watch,
-} from 'vue';
+import { computed, inject, isRef, onUnmounted, type Ref, watch } from 'vue';
 import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
+import { useConfigurationEditorLifecycle } from './configurationEditorNavigation';
 
 import { moduleRuntimeActivationRefreshKey } from './moduleRuntimeActivation';
 import { createMetadataEditorSession, type MetadataEditorSession } from './metadataEditorSession';
@@ -247,11 +238,8 @@ function deactivate() {
   unregister?.();
   unregister = undefined;
 }
-onMounted(activate);
-onActivated(activate);
-onDeactivated(deactivate);
+useConfigurationEditorLifecycle(activate, deactivate);
 onUnmounted(() => {
-  deactivate();
   local.forEach((value) => value.dispose());
 });
 </script>

@@ -57,7 +57,7 @@ export function createPageCompositionWorkspace(
     return value;
   }
   function clearFocus() {
-    if (active.value) active.value.contextRevision.value++;
+    active.value?.invalidateConfirmations();
     active.value = undefined;
   }
   function focus(value: PageCompositionSession) {

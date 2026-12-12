@@ -625,6 +625,7 @@ export function createConstructionPlanSession(
   const { record, text } = parser;
   const fail: (message: string | OperationErrorMessage) => never = parser.fail;
   const parse = (value: unknown) => parseConstructionPlan(value, language);
+  const referenceDiscovery = createConstructionReferenceDiscoveryCapabilities(client, language);
   const state = shallowRef<{
     planId?: string;
     saved?: ConstructionPlanSnapshot;
@@ -1373,7 +1374,7 @@ export function createConstructionPlanSession(
       !value.reviewRequired &&
       !manualEditing.value;
     const result: AssistantCapability[] = [
-      ...(governanceAvailable() ? createConstructionReferenceDiscoveryCapabilities(client, language) : []),
+      ...(governanceAvailable() ? referenceDiscovery : []),
       ...(canBuild && constructionPlanBindings(value.saved).length
         ? [...fieldCapabilities, ...deliveryCapabilities]
         : []),

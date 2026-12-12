@@ -148,6 +148,24 @@ describe('business-rule assistant boundary', () => {
     expect(adapter.revise).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
+  it('finds formulas beyond the first catalog page by identifier or business purpose without editing', async () => {
+    const { adapter, invoke, execute } = fixture();
+    const sum = { id: 'SUM', label: '求和', purpose: '汇总明细金额' };
+    adapter.catalog = (section) =>
+      section === 'functions'
+        ? [...Array.from({ length: 12 }, (_, index) => ({ id: `OTHER${index}`, label: '其他' })), sum]
+        : [];
+    for (const keyword of ['sum', '汇总明细'])
+      expect((await invoke('rules.describe', { section: 'functions', keyword })).value).toMatchObject({
+        items: [sum],
+        total: 1,
+        catalogTotal: 13,
+        coverage: 'complete',
+        nextOffset: null,
+      });
+    expect(adapter.revise).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
   it('keeps filtered observations bounded and never treats oversized matches as absent', async () => {
     const { adapter, invoke } = fixture();
     adapter.catalog = () => [{ fieldName: 'lines.cost', title: '成本'.repeat(4000) }];

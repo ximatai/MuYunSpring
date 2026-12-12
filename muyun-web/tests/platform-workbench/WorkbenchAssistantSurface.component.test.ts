@@ -2,6 +2,9 @@ import { defineComponent, h, nextTick, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import Workbench from '@/platform-workbench/Workbench.vue';
+import { createBusinessRuleWorkspace } from '@/views/businessRuleWorkspace';
+import { createMetadataWorkspace } from '@/views/metadataWorkspace';
+import { createPageCompositionWorkspace } from '@/views/pageCompositionWorkspace';
 import {
   useAssistantSurfaceHost,
   type AssistantSurfaceHost,
@@ -326,6 +329,78 @@ it('allows requirements planning and authorized navigation without a selected mo
   expect(after.token.contextRevision).not.toBe(before.token.contextRevision);
   expect(confirm).not.toHaveBeenCalled();
   wrapper.unmount();
+});
+
+it('declares object discovery and current editor reads without loading schemas or prefetching data', async () => {
+  let host: AssistantSurfaceHost | undefined;
+  const Probe = () => {
+    host = useAssistantSurfaceHost();
+    return h('div');
+  };
+  const moduleAlias = 'work.invoice';
+  const request = vi.fn(async ({ path }: { path: string }) =>
+    path.endsWith('/ui-controls')
+      ? { baselineFingerprint: 'ui', forms: [], rules: [] }
+      : { moduleAlias, baselineFingerprint: 'base', editableFields: [], rules: [] },
+  );
+  const businessObjects = vi.fn();
+  const enabled = ref(true);
+  const http = { request: request as never };
+  const identity = () => 'builder';
+  const rules = createBusinessRuleWorkspace(http, identity, () => enabled.value);
+  const metadata = createMetadataWorkspace(http, identity, () => true);
+  const pages = createPageCompositionWorkspace(http, identity, () => true);
+  const editor = ref<AssistantConfigurationEditor>();
+  const requestTurn = vi.fn<AssistantSurface['requestTurn']>(async () => ({ toolCalls: [] }));
+  const wrapper = mount(Workbench, {
+    props: {
+      startup: {
+        session: { currentUser: { userId: 'builder', system: true } },
+        menus: [],
+        tabs: [{ key: 'page', instanceKey: 'current', title: '配置' }],
+        activeTabKey: 'page',
+      },
+      assistantAvailable: true,
+      assistantRequestTurn: requestTurn,
+      constructionPlanClient: {
+        businessObjects,
+      } as unknown as import('@muyun/web-core').ConstructionPlanClient,
+      assistantWorkspaceContribution: {
+        current: rules.current,
+        editor: () => rules.editor() ?? editor.value,
+        capabilities: () => [...metadata.capabilities(), ...pages.capabilities(), ...rules.capabilities()],
+      },
+    },
+    slots: { default: () => h(Probe) },
+  });
+  try {
+    await nextTick();
+    const registry = host!.registry;
+    async function declared() {
+      await registry.requestTurn({ message: '核对配置' }, registry.snapshot()!.token);
+      const input = requestTurn.mock.calls.at(-1)![0];
+      expect(input.capabilities).toHaveLength(4);
+      expect(input.context.facts.capabilityIndex).toBeDefined();
+      return input.capabilities.map(({ code }) => code);
+    }
+    expect(await declared()).toContain('construction.find-business-objects');
+    editor.value = { moduleAlias, title: '发票入口', visible: true, hasUnsavedChanges: false };
+    expect(await declared()).toContain('rules.select-module');
+    expect(request).not.toHaveBeenCalled();
+    await registry.invoke(
+      { id: 'select', code: 'rules.select-module', input: { moduleAlias } },
+      registry.snapshot()!.token,
+    );
+    expect(await declared()).toEqual(expect.arrayContaining(['rules.describe', 'rules.trial']));
+    enabled.value = false;
+    expect((await declared()).some((code) => code.startsWith('rules.'))).toBe(false);
+    expect(businessObjects).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+    rules.dispose();
+    pages.dispose();
+    metadata.dispose();
+  }
 });
 
 it('projects the selected editor kind and continues a confirmed configuration without any plan binding', async () => {

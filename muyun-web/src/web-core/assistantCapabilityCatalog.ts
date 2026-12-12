@@ -48,7 +48,7 @@ export function assistantCapabilityCatalog(capabilities: AssistantCapability[]) 
     descriptor: {
       code: ASSISTANT_CAPABILITY_LOAD_CODE,
       description:
-        'Load complete input schemas for up to eight capabilities from the current capabilityIndex. If some requested codes are no longer available, load the remaining current definitions and report unavailableCodes; do not repeat the same stale batch or infer that other capabilities are unavailable. Only eight non-eager definitions are retained: a new batch can evict previous definitions, so include the tools you intend to call next. Check the next turn’s declared tools; index entries cannot be called until declared. Schemas are rebuilt from the live catalog after draft changes. Declared tools need no rediscovery. This only reads definitions, not business data, and does not execute tools or grant permission. Reuse current supplied facts; read only missing business facts before preparing changes.',
+        'Load up to eight missing schemas from capabilityIndex together. Use declared tools directly. Only eight loaded schemas are retained; check live declarations next turn before calling. Available codes still load alongside unavailableCodes. Do not repeat stale batches. Loads definitions only, without execution, business data or authorization.',
       inputSchema: {
         type: 'object',
         additionalProperties: false,

@@ -732,20 +732,21 @@ export function normalizeFormulaCapabilities(
   });
 }
 
-export function searchableFormulaCapabilities(
-  capabilities: readonly BusinessRuleFormulaCapability[],
+export function searchableFormulaCapabilities<T extends Partial<BusinessRuleFormulaCapability>>(
+  capabilities: readonly T[],
   keyword: string,
-): BusinessRuleFormulaCapability[] {
+): T[] {
   const normalized = keyword.trim().toLocaleLowerCase();
   if (!normalized) return [...capabilities];
   return capabilities.filter((capability) =>
     [
+      capability.id,
       capability.label,
       capability.purpose,
       capability.description,
       capability.category,
       capability.signature,
-    ].some((value) => value.toLocaleLowerCase().includes(normalized)),
+    ].some((value) => typeof value === 'string' && value.toLocaleLowerCase().includes(normalized)),
   );
 }
 

@@ -1262,13 +1262,13 @@ it('does not send the previous goal or results after a capability changes tenant
   expect(requestTurn).toHaveBeenCalledOnce();
 });
 
-it.each([false, true])('retains compact effect receipts when repeated read is %s', async (repeatRead) => {
+it.each(['once', 'repeat', 'refresh'])('retains compact effect receipts across reads (%s)', async (mode) => {
   let revision = 'before';
   const requestTurn = vi
     .fn()
     .mockResolvedValueOnce({ toolCalls: [{ id: 'effect', code: 'page.change', input: { quantity: 5 } }] })
     .mockResolvedValueOnce({ toolCalls: [{ id: 'read', code: 'page.inspect', input: {} }] });
-  if (repeatRead) {
+  if (mode === 'repeat') {
     requestTurn.mockResolvedValueOnce({ toolCalls: [{ id: 'read-again', code: 'page.inspect', input: {} }] });
   }
   requestTurn.mockResolvedValueOnce({ text: 'Done', toolCalls: [] });
@@ -1303,23 +1303,28 @@ it.each([false, true])('retains compact effect receipts when repeated read is %s
     },
   });
   registry.activate('page');
-  await runAssistantConversation(registry, 'change and inspect');
-  expect(requestTurn.mock.calls.at(-1)?.[0].results).toEqual([
-    {
-      callId: 'receipt-0-effect',
-      capabilityCode: 'page.change',
-      input: { quantity: 5 },
-      execution: 'effect-applied',
-      output: { completed: true },
+  await runAssistantConversation(registry, 'change and inspect', {
+    onStep(step) {
+      if (mode === 'refresh' && step.results[0]?.callId === 'read') revision = 'refreshed';
     },
-    {
-      callId: repeatRead ? 'read-again' : 'read',
-      capabilityCode: 'page.inspect',
-      input: {},
-      execution: 'read',
-      output: { current: true },
-    },
-  ]);
+  });
+  const receipt = {
+    callId: 'receipt-0-effect',
+    capabilityCode: 'page.change',
+    input: { quantity: 5 },
+    execution: 'effect-applied',
+    output: { completed: true },
+  };
+  const read = {
+    callId: mode === 'repeat' ? 'read-again' : 'read',
+    capabilityCode: 'page.inspect',
+    input: {},
+    execution: 'read',
+    output: { current: true },
+  };
+  expect(requestTurn.mock.calls.at(-1)?.[0].results).toEqual(
+    mode === 'refresh' ? [receipt] : [receipt, read],
+  );
 });
 
 it.each(['cancelled', 'failed', 'unknown'] as const)(
@@ -1466,7 +1471,7 @@ it.each([false, true])(
     });
     const results = requestTurn.mock.calls[2]![0].results;
     expect(results.map((result: { capabilityCode: string }) => result.capabilityCode)).toEqual(
-      changed ? ['construction.fields'] : ['construction.plan', 'construction.fields'],
+      changed ? [] : ['construction.plan', 'construction.fields'],
     );
     expect(new Set(results.map((result: { callId: string }) => result.callId)).size).toBe(results.length);
   },
@@ -2039,6 +2044,51 @@ it('bounds repeated definition loading that makes no progress', async () => {
   expect(requestTurn.mock.calls.length).toBeLessThanOrEqual(5);
   expect(execute).not.toHaveBeenCalled();
 });
+
+it.each(['between-steps', 'during-decision'])(
+  'refreshes both catalog data and the latest model evidence after a background update (%s)',
+  async (timing) => {
+    const registry = createAssistantSurfaceRegistry();
+    let version = 'old';
+    const load = vi.fn(async () => ({ version }));
+    const inputs: AssistantTurnInput[] = [];
+    const read = { code: 'catalog.read', input: {} };
+    registry.register({
+      pageInstanceKey: 'catalog',
+      contextRevision: () => version,
+      interactionRevision: () => 'same-editor',
+      surface: {
+        describe: () => ({ surface: 'workbench', facts: { version } }),
+        capabilities: () => [
+          {
+            effect: 'read',
+            descriptor: { code: read.code, description: 'Read', inputSchema: {} },
+            parseInput: (value) => value,
+            execute: async (_, context) => context.readCatalog!(load),
+          },
+        ],
+        requestTurn: async (input) => {
+          inputs.push(input);
+          if (timing === 'during-decision' && inputs.length === 2) version = 'new';
+          return input.results?.some((item) => (item.output as { version: string }).version === 'new')
+            ? { text: 'done', toolCalls: [] }
+            : { toolCalls: [{ ...read, id: 'read-' + inputs.length }] };
+        },
+      },
+    });
+    registry.activate('catalog');
+    const result = await runAssistantConversation(registry, 'read', {
+      onStep() {
+        if (timing === 'between-steps') version = 'new';
+      },
+    });
+    expect(result.termination).toBe('stopped');
+    expect(load).toHaveBeenCalledTimes(2);
+    const refreshed = inputs.filter((input) => input.context.facts.version === 'new');
+    expect(refreshed[0]!.results).toEqual([]);
+    expect(refreshed.at(-1)!.results).toMatchObject([{ output: { version: 'new' } }]);
+  },
+);
 
 it.each([false, true])(
   'reads the newly selected row without stale observations (batched: %s)',

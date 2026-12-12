@@ -5,6 +5,7 @@ import type {
   MetadataModelChangeSetProposal,
   MetadataFieldPropertyChangeSetPayload,
 } from './metadataModelEditSession';
+import { metadataFieldPropertyLabel } from './metadataOrchestrationState';
 import {
   metadataChangeSetIssueMessage,
   applyMetadataModelChangeSet,
@@ -97,8 +98,11 @@ export async function prepareMetadataChangeSetSubmission(
               'platform.screen.metadataChangeSetSubmission.remove-field-check-the-detailed-changes-below',
               '移除字段；请核对下方详细变更。',
             );
+          const storageType = field.fieldSpecAlias ? fieldSpecTitles[field.fieldSpecAlias] : undefined;
           const changes = [
-            field.fieldSpecAlias ? fieldSpecTitles[field.fieldSpecAlias] : undefined,
+            property?.kind === 'MODULE_REFERENCE' || property?.kind === 'DICTIONARY'
+              ? metadataFieldPropertyLabel(property.kind, language)
+              : storageType,
             field.required === undefined
               ? undefined
               : field.required

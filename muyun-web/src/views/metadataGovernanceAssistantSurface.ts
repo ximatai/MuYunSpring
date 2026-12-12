@@ -861,6 +861,7 @@ function describeMetadataModelCapability(
 ): AssistantCapability<Record<string, never>> {
   return {
     effect: 'read',
+    schemaDiscovery: 'eager',
     descriptor: {
       code: 'configuration.describe-metadata-model',
       description:
@@ -880,6 +881,7 @@ function describeMetadataCandidateCapability(
   const language = adapter.language ?? platformLanguageContext;
   return {
     effect: 'read',
+    schemaDiscovery: 'eager',
     descriptor: {
       code: 'configuration.describe-metadata-candidate',
       description:

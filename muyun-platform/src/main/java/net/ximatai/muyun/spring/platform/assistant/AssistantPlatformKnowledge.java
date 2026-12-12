@@ -27,22 +27,31 @@ final class AssistantPlatformKnowledge {
         var codes = new HashSet<String>();
         capabilities.stream().map(AiToolDefinition::code).forEach(codes::add);
         codes.addAll(AssistantCapabilityIndex.names(facts));
-        var scope = new Discovery(context.get("surface") instanceof String name ? name : "", Set.copyOf(codes),
-                facts.get("workspace") instanceof Map<?, ?> workspace ? workspace : Map.of());
+        var scope = new Discovery(context.get("surface") instanceof String name ? name : "", Set.copyOf(codes), facts);
         var guidance = Stream.concat(STANDARD.stream(), contributions.stream())
                 .filter(rule -> rule.applies().test(scope))
                 .map(AssistantGuidance::instructions).distinct().collect(Collectors.joining("\n\n"));
         return guidance.isEmpty() ? basePrompt : basePrompt + "\n\nPlatform operating knowledge:\n" + guidance;
     }
 
-    private record Discovery(String surface, Set<String> capabilities, Map<?, ?> workspace)
+    private record Discovery(String surface, Set<String> capabilities, Map<?, ?> facts)
             implements AssistantGuidance.Scope {
+        private Map<?, ?> workspace() {
+            return facts.get("workspace") instanceof Map<?, ?> workspace ? workspace : Map.of();
+        }
+
+        @Override
+        public boolean creatingRecord(String moduleAlias) {
+            return surface.equals("module-page") && "create".equals(facts.get("editorMode"))
+                    && facts.get("editorOwner") == null && moduleAlias.equals(facts.get("moduleAlias"));
+        }
+
         public boolean hasGoal(String key) {
-            return workspace.get(key) instanceof Map<?, ?> task && task.get("goal") instanceof String goal && !goal.isBlank();
+            return workspace().get(key) instanceof Map<?, ?> task && task.get("goal") instanceof String goal && !goal.isBlank();
         }
 
         public boolean matches(String key, String property, Object value) {
-            return workspace.get(key) instanceof Map<?, ?> task && value.equals(task.get(property));
+            return workspace().get(key) instanceof Map<?, ?> task && value.equals(task.get(property));
         }
     }
 }

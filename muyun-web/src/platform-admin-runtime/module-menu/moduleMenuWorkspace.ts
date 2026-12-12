@@ -174,7 +174,7 @@ export function createModuleMenuWorkspace(
           openingCapability: openEditor ? 'configuration.open-menu-editor' : undefined,
           moduleAlias: value.moduleAlias,
           title: language.t('platform.screen.moduleMenuWorkspace.menu-entry', '菜单入口'),
-          hasUnsavedChanges: value.ready.value && !value.saved.value,
+          hasUnsavedChanges: value.dirty.value,
           visible: visible.value === value,
           open: openEditor ? () => openEditor(value.moduleAlias) : undefined,
         }

@@ -4,6 +4,7 @@ import { type TextPresentationDocument } from '@muyun/web-contracts';
 import { codeOperationErrorMessage } from '@muyun/web-core';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
 import { computed, ref, shallowRef, watch } from 'vue';
+import { createEditorRevision } from '../platform-admin-runtime/workspaceCoordinator';
 import { presentPlatformError, presentPlatformSuccess } from '@muyun/platform-components';
 import { loadOptionFieldItems } from '@/platform-components/optionFieldOptionCache';
 import { hasOptionHierarchy } from '@/platform-components/optionFieldOptions';
@@ -3358,7 +3359,7 @@ export function createPageCompositionSession(
       };
     }
 
-    const contextRevision = ref(0);
+    const { pageRevision, revision: contextRevision, invalidateConfirmations } = createEditorRevision();
     const candidateChanges = computed(() =>
       pageCompositionChangeLines(
         savedUiTreeJson.value,
@@ -3832,7 +3833,7 @@ export function createPageCompositionSession(
           metadataLoadFailed.value,
         ]),
       () => {
-        contextRevision.value += 1;
+        pageRevision.value += 1;
       },
       { flush: 'sync' },
     );
@@ -3983,6 +3984,8 @@ export function createPageCompositionSession(
       activate,
       deactivate,
       contextRevision,
+      pageRevision,
+      invalidateConfirmations,
       loadWorkspace,
       prepareCatalogRefresh,
       describePage,

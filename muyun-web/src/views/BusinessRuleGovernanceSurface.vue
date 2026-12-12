@@ -6,9 +6,6 @@ import {
   ref,
   watch,
   useId,
-  onMounted,
-  onActivated,
-  onDeactivated,
   onUnmounted,
   type ComponentPublicInstance,
 } from 'vue';
@@ -23,6 +20,7 @@ import {
   type RecordQueryListColumn,
 } from '@muyun/platform-components';
 import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
+import { useConfigurationEditorLifecycle } from './configurationEditorNavigation';
 import {
   OperationRejectedError,
   AppError,
@@ -1552,10 +1550,7 @@ onUnmounted(() => {
   session.value.setEditing(editorOwner, false);
   localSessions.forEach((value) => value.dispose());
 });
-onMounted(activateAssistant);
-onActivated(activateAssistant);
-onDeactivated(deactivateAssistant);
-onUnmounted(deactivateAssistant);
+useConfigurationEditorLifecycle(activateAssistant, deactivateAssistant);
 </script>
 
 <template>

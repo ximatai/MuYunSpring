@@ -20,6 +20,7 @@ import type {
 } from './businessRuleGovernance';
 import {
   toProposal,
+  searchableFormulaCapabilities,
   businessRuleTrialValue,
   businessRuleValidationHelpText,
   businessRuleIssueMessage,
@@ -345,10 +346,11 @@ export function createBusinessRuleAssistantSurface(
             ...contributed(),
             {
               effect: 'read',
+              schemaDiscovery: 'eager',
               descriptor: {
                 code: 'rules.describe',
                 description:
-                  'Read missing standard governance facts by section and offset. For a specific main, child or aggregate field, use keyword to search its name or business title across the complete current field catalog, including unread pages. total counts matches; catalogTotal counts the unfiltered catalog. coverage is complete only when every matching entry is returned; partial or oversized entries are not absent. Use supplied current facts directly. Fields are writable main targets; childFields are writable direct-child targets calculated per row; aggregateFields are inputs inside main aggregate functions. rules.persistence distinguishes saved rules from drafts. Do not read functions for simple operators or forms for calculations/validations.',
+                  'Read missing governance facts by section and offset. Use keyword across the complete catalog, including unread pages, for field names or titles and for function names, signatures or purposes. Omit keyword for rules and forms. total counts matches; catalogTotal counts the unfiltered catalog. coverage is complete only when every matching entry is returned; partial or oversized entries are not absent. Use supplied current facts directly. Fields are writable main targets; childFields are writable direct-child targets calculated per row; aggregateFields are inputs inside main aggregate functions. rules.persistence distinguishes saved rules from drafts. Do not read functions for simple operators or forms for calculations/validations.',
                 inputSchema: {
                   type: 'object',
                   additionalProperties: false,
@@ -376,12 +378,15 @@ export function createBusinessRuleAssistantSurface(
                     ),
                   );
                 const keyword = input.keyword === undefined ? undefined : text(input.keyword, 100, language);
-                if (keyword && !['fields', 'childFields', 'aggregateFields'].includes(String(input.section)))
+                if (
+                  keyword &&
+                  !['fields', 'childFields', 'aggregateFields', 'functions'].includes(String(input.section))
+                )
                   return fail(
                     codeOperationErrorMessage(
                       language,
                       'platform.screen.businessRuleAssistantSurface.searching-by-name-is-only-available-for-main-direct-child',
-                      '按名称查找仅用于主表、直接子表或汇总字段目录',
+                      '按名称查找仅用于字段目录或函数目录',
                     ),
                   );
                 return { section: String(input.section), offset: Number(input.offset ?? 0), keyword };
@@ -393,17 +398,19 @@ export function createBusinessRuleAssistantSurface(
                   keyword?: string;
                 };
                 const catalog = adapter.catalog(section);
-                const records = keyword
-                  ? catalog.filter(
-                      (field) =>
-                        object(field) &&
-                        [field.fieldName, field.title].some(
-                          (value) =>
-                            typeof value === 'string' &&
-                            value.toLocaleLowerCase().includes(keyword.toLocaleLowerCase()),
-                        ),
-                    )
-                  : catalog;
+                const records = !keyword
+                  ? catalog
+                  : section === 'functions'
+                    ? searchableFormulaCapabilities(catalog.filter(object), keyword)
+                    : catalog.filter(
+                        (field) =>
+                          object(field) &&
+                          [field.fieldName, field.title].some(
+                            (value) =>
+                              typeof value === 'string' &&
+                              value.toLocaleLowerCase().includes(keyword.toLocaleLowerCase()),
+                          ),
+                      );
                 return {
                   section,
                   ...(keyword ? { keyword, catalogTotal: catalog.length } : {}),
@@ -507,10 +514,11 @@ export function createBusinessRuleAssistantSurface(
             },
             {
               effect: 'read',
+              schemaDiscovery: 'eager',
               descriptor: {
                 code: 'rules.trial',
                 description:
-                  'Execute current main and direct-child calculations and validations on explicit sampleValues and sampleChildren without saving. Only enabled candidate rules execute. After each requested sample is trialed, report the results and stop; do not repeatedly read unchanged catalogs. Returned children contain computed row values; main aggregates consume these results. Explicit empty child arrays mean zero rows. Does not trial UI controls. Reference facts are resolved by the server using the business tenant selected in the governance page, never submit dotted reference values.',
+                  'Execute current main and direct-child calculations and validations on explicit sampleValues and sampleChildren without saving. Only enabled candidate rules execute. For trial-only requests, report the results and stop. If review was requested and samples match, prepare confirmation. Do not repeatedly read unchanged catalogs. Returned children contain computed row values; main aggregates consume these results. Explicit empty child arrays mean zero rows. Does not trial UI controls. Reference facts are resolved by the server using the business tenant selected in the governance page, never submit dotted reference values.',
                 inputSchema: {
                   type: 'object',
                   additionalProperties: false,

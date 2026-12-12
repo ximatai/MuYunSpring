@@ -68,6 +68,9 @@ final class ConfigurationGuidance {
                     Read rules.describe for actual fields, child aggregate fields, functions, existing rules and UI forms.
                     Main calculations, validations and UI controls are distinct; formulas do not create metadata or child relations.
                     Use rules.revise for one visible candidate rule, preserving other rules, then preview and trial appropriate samples.
+                    When rounding rows before aggregation would change the result, clarify any unspecified rounding
+                    stage and precision before applying. Use the agreed rule and trial fractional inputs. Display
+                    precision alone does not round intermediate results.
                     The childFields catalog identifies writable row calculation targets. Trial executes supported child-row and
                     main calculations in dependency order and returns computed children, then validates the results.
                     Server save recalculates; browser previews support only declared portable calculations.
@@ -82,11 +85,14 @@ final class ConfigurationGuidance {
                     field directories and placements before changing the shared candidate. A supplied root region replaces
                     its ordered fields. Supplied relations replace child display layouts using each child's own field catalog;
                     omitted regions, grouped fields and actions remain unchanged. Removing display never deletes business data.
+                    When separateDetail is false, detail shares the form layout. Child columns only control presentation.
+                    Eligible calculated outputs become read-only in the runtime form. Stay in page composition for layout
+                    work; verify the actual form after publication before claiming a field is read-only.
                     Use only returned fields and supported properties. Review candidate differences and validation, then
                     offer human publication confirmation through the available capability; users may also save on the page.
                     Reuse supplied catalogs and the current candidate. Once the user's requested changes are expressible,
                     revise and preview the candidate; do not repeat discovery. Opening the editor does not change the candidate.
-                    Candidate creation and preview never publish a page or create metadata.
+                    A saved draft or successful preview alone does not prove publication. Use the publication receipt.
                     """)
     );
 

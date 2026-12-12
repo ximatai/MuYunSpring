@@ -2529,10 +2529,13 @@ function confirmationReviewFixture(requestTurn: AssistantTurnRequester) {
 it('retains earlier user revisions across successive confirmations without nesting continuation instructions', async () => {
   const goal = '登记客户，然后准备第一张订单和第二张订单';
   let call = 0;
+  // Long review results exhaust the character budget even when earlier requests
+  // fit in a single history message. The confirmation must retain its own revisions.
+  const review = '只核对当前记录。'.padEnd(3990, '详');
   const requestTurn = vi.fn<AssistantTurnRequester>(async (input) =>
     input.message === goal || input.message.startsWith('核实剩余事项')
       ? { toolCalls: [{ id: `prepare-${++call}`, code: 'form.prepare-test', input: {} }] }
-      : { text: '只核对当前记录。', toolCalls: [] },
+      : { text: review, toolCalls: [] },
   );
   const { wrapper, execute, send, confirm } = confirmationReviewFixture(requestTurn);
   try {

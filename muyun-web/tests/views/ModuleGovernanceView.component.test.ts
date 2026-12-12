@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount, shallowMount } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue';
+import { createAssistantSurfaceRegistry, provideAssistantSurfaceHost } from '@/web-core';
+import { createBusinessRuleWorkspace } from '@/views/businessRuleWorkspace';
+import { createConfigurationWorkspace } from '@/app/configurationWorkspace';
+import {
+  createPageCompositionWorkspace,
+  providePageCompositionWorkspace,
+} from '@/views/pageCompositionWorkspace';
+import {
+  createModuleMenuWorkspace,
+  provideModuleMenuWorkspace,
+} from '@/platform-admin-runtime/module-menu/moduleMenuWorkspace';
 import ModuleRuntimeActivationStatus from '@/views/ModuleRuntimeActivationStatus.vue';
 import ModuleGovernanceView from '@/views/ModuleGovernanceView.vue';
 import MetadataOrchestrationView from '@/views/MetadataOrchestrationView.vue';
@@ -23,7 +34,149 @@ const mountGovernanceView = (props: {
     global: { stubs: { KeepAlive: KeepAlivePassthrough } },
   });
 
+function mountEditorWorkspace(initial: ModuleGovernanceTab) {
+  const workspace = createConfigurationWorkspace();
+  const moduleAlias = 'education.exam';
+  const identity = () => 'admin';
+  const enabled = () => true;
+  const http = {
+    request: vi.fn().mockImplementation(async ({ path }) => {
+      if (path.endsWith('/context'))
+        return {
+          title: '考试',
+          actions: [{ actionCode: 'create', authorized: true }],
+          uiDescriptor: { page: { template: 'management' } },
+        };
+      if (path === '/platform.menu_scheme/query')
+        return { records: [{ id: 'admin', title: '管理菜单' }], total: 1 };
+      if (path.endsWith('/business-rules'))
+        return { moduleAlias, baselineFingerprint: 'base', editableFields: [], childFields: [], rules: [] };
+      if (path.endsWith('/ui-controls')) return { baselineFingerprint: 'ui', forms: [], rules: [] };
+      return { records: [] };
+    }),
+  };
+  const pages = workspace.register((focus) =>
+    createPageCompositionWorkspace(http, identity, enabled, undefined, focus),
+  );
+  const menus = workspace.register((focus) =>
+    createModuleMenuWorkspace(http, identity, enabled, undefined, focus),
+  );
+  const rules = workspace.register((focus) =>
+    createBusinessRuleWorkspace(http, identity, enabled, undefined, focus),
+  );
+  const registry = createAssistantSurfaceRegistry(identity, workspace.contribution.current);
+  registry.activate('shell');
+  const tab = ref(initial);
+  const rendered = ref(true);
+  const CachedPage = {
+    setup: () => () => h(ModuleGovernanceView, { moduleAlias, governanceTab: tab.value }),
+  };
+  const wrapper = mount(
+    {
+      setup() {
+        providePageCompositionWorkspace(pages);
+        provideModuleMenuWorkspace(menus);
+        provideAssistantSurfaceHost({
+          registry,
+          activePageInstanceKey: () => 'shell',
+          capabilities: () => workspace.contribution.capabilities(),
+        });
+        return () => h(KeepAlive, null, () => (rendered.value ? h(CachedPage) : null));
+      },
+    },
+    {
+      global: {
+        stubs: {
+          RecordRelationTabs: true,
+          ModuleRuntimeActivationStatus: true,
+          PageCompositionEditor: true,
+          ModuleMenuEditor: true,
+        },
+      },
+    },
+  );
+  return {
+    wrapper,
+    registry,
+    workspace,
+    menus,
+    pages,
+    rules,
+    moduleAlias,
+    tab,
+    rendered,
+    dispose() {
+      wrapper.unmount();
+      workspace.dispose();
+    },
+  };
+}
+
 describe('ModuleGovernanceView', () => {
+  it('keeps the visible menu editor in focus when reopening a cached module on a different tab', async () => {
+    const { wrapper, registry, workspace, menus, pages, moduleAlias, tab, rendered, dispose } =
+      mountEditorWorkspace('ui');
+    try {
+      await flushPromises();
+      expect(workspace.active()).toBe(pages);
+      const candidate = menus.session(moduleAlias);
+      await candidate.load();
+      menus.focus(candidate);
+      // The shell hides the page while committing the new route. The cached host then
+      // reactivates in the same update as the switch between governance tabs.
+      rendered.value = false;
+      await nextTick();
+      rendered.value = true;
+      tab.value = 'menu';
+      await flushPromises();
+      expect(wrapper.find('.module-menu-governance').exists()).toBe(true);
+      expect(workspace.contribution.editor?.()).toMatchObject({ kind: 'menu', moduleAlias, visible: true });
+      expect(menus.capabilities().map((item) => item.descriptor.code)).toContain('menu.prepare-add');
+      const beforeEdit = registry.snapshot()!.token;
+      await candidate.update({ title: '期末考试' });
+      await expect(
+        registry.invoke({ id: 'stale', code: 'rules.select-module', input: { moduleAlias } }, beforeEdit),
+      ).rejects.toMatchObject({ name: 'StaleAssistantInvocationError' });
+      const review = await candidate.prepare();
+      expect(review.isCurrent()).toBe(true);
+      tab.value = 'ui';
+      await flushPromises();
+      expect(workspace.contribution.editor?.()).toMatchObject({ kind: 'page', visible: true });
+      expect(menus.capabilities().map((item) => item.descriptor.code)).not.toContain('menu.prepare-add');
+      tab.value = 'menu';
+      await flushPromises();
+      expect(workspace.contribution.editor?.()).toMatchObject({ kind: 'menu', visible: true });
+      expect(menus.describe()?.title).toBe('期末考试');
+      expect(review.isCurrent()).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it.each(['menu', 'ui'] as const)(
+    'selects rules from the %s editor without treating lost focus as a page edit',
+    async (initial) => {
+      const { registry, rules, workspace, moduleAlias, dispose } = mountEditorWorkspace(initial);
+      try {
+        await flushPromises();
+        expect(registry.snapshot()?.context.surface).toBe(
+          initial === 'ui' ? 'page-composition' : 'module-menu',
+        );
+        const selected = await registry.invoke(
+          { id: 'select', code: 'rules.select-module', input: { moduleAlias } },
+          registry.snapshot()!.token,
+          undefined,
+          { readOnly: true },
+        );
+        expect(selected).toMatchObject({ contextChanged: false, readStateChanged: true });
+        expect(workspace.active()).toBe(rules);
+        expect(rules.session(moduleAlias).ready.value).toBe(true);
+      } finally {
+        dispose();
+      }
+    },
+  );
+
   it('keeps one activation monitor mounted across every governance tab', async () => {
     const wrapper = mountGovernanceView({ moduleAlias: 'education.exam' });
     const status = () => wrapper.findComponent(ModuleRuntimeActivationStatus);

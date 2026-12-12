@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue';
+import { createEditorRevision } from '../workspaceCoordinator';
 import {
   recordPresentationLabel,
   createUuid,
@@ -51,7 +52,7 @@ export function createModuleMenuSession(
   refreshMenus: () => Promise<MenuTreeNode[]> = client.visible,
   language: LanguageContext = platformLanguageContext,
 ) {
-  const revision = ref(0);
+  const { pageRevision, revision, invalidateConfirmations } = createEditorRevision();
   const loading = ref(false);
   const updating = ref(false);
   const saving = ref(false);
@@ -101,6 +102,13 @@ export function createModuleMenuSession(
   const authorized = ref(false);
   const ready = ref(false);
   const resultUnknown = ref(false);
+  const draftKey = computed(() =>
+    JSON.stringify([schemeId.value, parentId.value, title.value, openMode.value]),
+  );
+  const initialDraftKey = ref<string>();
+  const dirty = computed(
+    () => ready.value && !saved.value && !resultUnknown.value && draftKey.value !== initialDraftKey.value,
+  );
   let disposed = false;
   let loadGeneration = 0;
   let updateGeneration = 0;
@@ -230,8 +238,10 @@ export function createModuleMenuSession(
       schemeId.value = selected.id;
       tree.value = nodes;
       parentId.value = 'root';
+      // Reloading a catalog may preserve an edited title. Only a new candidate establishes a baseline.
+      initialDraftKey.value ??= draftKey.value;
       ready.value = true;
-      revision.value++;
+      pageRevision.value++;
     } catch (cause) {
       if (valid() && generation === loadGeneration) captureFailure(cause);
     } finally {
@@ -289,7 +299,7 @@ export function createModuleMenuSession(
     parentId.value = next.parentId;
     title.value = next.title;
     openMode.value = next.openMode;
-    revision.value++;
+    pageRevision.value++;
   }
   async function planRevision(input: ModuleMenuRevision) {
     requireEditable();
@@ -314,7 +324,8 @@ export function createModuleMenuSession(
       requireEditable(true);
       generation = ++updateGeneration;
       updating.value = true;
-      const before = ++revision.value;
+      pageRevision.value++;
+      const before = revision.value;
       failure.value = undefined;
       const prepared = resolveRevision(input);
       // Local edits finish before Vue flushes; only a remote tree read keeps the editor waiting.
@@ -388,7 +399,7 @@ export function createModuleMenuSession(
           .join(' / ');
       pending = undefined;
       resultUnknown.value = false;
-      revision.value++;
+      pageRevision.value++;
       await receipts.clear().catch(() => {});
       if (valid()) await refreshVisibility();
     }
@@ -638,7 +649,7 @@ export function createModuleMenuSession(
             }
             if (pending) {
               resultUnknown.value = true;
-              revision.value++;
+              pageRevision.value++;
             }
             if (pending) {
               reportFailure(
@@ -671,7 +682,7 @@ export function createModuleMenuSession(
       pending = undefined;
       resultUnknown.value = false;
       failure.value = undefined;
-      revision.value++;
+      pageRevision.value++;
       return {
         title: language.t('platform.operation.not-submitted', '操作未提交'),
         lines: [
@@ -690,7 +701,9 @@ export function createModuleMenuSession(
   return {
     moduleAlias,
     language,
+    pageRevision,
     revision,
+    dirty,
     loading,
     updating,
     saving,
@@ -741,7 +754,8 @@ export function createModuleMenuSession(
       visibleMenu.value = undefined;
       visibilityChecked.value = false;
       ready.value = false;
-      revision.value++;
+      initialDraftKey.value = undefined;
+      pageRevision.value++;
       await load();
     },
     dispose() {
@@ -749,12 +763,12 @@ export function createModuleMenuSession(
       loadGeneration++;
       updateGeneration++;
       updating.value = false;
-      revision.value++;
+      pageRevision.value++;
     },
     invalidate() {
       updateGeneration++;
       updating.value = false;
-      revision.value++;
+      invalidateConfirmations();
     },
   };
 }

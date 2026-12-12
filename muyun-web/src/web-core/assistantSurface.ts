@@ -51,6 +51,9 @@ export function parseEmptyAssistantCapabilityInput(input: unknown): Record<strin
 
 export interface AssistantCapabilityExecutionContext {
   signal: AbortSignal;
+  /** Pure reads may share an immutable source within one unchanged request snapshot.
+   * Use a stable loader per source, never for permission checks, selection handles or actions. */
+  readCatalog?<T>(load: () => Promise<T>): Promise<T>;
   /** Explicit caller cancellation; unlike signal, it is not aborted by an expected Surface replacement. */
   cancellationSignal?: AbortSignal;
   isCurrent(): boolean;
@@ -207,6 +210,7 @@ export interface AssistantExecutionEnvironment {
     token: AssistantInvocationToken,
     signal?: AbortSignal,
     policy?: AssistantExecutionPolicy,
+    readCatalog?: AssistantCapabilityExecutionContext['readCatalog'],
   ): Promise<{
     value: unknown;
     contextChanged: boolean;
@@ -593,7 +597,7 @@ export function createAssistantSurfaceRegistry(
         }
       });
     },
-    async invoke(call, token, signal, policy) {
+    async invoke(call, token, signal, policy, readCatalog) {
       const registration = requireCurrent(token);
       const controller = new AbortController();
       const cancellationController = new AbortController();
@@ -629,6 +633,9 @@ export function createAssistantSurfaceRegistry(
         let effectApplied = false;
         const value = await capability.execute(input, {
           signal: controller.signal,
+          ...(capability.effect === 'read' && !capability.changesReadState && !capability.propose
+            ? { readCatalog }
+            : {}),
           cancellationSignal: cancellationController.signal,
           isCurrent: () => {
             try {

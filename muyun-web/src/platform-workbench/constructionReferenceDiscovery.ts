@@ -15,6 +15,9 @@ export function createConstructionReferenceDiscoveryCapabilities(
   client: ConstructionPlanClient,
   language: LanguageContext = platformLanguageContext,
 ): AssistantCapability[] {
+  const loadModules = () => client.businessObjects();
+  const term = { type: 'string', maxLength: 120 };
+  const maxTerms = 8;
   return [
     {
       effect: 'read',
@@ -29,10 +32,11 @@ export function createConstructionReferenceDiscoveryCapabilities(
     },
     {
       effect: 'read',
+      schemaDiscovery: 'eager',
       descriptor: {
         code: 'construction.find-business-objects',
         description:
-          'Discover existing business modules before proposing new objects. referenceReady distinguishes reusable references from existing objects that need configuration work; never treat an unready object as absent or silently duplicate/modify it. After the application choice is settled, use applicationAlias from observed application facts to list its modules before discussing each module. Search module or application titles/aliases and page with offset. Do not infer absence from a search for several module names at once. Results are configuration candidates, not business-record permissions or approval to modify these modules. Respect explicit user decisions to create isolated new objects or reuse existing ones. Ask about reuse only when that choice is unresolved; discovery must not reopen an already answered scope decision.',
+          'Find existing modules by module or application title/alias. For several names use ONE search array, or list the chosen application once by its observed applicationAlias. Reuse complete results. Follow nextOffset before inferring absence. referenceReady=false means present but not ready for references. Results do not grant record access or authorize changes. Respect explicit create/reuse choices; ask only when unresolved.',
         inputSchema: {
           type: 'object',
           additionalProperties: false,
@@ -45,10 +49,12 @@ export function createConstructionReferenceDiscoveryCapabilities(
                 'Optional exact application alias from observed facts. Omit to search across applications or when the alias is unknown; do not guess an alias or use a placeholder such as all. An empty filtered result does not establish that the application is absent.',
             },
             search: {
-              type: 'string',
-              maxLength: 120,
+              anyOf: [
+                term,
+                { type: 'array', minItems: 1, maxItems: maxTerms, items: { ...term, minLength: 1 } },
+              ],
               description:
-                'One known module or application title/alias; omit or use an empty string to list all matches in the chosen scope.',
+                'One name or up to eight separate names. Returns modules matching ANY name, once each. Omit or pass an empty string to list the chosen scope.',
             },
             offset: { type: 'integer', minimum: 0 },
           },
@@ -56,7 +62,12 @@ export function createConstructionReferenceDiscoveryCapabilities(
       },
       parseInput(input) {
         const value = input as { applicationAlias?: unknown; search?: unknown; offset?: unknown } | null;
-        if (!value || typeof value !== 'object' || Array.isArray(value))
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          Array.isArray(value) ||
+          Object.keys(value).some((key) => !['applicationAlias', 'search', 'offset'].includes(key))
+        )
           throw new AssistantCapabilityUsageError(
             codeOperationErrorMessage(
               language,
@@ -78,11 +89,15 @@ export function createConstructionReferenceDiscoveryCapabilities(
               '应用标识无效',
             ),
           );
-        const search = value.search ?? '',
-          offset = value.offset ?? 0;
+        const { search = '', offset = 0 } = value;
+        const multiple = Array.isArray(search);
+        const terms = multiple ? search : [search];
         if (
-          typeof search !== 'string' ||
-          search.length > 120 ||
+          !terms.length ||
+          terms.length > maxTerms ||
+          terms.some(
+            (item) => typeof item !== 'string' || item.length > term.maxLength || (multiple && !item.trim()),
+          ) ||
           !Number.isSafeInteger(offset) ||
           Number(offset) < 0
         )
@@ -93,24 +108,31 @@ export function createConstructionReferenceDiscoveryCapabilities(
               '目录查询参数无效',
             ),
           );
-        return { applicationAlias, search: search.trim().toLowerCase(), offset: Number(offset) };
+        // Ordering and duplicate alternatives cannot turn an unchanged result into new evidence.
+        const normalized = [...new Set(terms.map((item: string) => item.trim().toLowerCase()))].sort();
+        return {
+          applicationAlias,
+          search: normalized.length === 1 ? normalized[0]! : normalized,
+          offset: Number(offset),
+        };
       },
-      async execute(input) {
+      async execute(input, context) {
         const { applicationAlias, search, offset } = input as {
           applicationAlias?: string;
-          search: string;
+          search: string | string[];
           offset: number;
         };
-        const modules = (await client.businessObjects()).filter(
-          (module) =>
-            (applicationAlias === undefined || module.applicationAlias === applicationAlias) &&
-            `${module.title} ${module.alias} ${module.applicationTitle ?? ''} ${module.applicationAlias ?? ''}`
-              .toLowerCase()
-              .includes(search),
-        );
+        const terms = Array.isArray(search) ? search : [search];
+        const catalog = await (context.readCatalog?.(loadModules) ?? loadModules());
+        const modules = catalog.filter((module) => {
+          if (applicationAlias !== undefined && module.applicationAlias !== applicationAlias) return false;
+          const text =
+            `${module.title} ${module.alias} ${module.applicationTitle ?? ''} ${module.applicationAlias ?? ''}`.toLowerCase();
+          return terms.some((item) => text.includes(item));
+        });
         return {
           query: { ...(applicationAlias !== undefined ? { applicationAlias } : {}), search },
-          modules: modules.slice(offset, offset + 20),
+          modules: modules.slice(offset, offset + 20).map((module) => ({ ...module })),
           total: modules.length,
           nextOffset: offset + 20 < modules.length ? offset + 20 : null,
         };

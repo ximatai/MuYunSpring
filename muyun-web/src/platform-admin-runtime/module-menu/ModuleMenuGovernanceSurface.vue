@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useLanguageContext } from '@muyun/web-core';
-import { onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue';
+import { onBeforeUnmount } from 'vue';
+import { useConfigurationEditorLifecycle } from '../../views/configurationEditorNavigation';
 import { useModuleContext, useAssistantSurfaceHost, createAssistantTurnRequester } from '@muyun/web-core';
 import { useWorkbenchNavigation } from '@muyun/platform-workbench';
 import { useModuleMenuWorkspace } from './moduleMenuWorkspace';
@@ -47,7 +48,6 @@ const session =
     language,
   );
 async function activate() {
-  if (active) return;
   active = true;
   const current = ++generation;
   workspace?.focus(session);
@@ -58,7 +58,7 @@ async function activate() {
   if (key)
     unregister = host?.registry.register({
       pageInstanceKey: key,
-      contextRevision: () => `${props.moduleAlias}:${session.revision.value}`,
+      contextRevision: () => `${props.moduleAlias}:${session.pageRevision.value}`,
       surface: {
         describe: () => ({
           surface: 'module-menu',
@@ -80,11 +80,8 @@ function deactivate() {
   unregister = undefined;
   workspace?.hideEditor(session);
 }
-onMounted(activate);
-onActivated(activate);
-onDeactivated(deactivate);
+useConfigurationEditorLifecycle(activate, deactivate);
 onBeforeUnmount(() => {
-  deactivate();
   if (!workspace) session.dispose();
 });
 </script>

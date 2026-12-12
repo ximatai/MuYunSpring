@@ -5,12 +5,12 @@ import {
   useAssistantSurfaceHost,
   createAssistantTurnRequester,
 } from '@muyun/web-core';
-import { shallowRef, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, watch } from 'vue';
+import { shallowRef, nextTick, onBeforeUnmount, watch } from 'vue';
 
 import { createPageCompositionSession } from './pageCompositionSession';
 import { usePageCompositionWorkspace } from './pageCompositionWorkspace';
 import { createPageCompositionAssistantSurface } from './pageCompositionAssistantSurface';
-import { waitForConfigurationEditor } from './configurationEditorNavigation';
+import { useConfigurationEditorLifecycle, waitForConfigurationEditor } from './configurationEditorNavigation';
 import PageCompositionEditor from './PageCompositionEditor.vue';
 
 const language = useLanguageContext();
@@ -51,8 +51,6 @@ function clear() {
   unregister = undefined;
 }
 function activate() {
-  // KeepAlive invokes mounted and activated on first entry; register one stable surface.
-  if (active && (unregister || settlement)) return;
   active = true;
   workspace?.focus(session.value);
   workspace?.showEditor(session.value);
@@ -83,7 +81,7 @@ function activate() {
       settlement = undefined;
       unregister = host.registry.register({
         pageInstanceKey,
-        contextRevision: () => `${current.moduleAlias}:${current.contextRevision.value}`,
+        contextRevision: () => `${current.moduleAlias}:${current.pageRevision.value}`,
         settle: (signal) => waitForConfigurationEditor(ready, signal, current.language),
         surface: {
           ...createPageCompositionAssistantSurface(
@@ -106,19 +104,12 @@ watch(session, (value, previous) => {
     activate();
   }
 });
-onMounted(activate);
-onActivated(activate);
-onDeactivated(() => {
+useConfigurationEditorLifecycle(activate, () => {
   active = false;
   workspace?.hideEditor(session.value);
   clear();
 });
-onBeforeUnmount(() => {
-  active = false;
-  workspace?.hideEditor(session.value);
-  clear();
-  fallback?.dispose();
-});
+onBeforeUnmount(() => fallback?.dispose());
 </script>
 <template>
   <PageCompositionEditor :key="moduleAlias" :session="session" :retained="Boolean(workspace)" />

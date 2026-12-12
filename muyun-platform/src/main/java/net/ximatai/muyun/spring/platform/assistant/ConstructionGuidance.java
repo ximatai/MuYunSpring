@@ -1,11 +1,20 @@
 package net.ximatai.muyun.spring.platform.assistant;
 
+import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
+
 import java.util.List;
 
 final class ConstructionGuidance {
     private ConstructionGuidance() {}
 
     static final List<AssistantGuidance> RULES = List.of(
+            new AssistantGuidance(scope -> scope.creatingRecord(PlatformModuleService.MODULE_ALIAS)
+                    && scope.capabilities().contains("form.patch-draft"), """
+                    For a new low-code business module with configurable fields, forms or rules, set moduleKind to
+                    dynamic together with the module name and alias. Verify the draft before asking the user to save.
+                    The static default is for code-backed modules. Respect explicit choices and manual changes;
+                    clarify any conflict with the requested configuration before saving.
+                    """),
             new AssistantGuidance(scope -> scope.surface().equals("construction")
                     || scope.includes("construction.") && active(scope), """
                     Apply this workflow only to requests advancing the current construction goal. Unrelated reads

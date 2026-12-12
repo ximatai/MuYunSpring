@@ -18,6 +18,11 @@ public record AssistantGuidance(Predicate<Scope> applies, String instructions) {
         boolean hasGoal(String key);
         boolean matches(String key, String property, Object value);
 
+        /** Standard record creation only. A navigator may be editing a different module. */
+        default boolean creatingRecord(String moduleAlias) {
+            return false;
+        }
+
         default boolean includes(String prefix) {
             return capabilities().stream().anyMatch(code -> code.startsWith(prefix));
         }
