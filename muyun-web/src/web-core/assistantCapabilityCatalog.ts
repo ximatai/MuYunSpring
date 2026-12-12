@@ -7,6 +7,27 @@ const FULL_CATALOG_LIMIT = 12;
 export const ASSISTANT_CAPABILITY_SELECTION_LIMIT = 8;
 const LOADED_LIMIT = ASSISTANT_CAPABILITY_SELECTION_LIMIT;
 const EAGER_LIMIT = FULL_CATALOG_LIMIT - LOADED_LIMIT - 1;
+const INDEX_DESCRIPTION_BUDGET = 12_000;
+
+/** Keep every allowed name discoverable, reserving full documentation for the native tool. */
+function discoveryIndex(remaining: AssistantCapability[]) {
+  // Short descriptions leave their unused share to longer ones without changing catalog order.
+  let available = INDEX_DESCRIPTION_BUDGET;
+  let limit = available;
+  const lengths = remaining.map(({ descriptor }) => descriptor.description.length).sort((a, b) => a - b);
+  for (const [index, length] of lengths.entries()) {
+    limit = Math.floor(available / (lengths.length - index));
+    if (length > limit) break;
+    available -= length;
+  }
+  return remaining.map(({ descriptor: { code, description } }) => ({
+    code,
+    description:
+      description.length > limit
+        ? description.slice(0, Math.max(0, limit - 1)).replace(/[\uD800-\uDBFF]$/, '') + '…'
+        : description,
+  }));
+}
 
 /** Discovery changes request context only. The live registry still owns execution and permission. */
 export function assistantCapabilityCatalog(capabilities: AssistantCapability[]) {
@@ -17,9 +38,10 @@ export function assistantCapabilityCatalog(capabilities: AssistantCapability[]) 
     .map(({ descriptor }) => descriptor.code);
   const byCode = new Map(capabilities.map((capability) => [capability.descriptor.code, capability]));
   // Overflow remains discoverable. Current surface hints do not constrain valid combinations.
-  const eager = capabilities
-    .filter((capability) => capability.schemaDiscovery === 'eager')
-    .slice(0, EAGER_LIMIT);
+  const eager = [
+    ...capabilities.filter((capability) => capability.schemaDiscovery === 'priority'),
+    ...capabilities.filter((capability) => capability.schemaDiscovery === 'eager'),
+  ].slice(0, EAGER_LIMIT);
   const eagerCodes = new Set(eager.map(({ descriptor }) => descriptor.code));
   const discovery: AssistantCapability<string[]> = {
     effect: 'read',
@@ -120,16 +142,15 @@ export function assistantCapabilityCatalog(capabilities: AssistantCapability[]) 
         descriptors: [
           discovery.descriptor,
           ...eager.map(({ descriptor }) => descriptor),
-          ...[...new Set(codes)].flatMap((code) => (byCode.has(code) ? [byCode.get(code)!.descriptor] : [])),
+          ...codes.map((code) => byCode.get(code)!.descriptor),
         ],
         // Declared tools already carry their full description. Keep only the remaining
         // tools in discovery; eviction makes a tool discoverable again on the next turn.
-        index: capabilities
-          .filter(({ descriptor }) => !eagerCodes.has(descriptor.code) && !codes.includes(descriptor.code))
-          .map(({ descriptor }) => ({
-            code: descriptor.code,
-            description: descriptor.description,
-          })),
+        index: discoveryIndex(
+          capabilities.filter(
+            ({ descriptor }) => !eagerCodes.has(descriptor.code) && !codes.includes(descriptor.code),
+          ),
+        ),
       };
     },
   };

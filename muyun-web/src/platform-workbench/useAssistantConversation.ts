@@ -9,9 +9,7 @@ import {
 } from './assistantControlText';
 import { useLanguageContext, type LanguageContext } from '@muyun/web-core';
 import { useAssistantConversationArchive } from './useAssistantConversationArchive';
-import type { AssistantConversationClient } from '@muyun/web-core';
-import type { ConfigurationCollaboration } from './configurationCollaboration';
-import type { ConstructionPlanSession } from './constructionPlanSession';
+import type { AssistantConversationClient, AssistantConversationReferences } from '@muyun/web-core';
 import { markRaw, computed, onBeforeUnmount, ref, watch } from 'vue';
 import type {
   AssistantConversationMessage,
@@ -22,6 +20,7 @@ import type {
 } from '@muyun/web-contracts';
 import {
   AppError,
+  currentAssistantToken,
   restoreAssistantOperationReceipt,
   parseOperationReceiptReference,
   AssistantConversationInterruptedError,
@@ -55,20 +54,33 @@ interface ConversationItem {
 interface ConversationSelection {
   value: AssistantSelectionInteraction;
   request: string;
+  readOnly: boolean;
   token?: AssistantInvocationToken;
   state: 'open' | 'submitting' | 'answered' | 'superseded';
   selectedOptionId?: string;
   retryable?: boolean;
 }
 
-export function useAssistantConversation(props: {
-  open: boolean;
-  language?: LanguageContext;
-  registry: AssistantSurfaceRegistry;
-  conversationClient?: AssistantConversationClient;
-  constructionPlan?: ConstructionPlanSession;
-  configurationCollaboration?: ConfigurationCollaboration;
-}) {
+/** The host owns domain restoration. Conversation control never executes a linked operation. */
+export interface ConversationLinks {
+  clear(leaving: boolean): void;
+  capture(): AssistantConversationReferences;
+  restore(
+    references: AssistantConversationReferences,
+    isCurrent: () => boolean,
+  ): Promise<ControlText | undefined>;
+  leaveBlockedReason(): string | undefined;
+}
+
+export function useAssistantConversation(
+  props: {
+    open: boolean;
+    language?: LanguageContext;
+    registry: AssistantSurfaceRegistry;
+    conversationClient?: AssistantConversationClient;
+  },
+  links?: ConversationLinks,
+) {
   const language = props.language ?? useLanguageContext();
   const capabilitySelection = createAssistantCapabilitySelection();
   const displayObservations = createAssistantDisplayObservations();
@@ -179,7 +191,7 @@ export function useAssistantConversation(props: {
       busy.value ||
       archive.loading.value ||
       activeRequiredSelection.value ||
-      !props.registry.snapshot()
+      !currentAssistantToken(props.registry)
     )
       return;
     const userGoal = recoveryRequest.value || restoredRequest.value;
@@ -200,8 +212,7 @@ export function useAssistantConversation(props: {
     supersedePendingSelections();
     void submitMessage(message, conversationHistory(), undefined, undefined, { userGoal }, readOnly);
   }
-  const linkedPlanId = ref<string>();
-  function clearConversation(resetDesign = false) {
+  function clearConversation(leaving = false) {
     conversationEpoch++;
     observedCost = emptyCost();
     capabilitySelection.clear();
@@ -222,9 +233,7 @@ export function useAssistantConversation(props: {
     restored.value = false;
     restoredThroughId.value = 0;
     restoredRequest.value = '';
-    linkedPlanId.value = undefined;
-    if (resetDesign) props.constructionPlan?.resetConversation();
-    props.configurationCollaboration?.restore();
+    links?.clear(leaving);
   }
   const archive = useAssistantConversationArchive(
     props.conversationClient,
@@ -235,16 +244,12 @@ export function useAssistantConversation(props: {
           language.t('platform.screen.WorkbenchAssistantPanel.new-conversation', '新对话'),
         messages: items.value.map((item) => archiveMessage(item, language)),
         history: completedHistory.value,
-        configurationTask: props.configurationCollaboration?.task.value,
+        ...links?.capture(),
         executionScopeKey: executionScope,
         pendingRequest:
           busy.value && requestGeneration === executionGeneration
             ? (pendingUserGoal ?? items.value.filter((item) => item.role === 'user').at(-1)?.text)
             : undefined,
-        planId:
-          linkedPlanId.value ??
-          props.constructionPlan?.current().saved?.planId ??
-          (props.constructionPlan?.recovery.value ? props.constructionPlan.current().planId : undefined),
       };
       return { ...snapshot, messages: await Promise.all(snapshot.messages) };
     },
@@ -269,7 +274,7 @@ export function useAssistantConversation(props: {
                   () => props.conversationClient!.lookupOperation!(reference),
                   () =>
                     restoredEpoch === conversationEpoch &&
-                    props.registry.snapshot()?.token.executionScopeKey === scope,
+                    currentAssistantToken(props.registry)?.executionScopeKey === scope,
                   language,
                 ),
               );
@@ -297,38 +302,11 @@ export function useAssistantConversation(props: {
           '')
         : '';
       restored.value = true;
-      linkedPlanId.value = content.planId;
-      props.constructionPlan?.resetConversation(content.planId);
-      props.configurationCollaboration?.restore(content.configurationTask);
-      const epoch = conversationEpoch;
-      if (content.planId && props.constructionPlan) {
-        try {
-          await props.constructionPlan.restore(content.planId, () => epoch === conversationEpoch);
-        } catch (cause) {
-          if (epoch === conversationEpoch)
-            append(
-              'status',
-              cause instanceof AppError && (cause.status === 403 || cause.status === 404)
-                ? codeControlText(
-                    'platform.screen.useAssistantConversation.the-conversation-was-restored-but-the-linked-plan-is-missing',
-                    '聊天记录已恢复，但关联方案不存在或当前身份无权访问，暂不能继续修改该方案。可以核对登录身份与业务范围；如需重新整理，请新建对话。已有业务仍可按当前配置核实。',
-                  )
-                : codeControlText(
-                    'platform.screen.useAssistantConversation.historical-construction-records-are-temporarily-unavailable-you-can-still-check',
-                    '历史建设记录暂时无法读取，仍可直接核实和改进当前业务。未完成设计请稍后重试读取。',
-                  ),
-            );
-        }
-      }
+      const notice = await links?.restore(content, () => restoredEpoch === conversationEpoch);
+      if (notice && restoredEpoch === conversationEpoch) append('status', notice);
     },
     () => clearConversation(true),
-    () =>
-      props.constructionPlan?.recovery.value
-        ? language.t(
-            'platform.screen.useAssistantConversation.the-construction-confirmation-result-is-unknown-check-it-before-switching',
-            '建设确认结果尚未确定，请先查询结果再切换对话。',
-          )
-        : undefined,
+    () => links?.leaveBlockedReason(),
     language,
   );
 
@@ -357,6 +335,7 @@ export function useAssistantConversation(props: {
     text: string | undefined,
     selection: AssistantSelectionInteraction | undefined,
     request: string,
+    readOnly: boolean,
   ) {
     const normalized = text?.trim() ?? '';
     if (!normalized && !selection) return;
@@ -364,13 +343,13 @@ export function useAssistantConversation(props: {
       id: ++nextItemId,
       role: 'assistant',
       text: normalized,
-      ...(selection ? { selection: newSelection(selection, request) } : {}),
+      ...(selection ? { selection: newSelection(selection, request, readOnly) } : {}),
     });
   }
 
   function submit() {
     const message = draft.value.trim();
-    if (!message || archive.loading.value || busy.value || !props.registry.snapshot()) return;
+    if (!message || archive.loading.value || busy.value || !currentAssistantToken(props.registry)) return;
     restored.value = false;
     const history = conversationHistory();
     draft.value = '';
@@ -385,12 +364,12 @@ export function useAssistantConversation(props: {
     selectionResponse?: AssistantSelectionResponse,
     sourceSelection?: ConversationSelection,
     continuation?: { userGoal: string; isCurrent?: () => boolean },
-    readOnly = false,
+    readOnly = sourceSelection?.readOnly ?? false,
   ) {
     const beforeSync = conversationEpoch;
     expireStaleSelections();
     if (beforeSync !== conversationEpoch) return;
-    if (!message || busy.value || archive.loading.value || !props.registry.snapshot()) return;
+    if (!message || busy.value || archive.loading.value || !currentAssistantToken(props.registry)) return;
     if (continuation?.isCurrent?.() === false) return;
     const epoch = conversationEpoch;
     let requestScope = executionGeneration;
@@ -601,12 +580,13 @@ export function useAssistantConversation(props: {
               text: assistantHistoryText(step.output.text, step.output.selection),
             });
             if (streamingItemId === undefined)
-              appendAssistant(step.output.text, step.output.selection, userGoal);
+              appendAssistant(step.output.text, step.output.selection, userGoal, readOnly);
             else {
               const item = items.value.find(({ id }) => id === streamingItemId);
               if (item) {
                 item.text = step.output.text?.trim() ?? '';
-                if (step.output.selection) item.selection = newSelection(step.output.selection, userGoal);
+                if (step.output.selection)
+                  item.selection = newSelection(step.output.selection, userGoal, readOnly);
               }
             }
           }
@@ -619,7 +599,7 @@ export function useAssistantConversation(props: {
               text: '',
               confirmation: markRaw(confirmation),
               confirmationState: confirmation.state,
-              confirmationScope: props.registry.snapshot()?.token.executionScopeKey,
+              confirmationScope: currentAssistantToken(props.registry)?.executionScopeKey,
               confirmationUserGoal: userGoal,
             });
           }
@@ -848,8 +828,12 @@ export function useAssistantConversation(props: {
     );
   }
 
-  function newSelection(value: AssistantSelectionInteraction, request: string): ConversationSelection {
-    return { value, request, state: 'open', token: props.registry.snapshot()?.token };
+  function newSelection(
+    value: AssistantSelectionInteraction,
+    request: string,
+    readOnly: boolean,
+  ): ConversationSelection {
+    return { value, request, readOnly, state: 'open', token: currentAssistantToken(props.registry) };
   }
 
   function selectionRequest(selection: ConversationSelection, choice: string): string {
@@ -865,7 +849,7 @@ export function useAssistantConversation(props: {
   }
 
   function selectionIsCurrent(selection: ConversationSelection) {
-    const current = props.registry.snapshot()?.token;
+    const current = currentAssistantToken(props.registry);
     return current !== undefined && sameAssistantInvocationToken(current, selection.token);
   }
 
@@ -876,7 +860,7 @@ export function useAssistantConversation(props: {
   }
 
   function expireStaleSelections() {
-    const token = props.registry.snapshot()?.token;
+    const token = currentAssistantToken(props.registry);
     capabilitySelection.forScope(token);
     displayObservations.forScope(token);
     const scope = token?.executionScopeKey;
@@ -1158,7 +1142,7 @@ export function useAssistantConversation(props: {
   );
   onBeforeUnmount(cancel);
 
-  watch(() => props.registry.snapshot()?.token, expireStaleSelections, { deep: true, flush: 'sync' });
+  watch(() => currentAssistantToken(props.registry), expireStaleSelections, { deep: true, flush: 'sync' });
   watch(
     () => props.registry,
     (registry, _previous, onCleanup) => {
@@ -1193,7 +1177,6 @@ export function useAssistantConversation(props: {
   return {
     archive,
     restored,
-    linkedPlanId,
     draft,
     restoredThroughId,
     restoredRequest,

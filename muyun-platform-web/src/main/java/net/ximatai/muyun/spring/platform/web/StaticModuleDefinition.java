@@ -46,6 +46,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
     private final boolean openApiAvailable;
     private final boolean tenantRequired;
     private final boolean tenantAccessible;
+    private final boolean standardRecordSave;
 
     private StaticModuleDefinition(String applicationAlias,
                                    String moduleAlias,
@@ -69,7 +70,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
                                    List<RelationProjectionJoinDefinition> projectionJoins,
                                    QueryDescriptor queryDescriptor,
                                    boolean openApiAvailable,
-                                   boolean tenantRequired, boolean tenantAccessible) {
+                                   boolean tenantRequired, boolean tenantAccessible, boolean standardRecordSave) {
         applicationAlias = PlatformNameRules.requireApplicationAlias(applicationAlias);
         moduleAlias = PlatformNameRules.requireModuleAliasInApplication(moduleAlias, applicationAlias);
         title = title == null || title.isBlank() ? moduleAlias : title.trim();
@@ -127,8 +128,10 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
         this.openApiAvailable = openApiAvailable;
         this.tenantRequired = tenantRequired;
         this.tenantAccessible = tenantAccessible;
+        this.standardRecordSave = standardRecordSave;
     }
 
+    public boolean standardRecordSave() { return standardRecordSave; }
     public boolean tenantAccessible() { return tenantAccessible; }
     public String applicationAlias() { return applicationAlias; }
     public String moduleAlias() { return moduleAlias; }
@@ -204,6 +207,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
                 && Objects.equals(entityModelClasses, that.entityModelClasses)
                 && Objects.equals(projectionJoins, that.projectionJoins)
                 && Objects.equals(queryDescriptor, that.queryDescriptor)
+                && standardRecordSave == that.standardRecordSave
                 && tenantAccessible == that.tenantAccessible
                 && tenantRequired == that.tenantRequired
                 && openApiAvailable == that.openApiAvailable;
@@ -213,7 +217,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
     public int hashCode() {
         return Objects.hash(applicationAlias, moduleAlias, title, description, parentModuleAlias, entryType, entryRoute,
                 entryExternalUrl, capabilities, actions, actionInvocations, entities, uiDefinition, pageContextBindings, references, readProjections,
-                modelClass, sortPartitionFields, entityModelClasses, projectionJoins, queryDescriptor, openApiAvailable, tenantRequired, tenantAccessible);
+                modelClass, sortPartitionFields, entityModelClasses, projectionJoins, queryDescriptor, openApiAvailable, tenantRequired, tenantAccessible, standardRecordSave);
     }
 
     @Override
@@ -238,7 +242,8 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
                 + ", entityModelClasses=" + entityModelClasses
                 + ", projectionJoins=" + projectionJoins
                 + ", queryDescriptor=" + queryDescriptor
-                + ", openApiAvailable=" + openApiAvailable + ", tenantRequired=" + tenantRequired + "]";
+                + ", openApiAvailable=" + openApiAvailable + ", tenantRequired=" + tenantRequired
+                + ", standardRecordSave=" + standardRecordSave + "]";
     }
 
     public boolean supports(EntityCapability capability) {
@@ -268,7 +273,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
                 .projectionJoins(projectionJoins)
                 .queryDescriptor(queryDescriptor)
                 .openApiAvailable(openApiAvailable)
-                .tenantRequired(tenantRequired).tenantAccessible(tenantAccessible);
+                .tenantRequired(tenantRequired).tenantAccessible(tenantAccessible).standardRecordSave(standardRecordSave);
     }
 
     public static final class Builder {
@@ -296,6 +301,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
         private boolean openApiAvailable;
         private boolean tenantRequired;
         private boolean tenantAccessible;
+        private boolean standardRecordSave;
 
         private Builder(String applicationAlias, String moduleAlias, String title) {
             this.applicationAlias = applicationAlias;
@@ -381,6 +387,12 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
             return this;
         }
 
+        /** Both mutations and their read-only receipt lookup use the standard request contract. */
+        public Builder standardRecordSave(boolean value) {
+            this.standardRecordSave = value;
+            return this;
+        }
+
         public Builder tenantAccessible(boolean value) {
             this.tenantAccessible = value;
             return this;
@@ -404,7 +416,7 @@ public final class StaticModuleDefinition implements StaticModuleRegistration {
         public StaticModuleDefinition build() {
             return new StaticModuleDefinition(applicationAlias, moduleAlias, title, description, parentModuleAlias, entryType,
                     entryRoute, entryExternalUrl, capabilities, actions, actionInvocations, entities, uiDefinition, pageContextBindings, references,
-                    readProjections, modelClass, sortPartitionFields, entityModelClasses, projectionJoins, queryDescriptor, openApiAvailable, tenantRequired, tenantAccessible);
+                    readProjections, modelClass, sortPartitionFields, entityModelClasses, projectionJoins, queryDescriptor, openApiAvailable, tenantRequired, tenantAccessible, standardRecordSave);
         }
     }
 

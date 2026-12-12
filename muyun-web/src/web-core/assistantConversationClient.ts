@@ -15,8 +15,12 @@ export interface AssistantConfigurationTask {
   goal: string;
   mode: 'conversation' | 'visual';
 }
-export interface AssistantConversationContent {
+/** Optional, non-executable domain links. The wire format remains flat for archived transcripts. */
+export interface AssistantConversationReferences {
   configurationTask?: AssistantConfigurationTask;
+  planId?: string;
+}
+export interface AssistantConversationContent extends AssistantConversationReferences {
   /** Scope of model history, not conversation ownership or permission. */
   executionScopeKey?: string;
   title: string;
@@ -27,7 +31,6 @@ export interface AssistantConversationContent {
     operationReceipt?: { reference: OperationReceiptReference; executionScopeKey: string };
   }>;
   history: AssistantConversationMessage[];
-  planId?: string;
   pendingRequest?: string;
 }
 export interface AssistantConversationSnapshot {

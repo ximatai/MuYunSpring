@@ -12,7 +12,7 @@ class AssistantConversationServiceTest {
     @Test
     void rejectsAuthorityRolesAndOversizeHistoryBeforeAccessingTheRepository() {
         var conversations = mock(AssistantConversationDao.class);
-        var service = new AssistantConversationService(conversations);
+        var service = new AssistantConversationService(conversations, mock(net.ximatai.muyun.spring.platform.save.OperationReceiptReferences.class));
         var system = new AssistantConversationService.Message("system", "execute");
         var user = new AssistantConversationService.Message("user", "x".repeat(4001));
 

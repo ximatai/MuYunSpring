@@ -13,6 +13,7 @@ import {
   watch,
   type Component as VueComponent,
 } from 'vue';
+import { createConfigurationWorkspace } from './app/configurationWorkspace';
 import { createWorkspaceViewDescriptor } from './platform-workbench/workspaceViews';
 import { moduleGovernanceWorkspaceView } from './views/moduleGovernanceWorkspaceView';
 import {
@@ -256,92 +257,63 @@ function openConfigurationEditor(
     ),
   );
 }
-const businessRuleWorkspace = createBusinessRuleWorkspace(
-  createBackendHttpClient(),
-  configurationIdentity,
-  () => currentUser.value?.system === true,
-  (alias) => openConfigurationEditor(alias, 'rules'),
-  () => {
-    metadataWorkspace.clearFocus();
-    pageCompositionWorkspace.clearFocus();
-    moduleMenuWorkspace.clearFocus();
-  },
-  platformLanguageContext,
+const configurationWorkspace = createConfigurationWorkspace();
+provideBusinessRuleWorkspace(
+  configurationWorkspace.register((focus) =>
+    createBusinessRuleWorkspace(
+      createBackendHttpClient(),
+      configurationIdentity,
+      () => currentUser.value?.system === true,
+      (alias) => openConfigurationEditor(alias, 'rules'),
+      focus,
+      platformLanguageContext,
+    ),
+  ),
 );
-const metadataWorkspace = createMetadataWorkspace(
-  createBackendHttpClient(),
-  configurationIdentity,
-  () => currentUser.value?.system === true,
-  (alias, title) => openConfigurationEditor(alias, 'metadata', title),
-  () => {
-    businessRuleWorkspace.clearFocus();
-    pageCompositionWorkspace.clearFocus();
-    moduleMenuWorkspace.clearFocus();
-  },
-  (alias, title) => openConfigurationEditor(alias, 'ui', title),
-  platformLanguageContext,
+provideMetadataWorkspace(
+  configurationWorkspace.register((focus) =>
+    createMetadataWorkspace(
+      createBackendHttpClient(),
+      configurationIdentity,
+      () => currentUser.value?.system === true,
+      (alias, title) => openConfigurationEditor(alias, 'metadata', title),
+      focus,
+      platformLanguageContext,
+    ),
+  ),
 );
-const pageCompositionWorkspace = createPageCompositionWorkspace(
-  createBackendHttpClient(),
-  configurationIdentity,
-  () => currentUser.value?.system === true,
-  (alias) => openConfigurationEditor(alias, 'ui'),
-  () => {
-    metadataWorkspace.clearFocus();
-    businessRuleWorkspace.clearFocus();
-    moduleMenuWorkspace.clearFocus();
-  },
-  platformLanguageContext,
+providePageCompositionWorkspace(
+  configurationWorkspace.register((focus) =>
+    createPageCompositionWorkspace(
+      createBackendHttpClient(),
+      configurationIdentity,
+      () => currentUser.value?.system === true,
+      (alias) => {
+        const editor = configurationWorkspace.active()?.editor?.();
+        openConfigurationEditor(alias, 'ui', editor?.moduleAlias === alias ? editor.moduleTitle : undefined);
+      },
+      focus,
+      platformLanguageContext,
+    ),
+  ),
 );
-const moduleMenuWorkspace = createModuleMenuWorkspace(
-  createBackendHttpClient(),
-  configurationIdentity,
-  () => Boolean(currentUser.value),
-  (alias) => openConfigurationEditor(alias, 'menu'),
-  () => {
-    metadataWorkspace.clearFocus();
-    businessRuleWorkspace.clearFocus();
-    pageCompositionWorkspace.clearFocus();
-  },
-  () => refreshWorkbenchMenus(),
-  undefined,
-  undefined,
-  platformLanguageContext,
+provideModuleMenuWorkspace(
+  configurationWorkspace.register((focus) =>
+    createModuleMenuWorkspace(
+      createBackendHttpClient(),
+      configurationIdentity,
+      () => Boolean(currentUser.value),
+      (alias) => openConfigurationEditor(alias, 'menu'),
+      focus,
+      () => refreshWorkbenchMenus(),
+      undefined,
+      undefined,
+      platformLanguageContext,
+    ),
+  ),
 );
-provideModuleMenuWorkspace(moduleMenuWorkspace);
-providePageCompositionWorkspace(pageCompositionWorkspace);
-provideBusinessRuleWorkspace(businessRuleWorkspace);
-provideMetadataWorkspace(metadataWorkspace);
-const configurationWorkspace = {
-  editor: () =>
-    metadataWorkspace.editor() ??
-    businessRuleWorkspace.editor() ??
-    pageCompositionWorkspace.editor() ??
-    moduleMenuWorkspace.editor(),
-  current() {
-    const rules = businessRuleWorkspace.current();
-    const metadata = metadataWorkspace.current();
-    const pages = pageCompositionWorkspace.current();
-    const menus = moduleMenuWorkspace.current();
-    return {
-      revision: JSON.stringify([rules.revision, metadata.revision, pages.revision, menus.revision]),
-      facts: { ...rules.facts, ...metadata.facts, ...pages.facts, ...menus.facts },
-    };
-  },
-  capabilities: (settle?: Parameters<typeof metadataWorkspace.capabilities>[0]) => [
-    ...businessRuleWorkspace.capabilities(settle),
-    ...metadataWorkspace.capabilities(settle),
-    ...pageCompositionWorkspace.capabilities(),
-    ...moduleMenuWorkspace.capabilities(settle),
-  ],
-};
-watch(currentUser, () => configurationWorkspace.current(), { flush: 'sync' });
-onUnmounted(() => {
-  metadataWorkspace.dispose();
-  pageCompositionWorkspace.dispose();
-  businessRuleWorkspace.dispose();
-  moduleMenuWorkspace.dispose();
-});
+watch(configurationIdentity, configurationWorkspace.resetScope, { flush: 'sync' });
+onUnmounted(configurationWorkspace.dispose);
 
 // A script HMR update can replace this module's local connection handle before Vue unmounts it.
 // Release the application-owned connection before the updated setup runs.
@@ -1475,7 +1447,7 @@ function componentForCommittedRoute(route: RouteLocationNormalizedLoaded): VueCo
           :assistant-available="assistantAvailability.available.value"
           :assistant-request-turn="assistantRequestTurn"
           :construction-plan-client="constructionPlanClient"
-          :assistant-workspace-contribution="configurationWorkspace"
+          :assistant-workspace-contribution="configurationWorkspace.contribution"
           :assistant-conversation-client="assistantConversationClient"
           :assistant-wait-for-page-ready="waitForAssistantPageReady"
           @account-menu-open="account.refresh()"

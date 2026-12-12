@@ -65,7 +65,7 @@ function viewFixture(): ModulePageSessionView {
 describe('module page assistant surface', () => {
   it('declares the selected row schemas and retains the main save boundary when form focus changes', async () => {
     const view = viewFixture();
-    view.assistantSaveAvailable = true;
+    view.recordSaveReviewAvailable = true;
     view.canReviewRecordDraft = () => true;
     const rows = new Map(['a', 'b'].map((key) => [key, { ...viewFixture(), contextRevision: () => 'one' }]));
     for (const [key, row] of rows) {
@@ -288,7 +288,7 @@ describe('module page assistant surface', () => {
   });
   it('supplies current form facts and prioritizes field commands over eager extensions and save proposals', async () => {
     const view = referenceViewFixture([]);
-    view.assistantSaveAvailable = true;
+    view.recordSaveReviewAvailable = true;
     const requestTurn = vi.fn<(input: AssistantTurnInput) => Promise<{ toolCalls: [] }>>(async () => ({
       toolCalls: [],
     }));
@@ -3018,7 +3018,17 @@ it('offers only mounted editable row keys in current context without reading ref
     add: vi.fn(),
     remove: vi.fn(),
   });
-  const facts = () => createModulePageAssistantSurface(view, vi.fn()).describe().facts.relations;
+  view.canReviewRecordDraft = () => true;
+  view.recordSaveReviewAvailable = false;
+  const surface = createModulePageAssistantSurface(view, vi.fn());
+  const facts = () => surface.describe().facts.relations;
+  const tools = () => surface.capabilities().map(({ descriptor }) => descriptor);
+  expect(tools().map((tool) => tool.code)).toEqual(
+    expect.arrayContaining(['relation.describe', 'form.review-draft']),
+  );
+  expect(JSON.stringify([facts(), tools()])).not.toContain('form.prepare-save');
+  view.recordSaveReviewAvailable = true;
+  expect(tools().map((tool) => tool.code)).toContain('form.prepare-save');
   expect(facts()).toMatchObject([
     { assistantWritable: true, rows: [{ rowKey: 'persisted:child-1', values: [{ value: '当前明细' }] }] },
   ]);

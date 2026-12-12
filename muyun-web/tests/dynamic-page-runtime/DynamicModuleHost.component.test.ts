@@ -10,6 +10,7 @@ import type { ModulePageSessionView } from '@/dynamic-page-runtime/useModulePage
 import {
   createModulePageAssistantSurface,
   modulePageAssistantContextRevision,
+  prepareAssistantSave,
 } from '@/dynamic-page-runtime/modulePageAssistantSurface';
 import {
   configureModuleContext,
@@ -4121,6 +4122,7 @@ describe('ModulePageHost', () => {
         if (!request.url.endsWith('/context')) throw new Error(`Unexpected request: ${request.url}`);
         return Response.json({
           moduleAlias: 'demo.invoice',
+          recordSaveReview: true,
           capabilities: [],
           actions: ['create', 'view', 'update'].map((actionCode) => ({ actionCode, authorized: true })),
           uiDescriptor: {
@@ -4446,7 +4448,7 @@ describe('ModulePageHost', () => {
       await flushPromises();
       const beforeSave = requests.length;
       await session.saveRecord();
-      await expect(session.prepareAssistantSave()).rejects.toThrow('明细未完整加载');
+      await expect(prepareAssistantSave(session)).rejects.toThrow('明细未完整加载');
       expect(requests).toHaveLength(beforeSave);
       expect(session.editorMode).toBe('edit');
       const discardWithoutView = await session.prepareRecordDraftDiscard();
@@ -4740,6 +4742,7 @@ describe('ModulePageHost', () => {
           return Response.json({
             moduleAlias: 'crm.customer',
             moduleKind,
+            recordSaveReview: true,
             abilities: ['crud'],
             capabilities: [],
             actions: ['create', 'update', 'view'].map((actionCode) => ({ actionCode, authorized: true })),
@@ -4892,11 +4895,11 @@ describe('ModulePageHost', () => {
         await flushPromises();
         session.updateMainFormValidity({ valid: true, pending: true });
         expect((await session.reviewRecordDraft()).inputValid).toBe(false);
-        await expect(session.prepareAssistantSave()).rejects.toThrow('请完成表单校验');
+        await expect(prepareAssistantSave(session)).rejects.toThrow('请完成表单校验');
         await session.saveRecord();
         expect(writes).toHaveLength(0);
         session.updateMainFormValidity({ valid: true });
-        const stale = await session.prepareAssistantSave();
+        const stale = await prepareAssistantSave(session);
         session.updateDraftFields(
           [
             { fieldName: 'title', value: '已确认名称' },
@@ -4913,7 +4916,7 @@ describe('ModulePageHost', () => {
           [{ name: 'student-1', 'student.title': '陈晨' }],
         );
         await flushPromises();
-        const childStale = await session.prepareAssistantSave();
+        const childStale = await prepareAssistantSave(session);
         session.updateEmbeddedChildren(
           'members',
           [{ name: 'student-1' }, { name: 'student-2' }],
@@ -4933,7 +4936,7 @@ describe('ModulePageHost', () => {
           'user',
         );
         await flushPromises();
-        const proposal = await session.prepareAssistantSave();
+        const proposal = await prepareAssistantSave(session);
         expect(proposal.presentation.lines).toContain('人工备注：只供人工核对');
         expect(proposal.presentation.lines.join(' ')).not.toContain('隐藏备注');
         expect(proposal.modelSummary).not.toContain('只供人工核对');
@@ -4966,7 +4969,7 @@ describe('ModulePageHost', () => {
         (await session.prepareAssistantCreate())();
         await flushPromises();
         expect(proposal.continuation?.isCurrent()).toBe(false);
-        const next = await session.prepareAssistantSave();
+        const next = await prepareAssistantSave(session);
         lostResponse = true;
         await expect(next.execute()).rejects.toBeDefined();
         expect(next.continuation?.isCurrent()).toBe(false);
@@ -4975,7 +4978,7 @@ describe('ModulePageHost', () => {
         expect(writes).toHaveLength(2);
         (await session.prepareAssistantCreate())();
         await flushPromises();
-        const refreshFailed = await session.prepareAssistantSave();
+        const refreshFailed = await prepareAssistantSave(session);
         lostResponse = false;
         viewFails = true;
         expect((await refreshFailed.execute()).title).toBe('保存成功');
@@ -4995,7 +4998,7 @@ describe('ModulePageHost', () => {
         (await session.prepareAssistantCreate())();
         await flushPromises();
         session.updateDraftFields([{ fieldName: 'title', value: '提交前草稿' }], 'user');
-        const uncertain = await session.prepareAssistantSave();
+        const uncertain = await prepareAssistantSave(session);
         lostResponse = true;
         if (entry === 'human') await session.saveRecord();
         else await expect(uncertain.execute()).rejects.toBeDefined();
@@ -5005,7 +5008,7 @@ describe('ModulePageHost', () => {
         );
         expect(session.recordSaveNeedsCheck).toBe(true);
         expect(session.placedPageActions).toContainEqual(expect.objectContaining({ title: '核实保存结果' }));
-        await expect(session.prepareAssistantSave()).rejects.toBeDefined();
+        await expect(prepareAssistantSave(session)).rejects.toBeDefined();
         session.updateDraftFields([{ fieldName: 'title', value: '迟到输入' }], 'user');
         expect(session.editingRecord?.title).toBe('提交前草稿');
         await session.cancelDetailEditing();
@@ -5041,7 +5044,7 @@ describe('ModulePageHost', () => {
         session.updateDraftFields([{ fieldName: 'title', value: '待保存修改' }], 'user');
         lostResponse = false;
         if (entry === 'human') await session.saveRecord();
-        else await (await session.prepareAssistantSave()).execute();
+        else await (await prepareAssistantSave(session)).execute();
         expect(writes).toHaveLength(5);
         expect(writes[4]?.path).toContain(`/update/${persisted.id}`);
         expect(writes[4]?.requestId).toEqual(expect.any(String));
@@ -5121,7 +5124,7 @@ describe('ModulePageHost', () => {
         await flushPromises();
         restored.updateDraftFields([{ fieldName: 'title', value: '冲突草稿' }], 'user');
         if (entry === 'human') await restored.saveRecord();
-        else await expect((await restored.prepareAssistantSave()).execute()).rejects.toThrow('标识已被使用');
+        else await expect((await prepareAssistantSave(restored)).execute()).rejects.toThrow('标识已被使用');
         expect(restored.recordSaveNeedsCheck).toBe(false);
         expect(window.sessionStorage.length).toBe(0);
         expect(restored.editorMode).toBe('create');
@@ -5129,7 +5132,7 @@ describe('ModulePageHost', () => {
         expect(restored.editingRecord?.title).toBe('修正后的草稿');
         uniqueConflict = false;
         if (entry === 'human') await restored.saveRecord();
-        else await (await restored.prepareAssistantSave()).execute();
+        else await (await prepareAssistantSave(restored)).execute();
         expect(writes).toHaveLength(9);
         expect(restored.editorMode).toBe('view');
         expect(restored.recordSaveNeedsCheck).toBe(false);

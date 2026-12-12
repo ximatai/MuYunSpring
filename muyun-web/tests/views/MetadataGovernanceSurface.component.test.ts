@@ -2544,14 +2544,12 @@ it('uses each metadata workspace language and preserves its candidate, confirmat
     () => true,
     undefined,
     undefined,
-    undefined,
     english,
   );
   const other = createMetadataWorkspace(
     http,
     () => 'identity',
     () => true,
-    undefined,
     undefined,
     undefined,
     chinese,
@@ -2628,7 +2626,6 @@ it('relocalizes failed option-directory feedback without repeating reads or chan
     () => true,
     undefined,
     undefined,
-    undefined,
     language,
   );
   const shared = workspace.session('education.exam');
@@ -2689,7 +2686,6 @@ it('expires old assistant facts when a formal refresh changes relationship field
     http,
     () => 'identity',
     () => true,
-    undefined,
     undefined,
     undefined,
     language,
@@ -2794,7 +2790,6 @@ it('projects declared capability guidance in the workspace language without rere
     { request } as HttpClient,
     () => 'identity',
     () => true,
-    undefined,
     undefined,
     undefined,
     language,

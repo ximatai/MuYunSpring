@@ -682,6 +682,66 @@ const requiredChoice: AssistantTurnOutput = {
   },
 };
 
+it('keeps a read-only continuation restricted through its clarification, then releases it on a new goal', async () => {
+  const patch = vi.fn(async () => ({}));
+  const change = { toolCalls: [{ id: 'patch', code: 'form.patch', input: {} }] };
+  const requestTurn = vi
+    .fn<AssistantTurnRequester>()
+    .mockResolvedValueOnce({ toolCalls: [{ id: 'review', code: 'form.review', input: {} }] })
+    .mockResolvedValueOnce(requiredChoice)
+    .mockResolvedValueOnce(change)
+    .mockResolvedValueOnce({ text: '已核实', toolCalls: [] })
+    .mockResolvedValueOnce(change)
+    .mockResolvedValueOnce({ text: '已修改草稿', toolCalls: [] });
+  const registry = createRegistryWithCapabilities(requestTurn, [
+    {
+      effect: 'read',
+      descriptor: { code: 'form.review', description: 'review', inputSchema: {} },
+      parseInput: (input) => input,
+      execute: async () => ({}),
+      propose: () => ({
+        presentation: { title: '确认提交', lines: [] },
+        confirmLabel: '确认提交',
+        expiresAt: Date.now() + 60_000,
+        isCurrent: () => true,
+        execute: async () => ({ title: '已提交', lines: [] }),
+        lookup: async () => undefined,
+        continuation: { message: '只读核实结果', readOnly: true, isCurrent: () => true },
+      }),
+    },
+    {
+      effect: 'draft',
+      descriptor: { code: 'form.patch', description: 'patch', inputSchema: {} },
+      parseInput: (input) => input,
+      execute: patch,
+    },
+  ]);
+  const wrapper = mount(WorkbenchAssistantPanel, { props: { open: true, registry } });
+  try {
+    const send = async (text: string) => {
+      await wrapper.get('textarea').setValue(text);
+      await wrapper.get('.assistant-panel__actions button').trigger('click');
+      await flushPromises();
+    };
+    await send('登记职员，保存后只核实进度');
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '确认提交')!
+      .trigger('click');
+    await flushPromises();
+    await wrapper.get('.assistant-selection__options button').trigger('click');
+    await flushPromises();
+    const reply = requestTurn.mock.calls[2]![0];
+    expect(reply.selectionResponse?.label).toBe('租户甲');
+    expect(reply.capabilities).toEqual([]);
+    expect(patch).not.toHaveBeenCalled();
+    await send('现在修改草稿');
+    expect(patch).toHaveBeenCalledOnce();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('lets the user abandon a required choice locally and express a new goal', async () => {
   const requestTurn = vi
     .fn()

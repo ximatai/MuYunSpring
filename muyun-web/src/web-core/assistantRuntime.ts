@@ -1,3 +1,4 @@
+import { createAssistantDecisionPolicy, type AssistantDecisionOutcome } from './assistantDecisionPolicy';
 import type { AssistantModelRequestObservation } from './assistantTurnClient';
 import { ASSISTANT_CAPABILITY_LOAD_CODE } from './assistantCapabilityCatalog';
 import { AppError, platformErrorCodes } from './errors';
@@ -11,6 +12,7 @@ import type {
   AssistantTurnInput,
 } from '@muyun/web-contracts';
 import {
+  currentAssistantToken,
   AssistantCapabilityUsageError,
   AssistantEffectInterruptedError,
   sameAssistantInvocationToken,
@@ -18,7 +20,8 @@ import {
   type AssistantInvocationToken,
   type AssistantCapabilitySelection,
   type AssistantExecutionPolicy,
-  type AssistantSurfaceRegistry,
+  type AssistantExecutionEnvironment,
+  type AssistantSurfaceSnapshot,
 } from './assistantSurface';
 
 const MAX_CALLS_PER_STEP = 8;
@@ -297,7 +300,7 @@ export type AssistantRuntimeDiagnosticEvent =
 
 export interface AssistantConversationResult {
   steps: AssistantRuntimeStepResult[];
-  termination: 'stopped' | 'waiting-for-user' | 'repeated-call' | 'step-limit';
+  termination: Exclude<AssistantDecisionOutcome, 'continue'> | 'step-limit';
 }
 
 export class AssistantConversationInterruptedError extends Error {
@@ -314,10 +317,6 @@ export class AssistantConversationInterruptedError extends Error {
     this.name = 'AssistantConversationInterruptedError';
   }
 }
-
-const DEFAULT_MAX_STEPS = 8;
-const HARD_MAX_STEPS = 12;
-const MAX_DECISION_RESTARTS = 3;
 
 class AssistantDecisionContextChangedError extends Error {
   constructor(readonly token: AssistantInvocationToken) {
@@ -341,13 +340,13 @@ class AssistantRejectedDecisionError extends Error {
  * model decides its next action.
  */
 export async function runAssistantConversation(
-  registry: AssistantSurfaceRegistry,
+  environment: AssistantExecutionEnvironment,
   message: string,
   options: AssistantConversationOptions = {},
 ): Promise<AssistantConversationResult> {
   async function waitForFormalSurface(token: AssistantInvocationToken, stepIndex = 0) {
     try {
-      return await registry.waitForActiveSurface({
+      return await environment.waitForActiveSurface({
         pageInstanceKey: token.pageInstanceKey,
         requireFormal: true,
         signal: options.signal,
@@ -362,29 +361,22 @@ export async function runAssistantConversation(
       throw error;
     }
   }
-  let initial = registry.snapshot();
-  const identityScope = initial?.token.identityScopeKey;
-  const initialScopePending = initial?.token.executionScopePending === true;
-  if (initial && initialScopePending) initial = await waitForFormalSurface(initial.token);
-  if (initial?.token.identityScopeKey !== identityScope) throw new StaleAssistantInvocationError();
+  let initial = currentAssistantToken(environment);
+  const identityScope = initial?.identityScopeKey;
+  const initialScopePending = initial?.executionScopePending === true;
+  if (initial && initialScopePending) initial = (await waitForFormalSurface(initial)).token;
+  if (initial?.identityScopeKey !== identityScope) throw new StaleAssistantInvocationError();
   // Establish the visible conversation scope before accepting the first response.
   if (initialScopePending) options.onExecutionScopeChange?.();
-  let executionScope = initial?.token.executionScopeKey;
+  let executionScope = initial?.executionScopeKey;
   let history = initialScopePending ? [] : (options.history ?? []);
   const displayObservations = options.displayObservations ?? createAssistantDisplayObservations();
   const requestHistory = () =>
     boundedAssistantConversationHistory([
       ...history,
-      ...displayObservations.forScope(registry.snapshot()?.token),
+      ...displayObservations.forScope(currentAssistantToken(environment)),
     ]);
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
-  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > DEFAULT_MAX_STEPS) {
-    throw new Error(`Assistant conversation maxSteps must be between 1 and ${DEFAULT_MAX_STEPS}`);
-  }
-  const hardLimit = options.maxSteps === undefined ? HARD_MAX_STEPS : maxSteps;
-  const observations = new Set<string>();
-  let unproductiveSteps = 0;
-  let madeProgress = false;
+  const decisions = createAssistantDecisionPolicy(options.maxSteps);
   const steps: AssistantRuntimeStepResult[] = [];
   let results: AssistantCapabilityResult[] = [];
   let unexecutedCapabilities: string[] | undefined;
@@ -392,26 +384,21 @@ export async function runAssistantConversation(
   const readContext: AssistantReadContext = { results: [] };
   let settledCalls = new Map<string, AssistantCapabilityResult>();
   let expectedReplacementToken: AssistantInvocationToken | undefined;
-  let decisionRestarts = 0;
-  let repairedDecision = false;
   let decisionFeedback: AssistantTurnInput['decisionFeedback'];
   let declarationRecoveryCodes: string[] = [];
   let pendingSelectionResponse = options.selectionResponse;
-  for (let index = 0; index < hardLimit; index += 1) {
-    if ((index >= maxSteps && !madeProgress) || unproductiveSteps >= 2) break;
-    let current = registry.snapshot();
-    if (current?.token.executionScopePending) current = await waitForFormalSurface(current.token, index);
-    if (
-      current?.token.identityScopeKey !== identityScope ||
-      current?.token.executionScopeKey !== executionScope
-    ) {
+  for (let budget = decisions.next(); budget; budget = decisions.next()) {
+    const index = budget.step - 1;
+    let current = currentAssistantToken(environment);
+    if (current?.executionScopePending) current = (await waitForFormalSurface(current, index)).token;
+    if (current?.identityScopeKey !== identityScope || current?.executionScopeKey !== executionScope) {
       throw new StaleAssistantInvocationError();
     }
     let step: InternalAssistantRuntimeStepResult;
     let streamedText = false;
     try {
       step = await runAssistantStepWithSettledCalls({
-        registry,
+        environment,
         message,
         history: requestHistory(),
         previousResults: results,
@@ -433,7 +420,7 @@ export async function runAssistantConversation(
         capabilitySelection: options.capabilitySelection,
         decisionFeedback,
         declarationRecoveryCodes,
-        executionBudget: { phase: 'work', step: index + 1, normalLimit: maxSteps, hardLimit },
+        executionBudget: budget,
       });
     } catch (caught) {
       let error = caught;
@@ -441,10 +428,9 @@ export async function runAssistantConversation(
       // The entire model decision was rejected before any calls reached the browser.
       // Re-plan once within the existing step budget; never retry transport or execution failures.
       if (error instanceof AssistantRejectedDecisionError) {
-        if (!sameAssistantInvocationToken(error.token, registry.snapshot()?.token)) {
+        if (!sameAssistantInvocationToken(error.token, currentAssistantToken(environment))) {
           error = new AssistantDecisionContextChangedError(error.token);
-        } else if (!options.signal?.aborted && !repairedDecision) {
-          repairedDecision = true;
+        } else if (!options.signal?.aborted && decisions.repairDeclaration()) {
           decisionFeedback = 'undeclared-tool';
           const missing = error.failure.details?.missingToolCodes;
           declarationRecoveryCodes = Array.isArray(missing)
@@ -465,7 +451,7 @@ export async function runAssistantConversation(
           error = error.failure;
         }
       }
-      const replacement = registry.snapshot()?.token;
+      const replacement = currentAssistantToken(environment);
       const backgroundContextRefreshed =
         !hasAppliedCapabilityEffect(steps) && isSamePageSurfaceContextRefresh(error, replacement);
       const expectedSurfaceReplaced =
@@ -473,17 +459,14 @@ export async function runAssistantConversation(
         error instanceof AssistantDecisionContextChangedError &&
         sameAssistantInvocationToken(error.token, expectedReplacementToken) &&
         isSamePageSurfaceReplacement(expectedReplacementToken, replacement);
-      if (
-        error instanceof AssistantDecisionContextChangedError &&
-        (backgroundContextRefreshed || expectedSurfaceReplaced) &&
-        decisionRestarts < MAX_DECISION_RESTARTS
-      ) {
-        decisionRestarts += 1;
+      const restart =
+        backgroundContextRefreshed || expectedSurfaceReplaced ? decisions.restartContext() : undefined;
+      if (restart) {
         declarationRecoveryCodes = [];
         emitDiagnostic(options.onDiagnostic, {
           type: 'decision.restarted',
           stepIndex: index,
-          attempt: decisionRestarts,
+          attempt: restart,
           reason: expectedSurfaceReplaced ? 'formal-surface-ready' : 'background-context-refresh',
         });
         expectedReplacementToken = replacement;
@@ -523,16 +506,15 @@ export async function runAssistantConversation(
     pendingSelectionResponse = undefined;
     decisionFeedback = undefined;
     declarationRecoveryCodes = [];
-    decisionRestarts = 0;
     expectedReplacementToken = step.continuationToken;
     const crossedScope =
       step.continuationToken?.executionScopeKey !== undefined &&
       step.continuationToken.executionScopeKey !== executionScope;
     if (crossedScope) {
-      const replacement = registry.snapshot()?.token;
+      const replacement = currentAssistantToken(environment);
       if (
         step.continuationToken?.identityScopeKey !== identityScope ||
-        step.continuationToken?.pageInstanceKey === current?.token.pageInstanceKey ||
+        step.continuationToken?.pageInstanceKey === current?.pageInstanceKey ||
         !sameAssistantInvocationToken(step.continuationToken, replacement)
       )
         throw new StaleAssistantInvocationError();
@@ -543,34 +525,31 @@ export async function runAssistantConversation(
       completedEffects.length = 0;
       readContext.results = [];
       readContext.token = undefined;
-      observations.clear();
     }
     if (
       !crossedScope &&
       step.priorObservation &&
-      sameAssistantInvocationToken(step.continuationToken, registry.snapshot()?.token)
+      sameAssistantInvocationToken(step.continuationToken, currentAssistantToken(environment))
     ) {
       displayObservations.record(step.continuationToken!, step.priorObservation);
     }
     settledCalls = crossedScope ? new Map() : step.replayableCalls;
     unexecutedCapabilities = crossedScope ? undefined : step.unexecutedCapabilities;
-    let newObservations = 0;
-    for (const result of step.results) {
-      if (result.error || result.execution !== 'read') continue;
-      const key = JSON.stringify([result.capabilityCode, result.output]);
-      if (!observations.has(key)) {
-        observations.add(key);
-        newObservations += 1;
-      }
-    }
-    madeProgress = newObservations > 0 || step.appliedEffectCount > 0;
-    unproductiveSteps = madeProgress ? 0 : unproductiveSteps + 1;
+    const { outcome, newObservations, extended } = decisions.accept({
+      results: step.results,
+      appliedEffectCount: step.appliedEffectCount,
+      attemptedCallCount: step.attemptedCallCount,
+      restoredReadContext: step.restoredReadContext,
+      requiresUser: Boolean(step.confirmations?.length || step.output.selection),
+      hasCalls: step.output.toolCalls.length > 0,
+      crossedScope,
+    });
     emitDiagnostic(options.onDiagnostic, {
       type: 'budget.progress',
       stepIndex: index,
       newObservations,
       appliedEffects: step.appliedEffectCount,
-      extended: index >= maxSteps,
+      extended,
     });
     const publicStep = toPublicStep(step);
     steps.push(publicStep);
@@ -578,31 +557,19 @@ export async function runAssistantConversation(
       options.onExecutionScopeChange?.();
       continue;
     }
-    if (step.confirmations?.length) {
-      await options.onStep?.(publicStep);
-      return { steps, termination: 'waiting-for-user' };
-    }
-    if (step.output.toolCalls.length === 0) {
-      await options.onStep?.(publicStep);
+    await options.onStep?.(outcome === 'repeated-call' ? { ...publicStep, results: [] } : publicStep);
+    if (outcome !== 'continue') {
+      if (outcome === 'repeated-call') {
+        results = [...completedEffects.slice(-8), ...step.results];
+        await summarize();
+      }
       emitDiagnostic(options.onDiagnostic, {
         type: 'conversation.completed',
         stepCount: steps.length,
         bounded: false,
       });
-      return { steps, termination: step.output.selection ? 'waiting-for-user' : 'stopped' };
+      return { steps, termination: outcome };
     }
-    if (step.attemptedCallCount === 0 && !step.restoredReadContext) {
-      await options.onStep?.({ ...publicStep, results: [] });
-      emitDiagnostic(options.onDiagnostic, {
-        type: 'conversation.completed',
-        stepCount: steps.length,
-        bounded: false,
-      });
-      results = [...completedEffects.slice(-8), ...step.results];
-      await summarize();
-      return { steps, termination: 'repeated-call' };
-    }
-    await options.onStep?.(publicStep);
     // Receipts have conversation-local identities: providers may reuse call IDs on later turns.
     results = [...completedEffects.slice(-8), ...step.results].map(
       ({ callId, capabilityCode, input, execution, output, error }) => ({
@@ -614,7 +581,7 @@ export async function runAssistantConversation(
         ...(error ? { error } : {}),
       }),
     );
-    const observationToken = registry.snapshot()?.token;
+    const observationToken = currentAssistantToken(environment);
     if (
       step.contextChanged ||
       step.readStateChanged ||
@@ -662,18 +629,19 @@ export async function runAssistantConversation(
   return { steps, termination: 'step-limit' };
 
   async function summarize() {
-    const token = registry.snapshot()?.token;
+    const token = currentAssistantToken(environment);
     try {
       if (!token || token.identityScopeKey !== identityScope || token.executionScopeKey !== executionScope)
         throw new StaleAssistantInvocationError();
-      const output = await registry.requestTurn(
+      const budget = decisions.summary();
+      const output = await environment.requestTurn(
         {
           message,
           capabilitySelection: options.capabilitySelection,
           history: requestHistory(),
           results: withReadContext(results, readContext, token),
           ...(unexecutedCapabilities?.length ? { unexecutedCapabilities } : {}),
-          executionBudget: { phase: 'summary', step: steps.length + 1, normalLimit: maxSteps, hardLimit },
+          executionBudget: budget,
         },
         token,
         options.signal,
@@ -682,7 +650,7 @@ export async function runAssistantConversation(
             emitDiagnostic(options.onDiagnostic, {
               type: 'model.request.completed',
               phase: 'summary',
-              stepIndex: steps.length,
+              stepIndex: budget.step - 1,
               ...observation,
             });
           },
@@ -734,14 +702,14 @@ function hasAppliedCapabilityEffect(steps: readonly AssistantRuntimeStepResult[]
  * the caller starts the next turn from a fresh Surface snapshot.
  */
 export async function runAssistantStep(
-  registry: AssistantSurfaceRegistry,
+  environment: AssistantExecutionEnvironment,
   message: string,
   previousResults: AssistantCapabilityResult[] = [],
   signal?: AbortSignal,
 ): Promise<AssistantRuntimeStepResult> {
   return toPublicStep(
     await runAssistantStepWithSettledCalls({
-      registry,
+      environment,
       message,
       history: [],
       previousResults,
@@ -762,7 +730,7 @@ function toPublicStep(step: InternalAssistantRuntimeStepResult): AssistantRuntim
 }
 
 interface AssistantStepRequest {
-  registry: AssistantSurfaceRegistry;
+  environment: AssistantExecutionEnvironment;
   message: string;
   history: AssistantConversationMessage[];
   previousResults: AssistantCapabilityResult[];
@@ -783,7 +751,7 @@ interface AssistantStepRequest {
 }
 
 async function runAssistantStepWithSettledCalls({
-  registry,
+  environment,
   message,
   history,
   previousResults,
@@ -802,14 +770,14 @@ async function runAssistantStepWithSettledCalls({
   decisionFeedback,
   declarationRecoveryCodes,
 }: AssistantStepRequest): Promise<InternalAssistantRuntimeStepResult> {
-  const initialSnapshot = registry.snapshot();
-  if (!initialSnapshot) throw new Error('No assistant surface is active');
-  let snapshot: typeof initialSnapshot;
+  const initialToken = currentAssistantToken(environment);
+  if (!initialToken) throw new Error('No assistant surface is active');
+  let snapshot: AssistantSurfaceSnapshot;
   try {
-    snapshot = await registry.settleActiveSurface(initialSnapshot.token, signal);
+    snapshot = await environment.settleActiveSurface(initialToken, signal);
   } catch (error) {
     if (!signal?.aborted && (error instanceof StaleAssistantInvocationError || isAbortError(error))) {
-      throw new AssistantDecisionContextChangedError(initialSnapshot.token);
+      throw new AssistantDecisionContextChangedError(initialToken);
     }
     emitDiagnostic(onDiagnostic, {
       type: 'decision.failed',
@@ -822,13 +790,13 @@ async function runAssistantStepWithSettledCalls({
     type: 'decision.started',
     stepIndex,
     surface: diagnosticSurface(snapshot.context.surface),
-    backgroundContextRefreshed: initialSnapshot.token.contextRevision !== snapshot.token.contextRevision,
+    backgroundContextRefreshed: initialToken.contextRevision !== snapshot.token.contextRevision,
   });
   previousResults = withReadContext(previousResults, readContext, snapshot.token);
   onActivity?.('understanding', stepIndex);
   let output: AssistantTurnOutput;
   try {
-    output = await registry.requestTurn(
+    output = await environment.requestTurn(
       {
         message,
         capabilitySelection,
@@ -897,7 +865,7 @@ async function runAssistantStepWithSettledCalls({
     const callKey = capabilityCallKey(snapshot.token, call.code, call.input);
     // Definition selection changes the next request even when the same observation remains in history.
     // Reapply this read-only selection; the existing no-progress and hard-step limits still bound loops.
-    const settled = call.code === ASSISTANT_CAPABILITY_LOAD_CODE ? undefined : settledCalls.get(callKey);
+    const settled = call.code === ASSISTANT_CAPABILITY_LOAD_CODE ? undefined : replayableCalls.get(callKey);
     if (settled) {
       results.push({ ...settled, callId: call.id });
       // Evicted evidence may be requested again without repeating its execution.
@@ -925,7 +893,7 @@ async function runAssistantStepWithSettledCalls({
     attemptedCallCount += 1;
     const capabilityStarted = performance.now();
     try {
-      const invocation = await registry.invoke(call, snapshot.token, signal, executionPolicy);
+      const invocation = await environment.invoke(call, snapshot.token, signal, executionPolicy);
       const result: AssistantCapabilityResult = {
         callId: call.id,
         capabilityCode: call.code,
@@ -956,7 +924,7 @@ async function runAssistantStepWithSettledCalls({
           outcome: 'succeeded',
           pageEffectApplied: invocation.contextChanged,
         });
-        const continuationToken = registry.snapshot()?.token;
+        const continuationToken = currentAssistantToken(environment);
         if (continuationToken) {
           replayableCalls.set(capabilityCallKey(continuationToken, call.code, call.input), result);
         }
@@ -1057,7 +1025,7 @@ async function runAssistantStepWithSettledCalls({
         durationMs: Math.max(0, performance.now() - capabilityStarted),
       });
     }
-    if (!sameAssistantInvocationToken(snapshot.token, registry.snapshot()?.token)) {
+    if (!sameAssistantInvocationToken(snapshot.token, currentAssistantToken(environment))) {
       return {
         output,
         results,

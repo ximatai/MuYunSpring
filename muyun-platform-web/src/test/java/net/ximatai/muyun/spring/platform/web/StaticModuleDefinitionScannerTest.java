@@ -1542,9 +1542,27 @@ class StaticModuleDefinitionScannerTest {
 
             StaticModuleDefinition definition = new StaticModuleDefinitionScanner(context).scan().getFirst();
 
+            assertThat(definition.toBuilder().build().standardRecordSave()).isTrue();
             assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                     .containsExactlyInAnyOrder("menu", "query", "view");
         }
+    }
+
+    @Test
+    void recordSaveReviewRequiresBothStandardMutationsAndTheStandardReceipt() {
+        abstract class CustomInsert implements CrudWeb<StandardEntity, ReadOnlyOperationService> {
+            @Override public StandardEntity insert(StandardEntity record) { return record; }
+        }
+        abstract class CustomUpdate implements CrudWeb<StandardEntity, ReadOnlyOperationService> {
+            @Override public StandardEntity update(String id, StandardEntity record) { return record; }
+        }
+        abstract class CustomReceipt implements CrudWeb<StandardEntity, ReadOnlyOperationService> {
+            @Override public RecordSaveRequestSupport.SaveReceipt saveReceipt(String requestId) { return null; }
+        }
+        assertThat(StaticModuleDefinitionScanner.usesStandardRecordSave(DisabledCrudWeb.class)).isTrue();
+        assertThat(StaticModuleDefinitionScanner.usesStandardRecordSave(CustomInsert.class)).isFalse();
+        assertThat(StaticModuleDefinitionScanner.usesStandardRecordSave(CustomUpdate.class)).isFalse();
+        assertThat(StaticModuleDefinitionScanner.usesStandardRecordSave(CustomReceipt.class)).isFalse();
     }
 
     private void assertCustomRecordAction(StaticModuleActionDefinition action, String actionCode, String title) {

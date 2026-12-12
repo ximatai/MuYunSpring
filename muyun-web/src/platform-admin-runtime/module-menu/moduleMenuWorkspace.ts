@@ -1,3 +1,4 @@
+import { moduleTargetInput } from '../moduleTargetInput';
 import { inject, provide, shallowRef, type InjectionKey } from 'vue';
 import {
   recordPresentationLabel,
@@ -33,6 +34,7 @@ export function createModuleMenuWorkspace(
   pointerStorage?: MenuReceiptPointerStorage,
   language: LanguageContext = platformLanguageContext,
 ) {
+  const targetInput = moduleTargetInput(language);
   const client = createModuleMenuClient(http);
   let owner = identity();
   let permissionOwner: string | undefined;
@@ -136,10 +138,24 @@ export function createModuleMenuWorkspace(
       entryIssue: value.entryIssue.value,
     };
   }
+  function revision() {
+    resetScope();
+    return JSON.stringify([
+      owner,
+      allowed.value,
+      active.value?.moduleAlias,
+      active.value?.revision.value,
+      active.value?.visibilityChecked.value,
+      active.value?.visibleMenu.value?.id,
+      visible.value?.moduleAlias,
+    ]);
+  }
+
   return {
     language,
     session,
     focus,
+    resetScope,
     clearFocus,
     dispose,
     showEditor(value: ModuleMenuSession) {
@@ -154,6 +170,8 @@ export function createModuleMenuWorkspace(
       const value = active.value;
       return (
         value && {
+          kind: 'menu',
+          openingCapability: openEditor ? 'configuration.open-menu-editor' : undefined,
           moduleAlias: value.moduleAlias,
           title: language.t('platform.screen.moduleMenuWorkspace.menu-entry', '菜单入口'),
           hasUnsavedChanges: value.ready.value && !value.saved.value,
@@ -162,18 +180,10 @@ export function createModuleMenuWorkspace(
         }
       );
     },
+    revision,
     current() {
-      resetScope();
       return {
-        revision: JSON.stringify([
-          owner,
-          allowed.value,
-          active.value?.moduleAlias,
-          active.value?.revision.value,
-          active.value?.visibilityChecked.value,
-          active.value?.visibleMenu.value?.id,
-          visible.value?.moduleAlias,
-        ]),
+        revision: revision(),
         facts: { menuConfiguration: facts() },
       };
     },
@@ -193,38 +203,10 @@ export function createModuleMenuWorkspace(
                   code: 'configuration.open-menu-editor',
                   description:
                     'Open the standard Add to menu editor for a discovered existing module. Reuses its shared candidate; no construction plan or module binding is required. It can create a missing business entry after human review. Does not grant permissions. Inspect actual authorized menu schemes rather than repeatedly searching for an entry not yet created. A functional description need not be an exact scheme title; clarify the intended audience when scope is unresolved.',
-                  inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['moduleAlias'],
-                    properties: {
-                      moduleAlias: {
-                        type: 'string',
-                        maxLength: 128,
-                        description: 'Exact module alias from observed facts.',
-                      },
-                    },
-                  },
+                  inputSchema: targetInput.schema,
                 },
                 parseInput(input: unknown) {
-                  const value = input as { moduleAlias?: unknown };
-                  if (
-                    !value ||
-                    typeof value !== 'object' ||
-                    Array.isArray(value) ||
-                    Object.keys(value).some((key) => key !== 'moduleAlias') ||
-                    typeof value.moduleAlias !== 'string' ||
-                    value.moduleAlias.length > 128 ||
-                    !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(value.moduleAlias)
-                  )
-                    throw new OperationUsageError(
-                      codeOperationErrorMessage(
-                        language,
-                        'platform.screen.moduleMenuWorkspace.provide-the-exact-module-alias-from-observed-facts',
-                        '请提供已发现的正式模块标识',
-                      ),
-                    );
-                  return value.moduleAlias;
+                  return targetInput.parse(input).moduleAlias;
                 },
                 async execute(alias: string, context) {
                   const value = session(alias);

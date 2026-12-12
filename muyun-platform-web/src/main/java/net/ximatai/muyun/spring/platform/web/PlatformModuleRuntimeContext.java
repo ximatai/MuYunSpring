@@ -21,11 +21,20 @@ public record PlatformModuleRuntimeContext(
         List<PlatformModuleRuntimeAction> actions,
         ResolvedModuleUiDescriptor uiDescriptor,
         boolean tenantRequired,
-        net.ximatai.muyun.spring.common.i18n.TextReference titleSource
+        net.ximatai.muyun.spring.common.i18n.TextReference titleSource,
+        boolean recordSaveReview
 ) {
+    public PlatformModuleRuntimeContext(String moduleAlias, String title, ModuleKind moduleKind,
+            ModuleEntryType entryType, String entryRoute, String entryExternalUrl, String mainEntityAlias,
+            Set<EntityCapability> capabilities, List<String> sortPartitionFields, Set<String> abilities,
+            List<PlatformModuleRuntimeAction> actions, ResolvedModuleUiDescriptor uiDescriptor, boolean tenantRequired,
+            net.ximatai.muyun.spring.common.i18n.TextReference titleSource) {
+        this(moduleAlias, title, moduleKind, entryType, entryRoute, entryExternalUrl, mainEntityAlias,
+                capabilities, sortPartitionFields, abilities, actions, uiDescriptor, tenantRequired, titleSource, false);
+    }
     public PlatformModuleRuntimeContext withTitleSource(net.ximatai.muyun.spring.common.i18n.TextReference source) {
         return new PlatformModuleRuntimeContext(moduleAlias, title, moduleKind, entryType, entryRoute, entryExternalUrl,
-                mainEntityAlias, capabilities, sortPartitionFields, abilities, actions, uiDescriptor, tenantRequired, source);
+                mainEntityAlias, capabilities, sortPartitionFields, abilities, actions, uiDescriptor, tenantRequired, source, recordSaveReview);
     }
     public PlatformModuleRuntimeContext(String moduleAlias, String title, ModuleKind moduleKind,
             ModuleEntryType entryType, String entryRoute, String entryExternalUrl, String mainEntityAlias,

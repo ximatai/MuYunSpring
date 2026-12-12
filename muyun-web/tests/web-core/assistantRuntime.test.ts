@@ -11,6 +11,7 @@ import {
   StaleAssistantInvocationError,
   type AssistantCapability,
   type AssistantActivityPhase,
+  type AssistantExecutionEnvironment,
   type AssistantRuntimeDiagnosticEvent,
 } from '@muyun/web-core';
 
@@ -2304,7 +2305,7 @@ it('charges rejected decisions to the existing hard limit and never repairs a su
     'step-limit',
   );
   expect(requestTurn).toHaveBeenCalledTimes(2);
-  expect(requestTurn.mock.calls[1]![0]).toMatchObject({ executionBudget: { phase: 'summary' } });
+  expect(requestTurn.mock.calls[1]![0]).toMatchObject({ executionBudget: { phase: 'summary', step: 2 } });
   expect(requestTurn.mock.calls[1]![0].decisionFeedback).toBeUndefined();
 });
 
@@ -2573,4 +2574,54 @@ it('observes rejected decision usage separately from accepted steps and includes
     }),
   ]);
   expect(JSON.stringify(events)).not.toContain('never diagnostic');
+});
+
+it('runs without UI registration and reuses equivalent reads in a single batch, preserving call identities', async () => {
+  const snapshot = {
+    token: { pageInstanceKey: 'fixture', surfaceGeneration: 1, contextRevision: 'v1', fallback: false },
+    context: { surface: 'sample', facts: {} },
+    capabilities: [],
+  };
+  const invoke = vi.fn(async () => ({ value: { count: 5 }, contextChanged: false }));
+  const environment: AssistantExecutionEnvironment = {
+    snapshot: () => snapshot,
+    waitForActiveSurface: async () => snapshot,
+    settleActiveSurface: async () => snapshot,
+    requestTurn: async ({ results, message }) => {
+      expect(message).toBe('Compare');
+      if (!results?.length)
+        return {
+          toolCalls: [
+            { id: 'a', code: 'sample.lookup', input: { a: 1, b: 2 } },
+            { id: 'b', code: 'sample.lookup', input: { b: 2, a: 1 } },
+          ],
+        };
+      expect(results.map(({ callId, output }) => [callId, output])).toEqual([
+        ['a', { count: 5 }],
+        ['b', { count: 5 }],
+      ]);
+      return { text: 'Matched', toolCalls: [] };
+    },
+    invoke,
+  };
+  const result = await runAssistantConversation(environment, 'Compare');
+  expect(result.termination).toBe('stopped');
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it('checks freshness without rebuilding a full catalog or page projection for every token check', async () => {
+  const describe = vi.fn(() => ({ surface: 'sample', facts: {} }));
+  const capabilities = vi.fn(() => []);
+  const registry = createAssistantSurfaceRegistry();
+  registry.register({
+    pageInstanceKey: 'page',
+    contextRevision: () => 'current',
+    surface: { describe, capabilities, requestTurn: async () => ({ text: 'ok', toolCalls: [] }) },
+  });
+  registry.activate('page');
+  capabilities.mockClear();
+  await runAssistantConversation(registry, 'inspect');
+  // Settlement and the actual request each take a live snapshot.
+  expect(capabilities).toHaveBeenCalledTimes(2);
+  expect(describe).toHaveBeenCalledTimes(2);
 });

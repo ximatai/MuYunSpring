@@ -5,7 +5,6 @@ import {
   providePageCompositionWorkspace,
 } from '@/views/pageCompositionWorkspace';
 import { defineComponent, h, ref, KeepAlive, nextTick } from 'vue';
-import { createMetadataWorkspace } from '@/views/metadataWorkspace';
 import { createAssistantSurfaceRegistry, provideAssistantSurfaceHost } from '@/web-core';
 import { inputComponents } from './pageCompositionComponentFixtures';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
@@ -101,26 +100,18 @@ describe('PageCompositionWorkspace publication flow', () => {
     const http = publicationFlowHttp(requests);
     configureModuleContext({ http });
     let identity = 'operator-a';
+    const visible = ref(false);
     const workspace = createPageCompositionWorkspace(
       http,
       () => identity,
       () => true,
-    );
-    const registry = createAssistantSurfaceRegistry(() => identity, workspace.current);
-    const visible = ref(false);
-    const metadata = createMetadataWorkspace(
-      http,
-      () => identity,
-      () => true,
-      undefined,
-      undefined,
       () => {
         visible.value = true;
       },
     );
-    const capabilities = () => [
-      ...workspace.capabilities(),
-      ...metadata.capabilities(async (signal, requireFormal) => {
+    const registry = createAssistantSurfaceRegistry(() => identity, workspace.current);
+    const capabilities = () =>
+      workspace.capabilities(async (signal, requireFormal) => {
         await nextTick();
         return (
           await registry.waitForActiveSurface({
@@ -130,8 +121,7 @@ describe('PageCompositionWorkspace publication flow', () => {
             timeoutMs: 200,
           })
         ).token;
-      }),
-    ];
+      });
     registry.register({
       pageInstanceKey: 'shell',
       fallback: true,
@@ -208,7 +198,6 @@ describe('PageCompositionWorkspace publication flow', () => {
       expect(workspace.session('education.exam')).not.toBe(session);
       await flushPromises();
     } finally {
-      metadata.dispose();
       workspace.dispose();
     }
   });
@@ -3821,7 +3810,13 @@ function compositionProfile() {
   };
 }
 
-it('uses the editor session language and keeps its shared candidate and prepared publication across language changes', async () => {
+it('uses the editor session language and keeps its shared candidate and prepared publication across language changes', async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const language = createLanguageContext({ languageTag: 'en' });
   const otherLanguage = createLanguageContext({ languageTag: 'zh-CN' });
   const requests: HttpRequestOptions[] = [];
@@ -3866,9 +3861,13 @@ it('uses the editor session language and keeps its shared candidate and prepared
     expect(wrapper.text()).not.toContain('保存并生效');
     expect(session.editorModeOptions.value[0]!.label).toBe('Field mode');
     expect(otherSession.editorModeOptions.value[0]!.label).toBe('字段模式');
+    // Drain both editors' queued previews before measuring requests attributable to a language change.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(session.previewLoading.value || otherSession.previewLoading.value).toBe(false);
     const count = requests.length;
     language.setLanguage('zh-CN');
     await flushPromises();
+    await vi.advanceTimersByTimeAsync(500);
     expect(wrapper.text()).toContain('保存并生效');
     expect(session.contextRevision.value).toBe(revision);
     expect(session.adapter.describe().list).toEqual(before.list);
@@ -3877,6 +3876,8 @@ it('uses the editor session language and keeps its shared candidate and prepared
     expect(requests).toHaveLength(count);
     language.setLanguage('en');
     await flushPromises();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(requests).toHaveLength(count);
     expect(wrapper.text()).toContain('Save and activate');
     expect(session.adapter.describe().list).toMatchObject([{ properties: { label: '业务填写标题' } }]);
     session.adapter.prepare({ list: [{ fieldName: 'title', properties: { label: '后续修改' } }] })();

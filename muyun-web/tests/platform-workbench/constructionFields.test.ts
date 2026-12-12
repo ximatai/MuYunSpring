@@ -215,7 +215,7 @@ it('composes initialized construction, navigation and referenced aggregate edito
     recordCreationState: () => ({ ready: false }),
     assistantNavigatorScopes: () => [],
     assistantNavigatorCreationTargets: () => [],
-    assistantSaveAvailable: true,
+    recordSaveReviewAvailable: true,
   } as unknown as ModulePageSessionView;
   const surface = createModulePageAssistantSurface(view, vi.fn(), () => [
     ...createWorkbenchAssistantCapabilities(

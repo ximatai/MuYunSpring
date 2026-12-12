@@ -8,6 +8,7 @@ import {
   parseEmptyAssistantCapabilityInput,
   type AssistantCapability,
   type AssistantConfigurationTask,
+  type AssistantConfigurationEditor,
 } from '@muyun/web-core';
 
 /** A task's collaboration preference is conversation state, never configuration or save authority. */
@@ -106,7 +107,7 @@ export function createConfigurationCollaboration(language: LanguageContext = pla
           : 'READY';
     return {
       scope: 'assistant-shared-configuration-editor',
-      appliesTo: 'selected-module-metadata-page-and-rule-candidates',
+      appliesTo: 'shared-configuration-candidates',
       state,
       draftEditingAvailable: state === 'READY',
       ...(editor ? { editorKind: editor.kind, openingCapability: editor.openingCapability } : {}),
@@ -125,7 +126,7 @@ export function createConfigurationCollaboration(language: LanguageContext = pla
       ...(state === 'OPEN_SELECTED_EDITOR_REQUIRED'
         ? {
             guidance:
-              'The selected configuration catalog remains valid. Visual collaboration temporarily hides draft-editing commands until its shared editor is opened. Use configurationEditor.openingCapability for the selected editor kind; metadata defines fields and relations, page composition only arranges already-defined fields, and rules define calculations and validations; do not infer missing platform support, reread unchanged catalogs, switch targets, or ask the user to implement the configuration.',
+              'The selected configuration catalog remains valid. Visual collaboration temporarily hides draft-editing commands until its shared editor is opened. Use configurationEditor.openingCapability for the selected editor kind; do not infer missing platform support, reread unchanged catalogs, switch targets, or ask the user to implement the configuration.',
           }
         : {}),
     };
@@ -133,22 +134,15 @@ export function createConfigurationCollaboration(language: LanguageContext = pla
   function filter(capabilities: AssistantCapability[], editorVisible = false) {
     return capabilities
       .filter((capability) => {
-        // Target selection loads an authorized catalog; it neither opens the editor nor changes a candidate.
-        if (
-          [
-            'rules.select-module',
-            'configuration.select-metadata-module',
-            'configuration.select-page-module',
-          ].includes(capability.descriptor.code)
-        )
-          return true;
+        const localDraft = capability.effect === 'configuration-draft' && !capability.propose;
+        if (localDraft && capability.editorIntent === 'select-target') return true;
         if (!task.value)
           return capability.effect === 'page' || (capability.effect === 'read' && !capability.propose);
         if (task.value.mode === 'conversation') return capability.effect !== 'page';
         return (
           capability.effect !== 'configuration-draft' ||
           editorVisible ||
-          capability.descriptor.code === 'configuration.discard-metadata-draft'
+          (localDraft && capability.editorIntent === 'discard')
         );
       })
       .map((capability) => {
@@ -190,6 +184,33 @@ export function createConfigurationCollaboration(language: LanguageContext = pla
         } satisfies AssistantCapability;
       });
   }
-  return { task, revision, restore, capabilities, filter, boundary };
+  function describe(editor?: AssistantConfigurationEditor) {
+    return {
+      configurationTask: task.value,
+      configurationBoundary: boundary(editor),
+      configurationEditor: editor && {
+        kind: editor.kind,
+        openingCapability: editor.openingCapability,
+        moduleAlias: editor.moduleAlias,
+        title: editor.title,
+        hasUnsavedChanges: editor.hasUnsavedChanges,
+        visible: editor.visible,
+      },
+    };
+  }
+  function project(available: AssistantCapability[], editor?: AssistantConfigurationEditor) {
+    const shared = filter(available, editor?.visible);
+    const code =
+      boundary(editor).state === 'OPEN_SELECTED_EDITOR_REQUIRED' ? editor?.openingCapability : undefined;
+    return [
+      ...shared.map((capability) =>
+        capability.effect === 'page' && capability.descriptor.code === code
+          ? { ...capability, schemaDiscovery: 'priority' as const }
+          : capability,
+      ),
+      ...(available.length ? capabilities() : []),
+    ];
+  }
+  return { task, revision, restore, capabilities, filter, boundary, describe, project };
 }
 export type ConfigurationCollaboration = ReturnType<typeof createConfigurationCollaboration>;

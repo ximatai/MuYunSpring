@@ -340,3 +340,33 @@ it('retains bounded names across page navigation and rebuilds only current permi
   selection.clear();
   expect(selection.forScope(destination)).toEqual([]);
 });
+
+it('prioritizes an active editor regardless of registration order and bounds only index descriptions', () => {
+  const sample = capabilities()[0]!;
+  const live = Array.from({ length: 100 }, (_, i) => ({
+    ...sample,
+    descriptor: { code: 'area-' + i, description: '字段🌱'.repeat(100), inputSchema: { type: 'object' } },
+  }));
+  live[99]!.schemaDiscovery = 'priority';
+  const catalog = assistantCapabilityCatalog(live);
+  const initial = catalog.project();
+  expect(initial.descriptors.map((item) => item.code)).toEqual([
+    'assistant.load-capabilities',
+    'area-99',
+    'area-0',
+    'area-1',
+  ]);
+  expect(initial.index).toHaveLength(97);
+  expect(initial.index!.reduce((sum, item) => sum + item.description.length, 0)).toBeLessThanOrEqual(12_000);
+  expect(initial.index!.every((item) => !encodeURIComponent(item.description).includes('%EF%BF%BD'))).toBe(
+    true,
+  );
+  expect(catalog.project([loaded(['area-97'])]).descriptors.at(-1)).toEqual(live[97]!.descriptor);
+});
+
+it('preserves a detailed index entry when other entries leave room within the description budget', () => {
+  const live = capabilities();
+  const detail = 'Longer description. '.repeat(80);
+  live.at(-1)!.descriptor.description = detail;
+  expect(assistantCapabilityCatalog(live).project().index!.at(-1)?.description).toBe(detail);
+});

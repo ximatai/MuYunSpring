@@ -16,6 +16,7 @@ it('opens one scoped record directly and keeps an empty scope on the standard cr
   const runtime = {
     moduleAlias: 'test.policy',
     moduleKind: 'STATIC',
+    recordSaveReview: true,
     abilities: ['crud'],
     capabilities: [],
     actions: ['query', 'view', 'create', 'update', 'delete'].map((actionCode) => ({
@@ -171,6 +172,8 @@ it('opens one scoped record directly and keeps an empty scope on the standard cr
     await create!.trigger('click');
     await flushPromises();
     expect(session.editorMode).toBe('create');
+    expect(session.recordSaveReviewAvailable).toBe(true);
+    const pendingReview = await session.prepareRecordSaveReview();
     const ready = ref(false);
     let completeSave!: (result: { record: { id: string } }) => void;
     const save = vi.fn(
@@ -193,6 +196,11 @@ it('opens one scoped record directly and keeps an empty scope on the standard cr
     ).toBeDefined();
     ready.value = true;
     await flushPromises();
+    expect(session.recordSaveReviewAvailable).toBe(false);
+    expect(pendingReview.isCurrent()).toBe(false);
+    await expect(pendingReview.execute()).rejects.toThrow('草稿已变化');
+    await expect(session.prepareRecordSaveReview()).rejects.toThrow('不支持');
+    expect(save).not.toHaveBeenCalled();
     const pending = session.saveRecord();
     await expect.poll(() => save.mock.calls.length).toBe(1);
     const viewCount = views.length;

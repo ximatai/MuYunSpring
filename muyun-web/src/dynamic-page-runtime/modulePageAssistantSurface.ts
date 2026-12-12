@@ -9,6 +9,7 @@ import {
   AssistantCapabilityUsageError,
   platformLanguageContext,
   type AssistantCapability,
+  type AssistantOperationProposal,
   type AssistantCapabilityExecutionContext,
   type AssistantSurface,
   type AssistantTurnRequester,
@@ -142,7 +143,7 @@ export function createModulePageAssistantSurface(
       ...(!view.assistantNavigatorEditor && view.listQueryController ? queryCapabilities(view) : []),
       ...(!view.assistantNavigatorEditor && view.treeQueryController ? treeQueryCapabilities(view) : []),
       ...cleanEditorExitCapabilities(view),
-      ...(!view.assistantNavigatorEditor && hasEditableDraft(view) && view.assistantSaveAvailable
+      ...(!view.assistantNavigatorEditor && hasEditableDraft(view) && view.recordSaveReviewAvailable
         ? [formSaveProposalCapability(view)]
         : []),
     ];
@@ -754,7 +755,7 @@ function assistantRelationFacts(view: ModulePageSessionView, purpose: 'context' 
     ...relation,
     assistantWritable: relation.editable,
     operationBoundary: relation.editable
-      ? '当前 rows 中的 rowKey 可直接选行；缺失或截断时用 relation.describe 获取更多。只审阅或比较用 form.review-draft。明确要求保存时用 form.prepare-save，它已核对整单，无需再单独审阅。'
+      ? '当前 rows 中的 rowKey 可直接选行；缺失或截断时用 relation.describe 获取更多。'
       : !relation.loaded
         ? '已声明明细，但当前没有完整行数据，不能据此判断为空。'
         : view.editorMode === 'view'
@@ -871,7 +872,7 @@ function recordDraftCapabilities(view: ModulePageSessionView): AssistantCapabili
       descriptor: {
         code: 'form.review-draft',
         description:
-          '只读审阅当前整单未保存草稿，包含字段、明细小计、合计和移除内容；不准备保存确认，不要求草稿已通过校验。用户只要求试改、试算、比较或核对时使用此能力，不使用 form.prepare-save。',
+          '只读审阅当前整单未保存草稿，包含字段、明细小计、合计和移除内容；不准备保存确认，不要求草稿已通过校验。用户只要求试改、试算、比较或核对时使用此能力。',
         inputSchema: emptyAssistantCapabilityInputSchema(),
       },
       parseInput: parseEmptyAssistantCapabilityInput,
@@ -1008,8 +1009,27 @@ function recordDraftCapabilities(view: ModulePageSessionView): AssistantCapabili
   ];
 }
 
+export async function prepareAssistantSave(view: ModulePageSessionView): Promise<AssistantOperationProposal> {
+  const language = view.language ?? platformLanguageContext;
+  const { isSavedViewCurrent, ...proposal } = await view.prepareRecordSaveReview();
+  return {
+    ...proposal,
+    modelSummary: language.t(
+      'platform.screen.useModulePageSession.save-the-current-form-and-its-embedded-details-after-user',
+      '保存当前表单及随单明细，等待用户确认，尚未提交。字段值仅依据当前表单能力返回的授权事实。',
+    ),
+    continuation: {
+      message: language.t(
+        'platform.screen.useModulePageSession.this-record-has-been-saved-and-read-back-the-current',
+        '本次记录已保存并读回，正式值见当前页面事实，无需重复打开或查询本记录。结合这些事实核对原始需求，只继续尚未完成的部分；不得重建已保存记录。有后续变化或用户要求重新核实时才重新读取。用户要求仅审阅、暂缓或取消的事项不得执行；新的保存仍须另行确认。目标已完成时说明结果并停止。',
+      ),
+      isCurrent: isSavedViewCurrent,
+    },
+  };
+}
+
 function formSaveProposalCapability(view: ModulePageSessionView): AssistantCapability {
-  let proposal: Awaited<ReturnType<ModulePageSessionView['prepareAssistantSave']>> | undefined;
+  let proposal: AssistantOperationProposal | undefined;
   return {
     effect: 'read',
     descriptor: {
@@ -1020,7 +1040,7 @@ function formSaveProposalCapability(view: ModulePageSessionView): AssistantCapab
     },
     parseInput: parseEmptyAssistantCapabilityInput,
     async execute(_input, context) {
-      const prepared = await view.prepareAssistantSave();
+      const prepared = await prepareAssistantSave(view);
       context.commitInternalState(() => {
         proposal = prepared;
       });

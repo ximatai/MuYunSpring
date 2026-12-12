@@ -25,11 +25,13 @@ import type { AssistantTurnProgress } from './assistantTurnClient';
 export interface AssistantCapability<TInput = unknown, TOutput = unknown> {
   descriptor: AssistantCapabilityDescriptor;
   /** Trusted adapter hint for a small current-surface schema set; never execution authority. */
-  schemaDiscovery?: 'eager';
+  schemaDiscovery?: 'eager' | 'priority';
   /** Trusted implementation effect boundary; read capabilities cannot mutate the page. */
   effect: 'read' | 'page' | 'draft' | 'configuration-draft';
   /** Descriptive boundary for reads that replace selection/candidate state; never authority. */
   changesReadState?: boolean;
+  /** Local editor policy only. Selection does not edit a candidate; discard still needs a task. */
+  editorIntent?: 'select-target' | 'discard';
   present?(output: TOutput): AssistantResultPresentation;
   propose?(output: TOutput): AssistantOperationProposal<OperationResult>;
   parseInput(input: unknown): TInput;
@@ -166,12 +168,18 @@ export function createAssistantCapabilitySelection(): AssistantCapabilitySelecti
   return selection;
 }
 
-export interface AssistantSurfaceRegistry {
+export interface AssistantSurfaceRegistry extends AssistantExecutionEnvironment {
   register(registration: AssistantSurfaceRegistration): () => void;
   activate(pageInstanceKey: string | undefined): void;
-  snapshot(): AssistantSurfaceSnapshot | undefined;
   /** Observe registration and active-page changes; read the current snapshot when notified. */
   subscribe(listener: () => void): () => void;
+}
+
+/** Execution port for a bounded request. Registration, activation and UI subscriptions stay with the host. */
+export interface AssistantExecutionEnvironment {
+  /** Revision-only path. Older hosts can supply the same token through snapshot(). */
+  currentToken?(): AssistantInvocationToken | undefined;
+  snapshot(): AssistantSurfaceSnapshot | undefined;
   waitForActiveSurface(options?: {
     pageInstanceKey?: string;
     requireFormal?: boolean;
@@ -208,20 +216,39 @@ export interface AssistantSurfaceRegistry {
   }>;
 }
 
+export function currentAssistantToken(environment: AssistantExecutionEnvironment) {
+  return environment.currentToken ? environment.currentToken() : environment.snapshot()?.token;
+}
+
 /** Current live editor state; never restored from conversation history. */
 export interface AssistantConfigurationEditor {
-  kind?: 'metadata' | 'page' | 'rules';
+  kind?: string;
   openingCapability?: string;
   moduleAlias?: string;
+  /** Optional route label for this module. An editor title may describe a different object. */
+  moduleTitle?: string;
   title: string;
   hasUnsavedChanges: boolean;
   visible: boolean;
   open?(): void;
 }
 
+export function mergeWorkspaceFacts(...sources: Record<string, unknown>[]) {
+  const facts: Record<string, unknown> = Object.create(null);
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source)) {
+      if (Object.hasOwn(facts, key)) throw new Error('Duplicate workspace fact: ' + key);
+      facts[key] = value;
+    }
+  }
+  return facts;
+}
+
 /** Workbench-owned context and capabilities contributed by a configuration editor or other domain. */
 export interface AssistantWorkspaceContribution {
   editor?(): AssistantConfigurationEditor | undefined;
+  /** Must track current().revision without projecting facts. Legacy contributors can omit it. */
+  revision?(): string;
   current(): { revision: string; facts: Record<string, unknown> };
   capabilities(
     settleNavigation?: (
@@ -277,9 +304,15 @@ export class AssistantEffectInterruptedError extends Error {
 
 export function createAssistantSurfaceRegistry(
   identityScope: () => string = () => '',
-  workspaceContext?: () => { revision: string; facts: Record<string, unknown> },
+  workspaceContext?:
+    | (() => { revision: string; facts: Record<string, unknown> })
+    | { revision(): string; facts(): Record<string, unknown> },
   language: LanguageContext = platformLanguageContext,
 ): AssistantSurfaceRegistry {
+  const workspace =
+    typeof workspaceContext === 'function'
+      ? { revision: () => workspaceContext().revision, facts: () => workspaceContext().facts }
+      : workspaceContext;
   const registrations = new Map<string, RegisteredAssistantSurface[]>();
   const pending = new Set<AbortController>();
   const pageScopes = new Map<string, string>();
@@ -289,9 +322,7 @@ export function createAssistantSurfaceRegistry(
 
   function describe(registration: RegisteredAssistantSurface): AssistantSurfaceContext {
     const context = registration.surface.describe();
-    return workspaceContext
-      ? { ...context, facts: { ...context.facts, workspace: workspaceContext().facts } }
-      : context;
+    return workspace ? { ...context, facts: { ...context.facts, workspace: workspace.facts() } } : context;
   }
 
   function cancelPending() {
@@ -349,12 +380,17 @@ export function createAssistantSurfaceRegistry(
       pageInstanceKey: registration.pageInstanceKey,
       surfaceGeneration: registration.surfaceGeneration,
       ...(registration.readStateRevision ? { readStateRevision: registration.readStateRevision } : {}),
-      contextRevision: workspaceContext
-        ? JSON.stringify([registration.contextRevision(), workspaceContext().revision])
+      contextRevision: workspace
+        ? JSON.stringify([registration.contextRevision(), workspace.revision()])
         : registration.contextRevision(),
       interactionRevision: registration.interactionRevision?.(),
       fallback: registration.fallback === true,
     };
+  }
+
+  function currentToken() {
+    const registration = active();
+    return registration && tokenOf(registration);
   }
 
   function snapshot(): AssistantSurfaceSnapshot | undefined {
@@ -412,6 +448,7 @@ export function createAssistantSurfaceRegistry(
       };
     },
     activate,
+    currentToken,
     snapshot,
     waitForActiveSurface(options = {}) {
       const matches = () => {
@@ -493,6 +530,7 @@ export function createAssistantSurfaceRegistry(
         const context = describe(current);
         const facts = { ...context.facts };
         delete facts.executionBoundaries;
+        delete facts.capabilityIndex;
         const notExecuted = [...new Set(unexecutedCapabilities)].slice(0, 8);
         const request = {
           ...turnInput,
@@ -691,12 +729,12 @@ export function createAssistantSurfaceRegistry(
         });
         await postEffectSettlement;
         const current = active();
-        const currentToken = current ? tokenOf(current) : undefined;
+        const completedToken = current ? tokenOf(current) : undefined;
         if (explicitlyCancelled) {
           throw new DOMException('Assistant invocation was cancelled', 'AbortError');
         }
         if (effectApplied) {
-          if (!sameAssistantInvocationToken(postEffectToken, currentToken)) {
+          if (!sameAssistantInvocationToken(postEffectToken, completedToken)) {
             throw new StaleAssistantInvocationError();
           }
           return {
@@ -708,7 +746,7 @@ export function createAssistantSurfaceRegistry(
         if (controller.signal.aborted) {
           throw new DOMException('Assistant invocation was cancelled', 'AbortError');
         }
-        if (!currentToken || !sameAssistantInvocationToken(postReadToken ?? token, currentToken))
+        if (!completedToken || !sameAssistantInvocationToken(postReadToken ?? token, completedToken))
           throw new StaleAssistantInvocationError();
         return {
           value,
@@ -719,7 +757,7 @@ export function createAssistantSurfaceRegistry(
                 confirmation: createAssistantOperationConfirmation(
                   capability.propose(value),
                   () => {
-                    const current = snapshot()?.token;
+                    const current = currentToken();
                     return (
                       current !== undefined &&
                       current.identityScopeKey === token.identityScopeKey &&
@@ -731,7 +769,7 @@ export function createAssistantSurfaceRegistry(
                   Date.now,
                   language,
                   () => {
-                    const current = snapshot()?.token;
+                    const current = currentToken();
                     // A successful write may rebuild its surface. That invalidates a new
                     // submission, but not its receipt in the same identity/business scope.
                     return (

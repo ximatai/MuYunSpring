@@ -86,6 +86,34 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PlatformModuleRuntimeContextServiceTest {
+    @Test void onlyStandardBusinessModulesOfferRecordSaveReview() {
+        for (String application : List.of("sales", "iam", "platform")) {
+            for (var kind : List.of(ModuleKind.STATIC, ModuleKind.DYNAMIC)) {
+                String alias = application + ".contract";
+                var modules = mock(PlatformModuleService.class);
+                var actions = mock(PlatformModuleActionService.class);
+                var records = mock(DynamicRecordService.class);
+                when(modules.resolveVisibleModule(alias)).thenReturn(module(alias, "合同", kind));
+                var entity = entity("contract", Set.of(EntityCapability.CRUD));
+                var declared = StaticModuleDefinition.builder(application, alias, "合同")
+                        .entities(List.of(entity)).standardRecordSave(true).build();
+                when(records.describe(alias)).thenReturn(new DynamicModuleDescriptor(alias, "合同", "contract", List.of(),
+                        List.of(DynamicEntityDescriptor.from(entity)), List.of(), List.of(), List.of()));
+                when(records.moduleDefinitions()).thenReturn(List.of(new ModuleDefinition(alias, "合同", List.of(entity))));
+                var service = new PlatformModuleRuntimeContextService(modules, actions,
+                        new StaticModuleDefinitionCatalog(kind == ModuleKind.STATIC ? List.of(declared) : List.of()),
+                        kind == ModuleKind.DYNAMIC ? records : null, null, null, allowAllPolicy());
+                assertThat(service.context(alias).recordSaveReview()).as("%s %s", kind, alias).isEqualTo(application.equals("sales"));
+                if (kind == ModuleKind.STATIC) {
+                    var custom = new PlatformModuleRuntimeContextService(modules, actions,
+                            new StaticModuleDefinitionCatalog(List.of(declared.toBuilder().standardRecordSave(false).build())),
+                            null, null, null, allowAllPolicy());
+                    assertThat(custom.context(alias).recordSaveReview()).isFalse();
+                }
+            }
+        }
+    }
+
     @Test void staticAndDynamicWorkflowDeclarationsExposeWorkflowWithoutEnablingApproval() {
         for (var kind : List.of(ModuleKind.STATIC, ModuleKind.DYNAMIC)) {
             var modules = mock(PlatformModuleService.class); var actions = mock(PlatformModuleActionService.class);

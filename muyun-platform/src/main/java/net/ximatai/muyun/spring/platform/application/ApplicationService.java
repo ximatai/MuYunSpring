@@ -52,6 +52,11 @@ public class ApplicationService extends StandardBusinessService<Application> imp
     public static final String PLATFORM_APPLICATION_ALIAS = "platform";
     public static final String IAM_APPLICATION_ALIAS = "iam";
 
+    /** Governance applications retain their dedicated review and submission rules. */
+    public static boolean isGovernanceApplication(String applicationAlias) {
+        return PLATFORM_APPLICATION_ALIAS.equals(applicationAlias) || IAM_APPLICATION_ALIAS.equals(applicationAlias);
+    }
+
     private final Supplier<List<ApplicationReferenceContributor>> referenceContributors;
 
     public ApplicationService(BaseDao<Application, String> applicationDao) {

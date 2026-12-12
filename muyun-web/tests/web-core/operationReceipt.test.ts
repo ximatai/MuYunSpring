@@ -154,3 +154,22 @@ it('restores independent record identity only for authorized receipt reads', asy
   expect(() => parseOperationReceiptReference({ ...input, recordId: '../record' })).toThrow();
   expect(() => parseOperationReceiptReference({ ...input, recordId: { tenantId: 'forged' } })).toThrow();
 });
+
+it('rejects unknown kinds and foreign fields before a lookup can reach the transport', async () => {
+  const request = vi.fn();
+  for (const value of [
+    { ...reference, kind: 'constructor' },
+    { ...reference, kind: 'other-operation' },
+    { ...reference, kind: 'child-metadata', relationId: 'parent' },
+    {
+      kind: 'page-publication',
+      variantId: 'page',
+      revisionId: 'revision',
+      contentDigest: '0'.repeat(64),
+      body: {},
+    },
+  ]) {
+    await expect(lookupOperationReceipt({ request }, value as OperationReceiptReference)).rejects.toThrow();
+  }
+  expect(request).not.toHaveBeenCalled();
+});

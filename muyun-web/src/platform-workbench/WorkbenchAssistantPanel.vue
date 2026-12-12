@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   useLanguageContext,
+  currentAssistantToken,
   type AssistantSurfaceRegistry,
   type AssistantConversationClient,
   type AssistantConfigurationEditor,
@@ -13,6 +14,7 @@ import type { ConstructionPlanSession } from './constructionPlanSession';
 import AssistantMarkdownContent from './AssistantMarkdownContent.vue';
 import AssistantSelectionCard from './AssistantSelectionCard.vue';
 import type { ConfigurationCollaboration } from './configurationCollaboration';
+import { workbenchConversationLinks } from './workbenchConversationLinks';
 import { useAssistantConversation } from './useAssistantConversation';
 
 const language = useLanguageContext();
@@ -50,7 +52,7 @@ const {
   handleKeydown,
   confirmOperation,
   cancelOperation,
-} = useAssistantConversation(props);
+} = useAssistantConversation(props, workbenchConversationLinks(props, language));
 const {
   title: conversationTitle,
   status: archiveStatus,
@@ -446,7 +448,7 @@ function close() {
         }}</span>
         <div class="assistant-panel__archive-actions">
           <UiButton
-            :disabled="busy || archiveLoading || Boolean(draft.trim()) || !registry.snapshot()"
+            :disabled="busy || archiveLoading || Boolean(draft.trim()) || !currentAssistantToken(registry)"
             @click="continueConversation"
             >{{ language.t('platform.screen.WorkbenchAssistantPanel.continue', '继续处理') }}</UiButton
           >
@@ -519,7 +521,12 @@ function close() {
         <UiButton v-else-if="busy" @click="cancel">{{
           language.t('platform.screen.WorkbenchAssistantPanel.stop', '停止')
         }}</UiButton>
-        <UiButton v-else type="primary" :disabled="!draft.trim() || !registry.snapshot()" @click="submit">
+        <UiButton
+          v-else
+          type="primary"
+          :disabled="!draft.trim() || !currentAssistantToken(registry)"
+          @click="submit"
+        >
           {{ language.t('platform.screen.WorkbenchAssistantPanel.send', '发送') }}
         </UiButton>
       </div>

@@ -24,6 +24,7 @@ import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.common.util.PlatformNameRules;
 import net.ximatai.muyun.spring.common.option.OptionSelectionMode;
 import net.ximatai.muyun.spring.platform.attachment.FileReferenceFieldPolicy;
+import net.ximatai.muyun.spring.platform.application.ApplicationService;
 import net.ximatai.muyun.spring.platform.module.StaticModuleActionDefinition;
 import net.ximatai.muyun.spring.platform.ui.PlatformPageDefinition;
 import net.ximatai.muyun.spring.platform.ui.PlatformPresentationRevision;
@@ -307,9 +308,13 @@ public class PlatformModuleRuntimeContextService {
                 abilityCodes(capabilities),
                 actions,
                 uiDescriptor,
-                moduleKind == ModuleKind.DYNAMIC || staticDefinition.map(StaticModuleDefinition::tenantRequired).orElse(false)
-        ).withTitleSource(module != null && java.util.Objects.equals(module.getTitle(), title) ? module.titleSource()
-                : staticDefinition.isPresent() ? net.ximatai.muyun.spring.platform.module.ModuleTitleView.declaredSource(validModuleAlias, title) : null);
+                moduleKind == ModuleKind.DYNAMIC || staticDefinition.map(StaticModuleDefinition::tenantRequired).orElse(false),
+                module != null && java.util.Objects.equals(module.getTitle(), title) ? module.titleSource()
+                        : staticDefinition.isPresent() ? net.ximatai.muyun.spring.platform.module.ModuleTitleView.declaredSource(validModuleAlias, title) : null,
+                !ApplicationService.isGovernanceApplication(PlatformNameRules.applicationAliasOfModuleAlias(validModuleAlias))
+                        && (moduleKind == ModuleKind.DYNAMIC ? dynamicDescriptor != null
+                        : staticDefinition.map(StaticModuleDefinition::standardRecordSave).orElse(false))
+        );
     }
 
     /**

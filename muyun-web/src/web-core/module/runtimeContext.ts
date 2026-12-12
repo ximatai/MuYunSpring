@@ -53,6 +53,8 @@ export interface ModuleRecordActionDecision {
 export interface ModuleRuntimeContext extends TextPresentationDocument {
   moduleAlias: string;
   tenantRequired?: boolean;
+  /** Server-declared support for reviewing and submitting a standard, receipted record snapshot. */
+  recordSaveReview?: boolean;
   title?: string;
   titleSource?: import('@muyun/web-contracts').TextReference;
   /** Stable wire code of the registered module kind. */

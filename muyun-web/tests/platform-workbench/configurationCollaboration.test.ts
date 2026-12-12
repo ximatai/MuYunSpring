@@ -127,7 +127,8 @@ it('permits page discovery and navigation without a construction task and shares
     parseInput: (v) => v,
     execute: vi.fn(),
   });
-  const select = capability('configuration.select-page-module', 'configuration-draft');
+  const select = capability('new-domain.select', 'configuration-draft');
+  select.editorIntent = 'select-target';
   const open = capability('configuration.open-page-editor', 'page');
   const revise = capability('configuration.revise-page-candidate', 'configuration-draft');
   expect(collaboration.filter([select, open, revise])).toEqual([select, open]);
@@ -146,7 +147,7 @@ it('projects the visual opening boundary without losing the selected catalog or 
   expect(collaboration.boundary().guidance).toContain('authorized governance reads remain available');
   collaboration.restore({ goal: '配置业务规则', mode: 'visual' });
   expect(collaboration.boundary()).toMatchObject({
-    appliesTo: 'selected-module-metadata-page-and-rule-candidates',
+    appliesTo: 'shared-configuration-candidates',
     state: 'SELECT_CONFIGURATION_TARGET_REQUIRED',
     draftEditingAvailable: false,
   });
@@ -233,4 +234,24 @@ it('localizes collaboration validation in its owner scope without altering the t
   expect(() => collaboration.capabilities()[0]!.parseInput(null)).toThrow('请选择本次配置的协作方式');
   expect(collaboration.task.value).toEqual({ goal: '用户业务目标', mode: 'conversation' });
   expect(collaboration.revision.value).toBe(revision);
+});
+
+it('uses local editor semantics and never grants an exception by code or to a proposal', () => {
+  const collaboration = createConfigurationCollaboration();
+  const draft: AssistantCapability = {
+    effect: 'configuration-draft',
+    descriptor: { code: 'configuration.select-page-module', description: '', inputSchema: {} },
+    parseInput: (value) => value,
+    execute: vi.fn(),
+  };
+  const discard: AssistantCapability = {
+    ...draft,
+    editorIntent: 'discard',
+    descriptor: { ...draft.descriptor, code: 'other-domain.discard' },
+  };
+  const proposal: AssistantCapability = { ...draft, editorIntent: 'select-target', propose: vi.fn() };
+  expect(collaboration.filter([draft, discard, proposal])).toEqual([]);
+  collaboration.restore({ goal: '调整候选', mode: 'visual' });
+  expect(collaboration.filter([draft, discard, proposal], false)).toEqual([discard]);
+  expect(collaboration.filter([draft], true)).toEqual([draft]);
 });

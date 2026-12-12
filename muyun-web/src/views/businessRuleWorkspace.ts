@@ -1,3 +1,4 @@
+import { moduleTargetInput } from '../platform-admin-runtime/moduleTargetInput';
 import { waitForConfigurationEditor } from './configurationEditorNavigation';
 import { inject, provide, shallowRef, type InjectionKey } from 'vue';
 import {
@@ -23,6 +24,7 @@ export function createBusinessRuleWorkspace(
   onFocus?: () => void,
   language: LanguageContext = platformLanguageContext,
 ) {
+  const targetInput = moduleTargetInput(language, true);
   let scope = identity();
   const sessions = new Map<string, BusinessRuleSession>();
   const active = shallowRef<BusinessRuleSession>();
@@ -67,10 +69,21 @@ export function createBusinessRuleWorkspace(
       createBusinessRuleAssistantSurface(active.value.adapter, createAssistantTurnRequester(http))
     );
   }
+  function revision() {
+    resetScope();
+    return JSON.stringify([
+      scope,
+      active.value?.moduleAlias,
+      active.value?.revision.value,
+      visible.value?.moduleAlias,
+    ]);
+  }
+
   return {
     language,
     session,
     focus,
+    resetScope,
     dispose() {
       sessions.forEach((value) => value.dispose());
       sessions.clear();
@@ -108,15 +121,10 @@ export function createBusinessRuleWorkspace(
       active.value?.invalidateConfirmations();
       active.value = undefined;
     },
+    revision,
     current() {
-      resetScope();
       return {
-        revision: JSON.stringify([
-          scope,
-          active.value?.moduleAlias,
-          active.value?.revision.value,
-          visible.value?.moduleAlias,
-        ]),
+        revision: revision(),
         facts: {
           ruleConfiguration: surface()?.describe(),
           draftLifetime: language.t(
@@ -187,37 +195,10 @@ export function createBusinessRuleWorkspace(
             code: 'rules.select-module',
             description:
               'Read an existing module’s calculation/validation rules and field catalogs without opening its governance page or selecting a business tenant. Use an actual module alias from discovery or current context. Reselecting the current target is a no-op; set refresh=true to reread changed governance. Reads standard authorized governance snapshots; no business write. Existing unsaved candidates are retained per module. After selection, use rules capabilities and current workspace ruleConfiguration facts. Drafts last only for this workspace. No approval or business tenant is inferred from chat history.',
-            inputSchema: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['moduleAlias'],
-              properties: { moduleAlias: { type: 'string', maxLength: 128 }, refresh: { type: 'boolean' } },
-            },
+            inputSchema: targetInput.schema,
           },
-          parseInput(input) {
-            const alias = (input as { moduleAlias?: unknown } | null)?.moduleAlias;
-            if (
-              typeof alias !== 'string' ||
-              alias.length > 128 ||
-              !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(alias)
-            )
-              throw new AssistantCapabilityUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                  '请提供真实模块标识',
-                ),
-              );
-            const refresh = (input as { refresh?: unknown }).refresh;
-            if (refresh !== undefined && typeof refresh !== 'boolean')
-              throw new AssistantCapabilityUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.the-refresh-option-must-be-a-boolean',
-                  '刷新选项必须为布尔值',
-                ),
-              );
-            return { moduleAlias: alias, refresh: refresh === true };
+          parseInput(input: unknown) {
+            return targetInput.parse(input);
           },
           async execute(input, context) {
             const value = input as { moduleAlias: string; refresh: boolean };

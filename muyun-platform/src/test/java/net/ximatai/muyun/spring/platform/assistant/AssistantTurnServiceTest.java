@@ -33,6 +33,28 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doAnswer;
 
 class AssistantTurnServiceTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void resolvesOptionalDomainGuidanceFromTheApplicationContext(boolean contribute) {
+        var gateway = mock(AiModelGateway.class);
+        when(gateway.complete(org.mockito.ArgumentMatchers.any())).thenReturn(new AiTurnResponse("ok", List.of(), "stop", "r"));
+        try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext();
+             var ignored = CurrentUserContext.use(CurrentUser.systemUser("system", "System"))) {
+            context.registerBean(AiModelGateway.class, () -> gateway);
+            context.registerBean(ObjectMapper.class, () -> new ObjectMapper());
+            if (contribute) context.registerBean(AssistantGuidance.class,
+                    () -> new AssistantGuidance(scope -> scope.surface().equals("sample"), "Review sample data."));
+            context.register(AssistantTurnService.class);
+            context.refresh();
+            context.getBean(AssistantTurnService.class).turn(new AssistantTurnCommand(
+                    "Review", Map.of("surface", "sample"), List.of(), List.of()));
+            var capture = ArgumentCaptor.forClass(AiTurnRequest.class);
+            verify(gateway).complete(capture.capture());
+            assertThat(capture.getValue().messages().getFirst().content().contains("Review sample data."))
+                    .isEqualTo(contribute);
+        }
+    }
+
     @Test
     void availabilityRequiresIdentityAndDelegatesOnlyTheConfigurationCheck() {
         var gateway = mock(AiModelGateway.class);
@@ -689,7 +711,7 @@ class AssistantTurnServiceTest {
                         "facts.workspace.menuCatalog", "facts.activeRelationRow.form",
                         "Draft-only requests remain unsaved",
                         "Review/trial/compare: form.review-draft", "no save proposal",
-                        "Explicit save: form.prepare-save", "Explicit discard: form.prepare-discard",
+                        "Explicit discard: form.prepare-discard",
                         "Use reference.resolve-and-patch.changes for known ordinary values", "Explicit defer/save-later remains draft-only",
                         "Only unresolved outcome-relevant facts need clarification", "omit routine tool-call preambles",
                         "Offer declared human review", "no tool names or internal IDs",
@@ -698,7 +720,7 @@ class AssistantTurnServiceTest {
                         "navigatorCreationTargets", "navigator.start-create", "record.start-create", "editorOwner",
                         "Selection answers are not receipts", "never save, publish, approve or grant permission through them",
                         "Current-list absence is not global absence", "hand off to the page save action")
-                .doesNotContain("employee", "department", "daily report");
+                .doesNotContain("form.prepare-save", "employee", "department", "daily report");
         assertThat(request.getValue().tools()).filteredOn(tool -> AssistantTurnService.PRESENT_SELECTION_CODE.equals(tool.code()))
                 .singleElement().satisfies(tool -> assertThat(tool.description())
                         .contains("It never saves, publishes or approves", "real operation proposal"));

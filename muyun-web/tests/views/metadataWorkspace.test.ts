@@ -11,6 +11,7 @@ import {
   type HttpRequestOptions,
 } from '@/web-core';
 import { createMetadataWorkspace, type MetadataWorkspace } from '@/views/metadataWorkspace';
+import { createPageCompositionWorkspace } from '@/views/pageCompositionWorkspace';
 import { presentPlatformMessage, handlePlatformActionSuccess } from '@muyun/platform-components';
 import { confirmAction } from '@muyun/vue-ui-antdv';
 
@@ -21,7 +22,7 @@ vi.mock('@muyun/platform-components', async () => ({
   presentPlatformMessage: vi.fn(),
 }));
 vi.mock('@muyun/vue-ui-antdv', () => ({ confirmAction: vi.fn() }));
-const workspaces: MetadataWorkspace[] = [];
+const workspaces: Pick<MetadataWorkspace, 'dispose'>[] = [];
 afterEach(() => {
   workspaces.splice(0).forEach((workspace) => workspace.dispose());
 });
@@ -82,14 +83,11 @@ function fixture(
     throw new Error(`Unexpected ${path}`);
   });
   const openEditor = vi.fn((alias: string) => workspace.showEditor(workspace.session(alias)));
-  const openPageEditor = vi.fn();
   const workspace = createMetadataWorkspace(
     { request } as HttpClient,
     () => identity,
     () => true,
     openEditor,
-    undefined,
-    openPageEditor,
   );
   workspaces.push(workspace);
   const registry = createAssistantSurfaceRegistry(() => identity, workspace.current);
@@ -123,7 +121,6 @@ function fixture(
     workspace,
     request,
     openEditor,
-    openPageEditor,
     invoke,
     select,
     add,
@@ -215,10 +212,24 @@ it('updates generated names when a human selects record-name semantics and prese
   expect(view.fieldDraft.value).toMatchObject({ fieldName: 'customName', columnName: 'custom_column' });
 });
 
+function pageEditorFixture() {
+  const openPageEditor = vi.fn();
+  const pageRequest = vi.fn();
+  const pages = createPageCompositionWorkspace(
+    { request: pageRequest },
+    () => 'operator',
+    () => true,
+    openPageEditor,
+  );
+  workspaces.push(pages);
+  return { ...fixture(() => pages.capabilities(async () => {})), openPageEditor, pageRequest };
+}
+
 it('opens page composition without selecting or loading metadata and preserves existing metadata drafts', async () => {
-  const f = fixture();
+  const f = pageEditorFixture();
   await f.invoke('configuration.open-page-editor', { moduleAlias: 'demo.order' });
-  expect(f.openPageEditor).toHaveBeenCalledExactlyOnceWith('demo.order', undefined);
+  expect(f.openPageEditor).toHaveBeenCalledExactlyOnceWith('demo.order');
+  expect(f.pageRequest).not.toHaveBeenCalled();
   expect(f.request).not.toHaveBeenCalled();
   expect(f.workspace.editor()).toBeUndefined();
   await f.select();
@@ -226,7 +237,7 @@ it('opens page composition without selecting or loading metadata and preserves e
   const selected = f.workspace.session('demo.order');
   f.request.mockClear();
   await f.invoke('configuration.open-page-editor', { moduleAlias: 'demo.customer' });
-  expect(f.openPageEditor).toHaveBeenLastCalledWith('demo.customer', undefined);
+  expect(f.openPageEditor).toHaveBeenLastCalledWith('demo.customer');
   expect(f.workspace.editor()?.moduleAlias).toBe('demo.order');
   expect(selected.view.fieldDraft.value.title).toBe('备注');
   expect(f.request).not.toHaveBeenCalled();
@@ -235,9 +246,10 @@ it('opens page composition without selecting or loading metadata and preserves e
 it.each([{}, { moduleAlias: '../outside' }, { moduleAlias: 'demo.order', url: '/outside' }])(
   'rejects invalid page editor destinations before navigation: %j',
   async (input) => {
-    const f = fixture();
+    const f = pageEditorFixture();
     await expect(f.invoke('configuration.open-page-editor', input)).rejects.toThrow();
     expect(f.openPageEditor).not.toHaveBeenCalled();
+    expect(f.pageRequest).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
   },
 );

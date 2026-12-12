@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.platform.web;
 import net.ximatai.muyun.spring.common.exception.DeclarationStateException;
 import net.ximatai.muyun.spring.common.exception.DeclarationValidationException;
 import net.ximatai.muyun.spring.common.i18n.DiagnosticText;
+import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.platform.module.StaticModuleReadProjectionDefinition;
 
 import net.ximatai.muyun.spring.platform.application.PlatformStaticApplication;
@@ -114,7 +115,11 @@ public class StaticModuleDefinitionScanner {
                 });
                 merged.put(code, Map.copyOf(byAnchor));
             });
-            definitions.put(alias, definition.toBuilder().actionInvocations(merged).build());
+            var builder = definition.toBuilder().actionInvocations(merged);
+            if ((module != null || projection != null) && CrudWeb.class.isAssignableFrom(beanClass)) {
+                builder.standardRecordSave(usesStandardRecordSave(beanClass));
+            }
+            definitions.put(alias, builder.build());
         }
         validateUiCompilation(definitions.values());
         return List.copyOf(definitions.values());
@@ -131,6 +136,18 @@ public class StaticModuleDefinitionScanner {
                 ModuleUiDescriptorCompiler.compileModule(definition);
             }
         }
+    }
+
+    /** Compile once. An overridden mutation may not participate in the request-receipt transaction. */
+    static boolean usesStandardRecordSave(Class<?> controller) {
+        return inheritsCrudEndpoint(controller, "insert", EntityContract.class)
+                && inheritsCrudEndpoint(controller, "update", String.class, EntityContract.class)
+                && inheritsCrudEndpoint(controller, "saveReceipt", String.class);
+    }
+
+    private static boolean inheritsCrudEndpoint(Class<?> controller, String name, Class<?>... parameters) {
+        Method method = ReflectionUtils.findMethod(controller, name, parameters);
+        return method != null && method.getDeclaringClass() == CrudWeb.class;
     }
 
     private void validateActionEndpointOrigins() {

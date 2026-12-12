@@ -110,6 +110,7 @@ export function createMetadataGovernanceAssistantSurface(
               ? [
                   {
                     effect: 'configuration-draft' as const,
+                    editorIntent: 'discard' as const,
                     descriptor: {
                       code: 'configuration.discard-metadata-draft',
                       description:

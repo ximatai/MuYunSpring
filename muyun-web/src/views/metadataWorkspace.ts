@@ -1,3 +1,4 @@
+import { moduleTargetInput } from '../platform-admin-runtime/moduleTargetInput';
 import { codeOperationErrorMessage } from '@muyun/web-core';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
 import { waitForConfigurationEditor } from './configurationEditorNavigation';
@@ -22,9 +23,9 @@ export function createMetadataWorkspace(
   enabled: () => boolean,
   openEditor?: (moduleAlias: string, moduleTitle?: string) => void,
   onFocus?: () => void,
-  openPageEditor?: (moduleAlias: string, moduleTitle?: string) => void,
   language: LanguageContext = platformLanguageContext,
 ) {
+  const targetInput = moduleTargetInput(language, true);
   let scope = identity();
   const sessions = new Map<string, MetadataEditorSession>();
   const committedRevisions = shallowReactive(new Map<string, number>());
@@ -85,9 +86,22 @@ export function createMetadataWorkspace(
       createMetadataGovernanceAssistantSurface(active.value.adapter, createAssistantTurnRequester(http))
     );
   }
+  function revision() {
+    resetScope();
+    return JSON.stringify([
+      scope,
+      active.value?.moduleAlias,
+      active.value?.contextRevision.value,
+      active.value?.loading.value,
+      active.value?.saving.value,
+      visible.value?.moduleAlias,
+    ]);
+  }
+
   return {
     session,
     focus,
+    resetScope,
     committedRevision: (moduleAlias: string) => committedRevisions.get(moduleAlias) ?? 0,
     showEditor(value: MetadataEditorSession) {
       resetScope();
@@ -105,6 +119,7 @@ export function createMetadataWorkspace(
         openingCapability: openEditor ? 'configuration.open-metadata-editor' : undefined,
         moduleAlias: value.moduleAlias,
         title: value.title.value,
+        moduleTitle: value.title.value,
         hasUnsavedChanges: value.dirty.value,
         visible: visible.value === value,
         open: openEditor
@@ -117,17 +132,10 @@ export function createMetadataWorkspace(
       };
     },
     clearFocus,
+    revision,
     current() {
-      resetScope();
       return {
-        revision: JSON.stringify([
-          scope,
-          active.value?.moduleAlias,
-          active.value?.contextRevision.value,
-          active.value?.loading.value,
-          active.value?.saving.value,
-          visible.value?.moduleAlias,
-        ]),
+        revision: revision(),
         facts: {
           metadataConfiguration: active.value
             ? {
@@ -208,101 +216,17 @@ export function createMetadataWorkspace(
               },
             ]
           : []),
-        ...(openPageEditor && settleNavigation
-          ? [
-              {
-                effect: 'page' as const,
-                descriptor: {
-                  code: 'configuration.open-page-editor',
-                  description:
-                    'Open the standard page composition editor to adjust forms, lists and detail layouts for an existing module. Use moduleAlias from the current page or discovered modules. No metadata selection is required. Does not change metadata or publish.',
-                  inputSchema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['moduleAlias'],
-                    properties: { moduleAlias: { type: 'string', maxLength: 128 } },
-                  },
-                },
-                parseInput(input: unknown) {
-                  if (!input || typeof input !== 'object' || Array.isArray(input))
-                    throw new AssistantCapabilityUsageError(
-                      codeOperationErrorMessage(
-                        language,
-                        'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                        '请提供真实模块标识',
-                      ),
-                    );
-                  const value = input as Record<string, unknown>;
-                  if (
-                    Object.keys(value).some((key) => key !== 'moduleAlias') ||
-                    typeof value.moduleAlias !== 'string' ||
-                    value.moduleAlias.length > 128 ||
-                    !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(value.moduleAlias)
-                  )
-                    throw new AssistantCapabilityUsageError(
-                      codeOperationErrorMessage(
-                        language,
-                        'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                        '请提供真实模块标识',
-                      ),
-                    );
-                  return { moduleAlias: value.moduleAlias };
-                },
-                async execute(input: unknown, context: Parameters<AssistantCapability['execute']>[1]) {
-                  const { moduleAlias } = input as { moduleAlias: string };
-                  context.applyEffect(
-                    () =>
-                      openPageEditor(
-                        moduleAlias,
-                        selected?.moduleAlias === moduleAlias ? selected.title.value : undefined,
-                      ),
-                    () => settleNavigation(context.cancellationSignal ?? context.signal, true),
-                  );
-                  return { moduleAlias, opened: true, saved: false };
-                },
-              },
-            ]
-          : []),
         {
           effect: 'configuration-draft',
+          editorIntent: 'select-target',
           descriptor: {
             code: 'configuration.select-metadata-module',
             description:
               'Select an existing module metadata editor without opening a page. Use a discovered module alias. Keeps existing unsaved candidates; defaults to the existing selected relation or main relation. Do not pass relationId. After selection, use configuration.select-metadata-relation to choose a real existing node if needed. Reselecting the current target is a no-op; set refresh=true only to reread changed governance. This does not save, create a module or alter schema.',
-            inputSchema: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['moduleAlias'],
-              properties: {
-                moduleAlias: { type: 'string', maxLength: 128 },
-                refresh: { type: 'boolean' },
-              },
-            },
+            inputSchema: targetInput.schema,
           },
-          parseInput(input) {
-            if (!input || typeof input !== 'object' || Array.isArray(input))
-              throw new AssistantCapabilityUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.provide-a-module-alias',
-                  '请提供模块标识',
-                ),
-              );
-            const value = input as Record<string, unknown>;
-            if (
-              Object.keys(value).some((key) => !['moduleAlias', 'relationId', 'refresh'].includes(key)) ||
-              typeof value.moduleAlias !== 'string' ||
-              value.moduleAlias.length > 128 ||
-              !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(value.moduleAlias)
-            )
-              throw new AssistantCapabilityUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                  '请提供真实模块标识',
-                ),
-              );
-            if ('relationId' in value)
+          parseInput(input: unknown) {
+            if (input && typeof input === 'object' && 'relationId' in input)
               throw new AssistantCapabilityUsageError(
                 codeOperationErrorMessage(
                   language,
@@ -310,18 +234,7 @@ export function createMetadataWorkspace(
                   '选择模块时请省略 relationId；选定模块后通过 configuration.select-metadata-relation 选择实际存在的节点。',
                 ),
               );
-            if (value.refresh !== undefined && typeof value.refresh !== 'boolean')
-              throw new AssistantCapabilityUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.the-refresh-option-must-be-a-boolean',
-                  '刷新选项必须为布尔值',
-                ),
-              );
-            return {
-              moduleAlias: value.moduleAlias,
-              refresh: value.refresh === true,
-            };
+            return targetInput.parse(input);
           },
           async execute(input, context) {
             const value = input as { moduleAlias: string; refresh: boolean };

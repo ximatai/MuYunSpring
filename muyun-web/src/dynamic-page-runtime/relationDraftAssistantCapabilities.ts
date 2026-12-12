@@ -132,7 +132,7 @@ export function createRelationDraftAssistantCapabilities(
         descriptor: {
           code: 'relation.describe',
           description:
-            '分页读取当前可编辑聚合明细及稳定行标识；用 relationCode 和 nextOffset 继续读取。概要只消费已有引用名称投影，不额外查询；需要完整名称或 detailsOmitted 为 true 时，选行后用 relation.form.describe 读取详情。先选行或新增行，再使用 relation.form/reference 修改；只审阅或比较用主表 form.review-draft，明确要求保存时用 form.prepare-save，它已核对整单，无需再单独审阅。不能独立保存明细。',
+            '分页读取当前可编辑聚合明细及稳定行标识；用 relationCode 和 nextOffset 继续读取。概要只消费已有引用名称投影，不额外查询；需要完整名称或 detailsOmitted 为 true 时，选行后用 relation.form.describe 读取详情。先选行或新增行，再使用 relation.form/reference 修改。明细随主表一起保存。',
           inputSchema: {
             type: 'object',
             additionalProperties: false,

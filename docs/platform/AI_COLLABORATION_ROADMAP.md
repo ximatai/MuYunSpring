@@ -106,7 +106,7 @@ M2、M3 的变更可能要求重新核实 M4；它们不是永久单向流水线
 - **E6 入口与生效**：[共享菜单会话](../../muyun-web/src/platform-admin-runtime/module-menu/moduleMenuSession.ts)、[菜单会话契约测试](../../muyun-web/tests/platform-admin-runtime/module-menu/moduleMenuSession.test.ts)、[模块菜单入口](../../muyun-web/src/platform-admin-runtime/module-menu/ModuleMenuDrawer.vue)、[菜单组件测试](../../muyun-web/tests/platform-admin-runtime/module-menu/ModuleMenuDrawer.component.test.ts)、[运行态集成测试](../../muyun-platform/src/test/java/net/ximatai/muyun/spring/platform/runtime/PlatformDynamicRuntimeRefresherIT.java)、[权限专题](topics/identity-permission/OVERVIEW.md)。
 - **E7 业务组合**：[ConstructionFieldsIT](../../muyun-demo-web/src/test/java/net/ximatai/muyun/spring/demo/school/test/ConstructionFieldsIT.java)。含引用客户/商品、选择回填（含空值）、商品改价后保留历史成交价、明细计算、页面/菜单及租户标准 HTTP 保存、修改删行、重开和详情；配置 fixture 直接调用标准 Service，不能证明人工或模型从空白浏览器建设。
 - **E8 确认与结果**：[平台确认契约](../../muyun-web/src/web-core/operationConfirmation.ts)、[标准页面保存](../../muyun-web/src/dynamic-page-runtime/useModulePageSession.ts)、[回执事务测试](../../muyun-platform/src/test/java/net/ximatai/muyun/spring/platform/save/RecordSaveReceiptRepositoryIT.java)。
-- **E9 运行与恢复**：[助手运行器](../../muyun-web/src/web-core/assistantRuntime.ts)、[运行器测试](../../muyun-web/tests/web-core/assistantRuntime.test.ts)、[会话控制器](../../muyun-web/src/platform-workbench/useAssistantConversation.ts)、[历史恢复测试](../../muyun-web/tests/platform-workbench/useAssistantConversationArchive.test.ts)、[查询引用测试](../../muyun-web/tests/web-core/operationReceipt.test.ts)、[跨刷新面板测试](../../muyun-web/tests/platform-workbench/WorkbenchAssistantPanel.component.test.ts)。
+- **E9 运行与恢复**：[助手运行器](../../muyun-web/src/web-core/assistantRuntime.ts)、[决策预算与停止条件](../../muyun-web/src/web-core/assistantDecisionPolicy.ts)、[浏览器执行环境](../../muyun-web/src/web-core/assistantSurface.ts)、[运行器测试](../../muyun-web/tests/web-core/assistantRuntime.test.ts)、[会话控制器](../../muyun-web/src/platform-workbench/useAssistantConversation.ts)、[历史恢复测试](../../muyun-web/tests/platform-workbench/useAssistantConversationArchive.test.ts)、[查询引用测试](../../muyun-web/tests/web-core/operationReceipt.test.ts)、[跨刷新面板测试](../../muyun-web/tests/platform-workbench/WorkbenchAssistantPanel.component.test.ts)。
 - **E10 页面交互**：[页面浏览器测试](../../muyun-web/tests/views/PageCompositionWorkspace.browser.test.ts)、[标准页面组件测试](../../muyun-web/tests/dynamic-page-runtime/DynamicModuleHost.component.test.ts)。组件及使用 HTTP fixture 的浏览器测试不能替代全栈、真实模型交付演练。
 
 ## 分支链路与处理顺序
@@ -120,7 +120,7 @@ M2、M3 的变更可能要求重新核实 M4；它们不是永久单向流水线
 | 主实体建立、字段到页面与入口的衔接 | 当前处理，P3 | 直接决定人工主干是否完整；缺失状态和进入下一治理区的方式必须明确 |
 | 字段精度、价格快照及保存计算 | 当前核实并修复阻断，P3 | 金额字段存在或公式存在不证明业务正确；须证明成交价是订单事实、改价不回写历史。使用现有引用回填/保存规则，不预建定价引擎 |
 | 配置提交、激活、页面发布与刷新失败 | 当前处理，P1–P3 | 建立逐操作结果核实矩阵；已提交与刷新失败分开。缺少精确核实的入口保持未知，不新增盲重试 |
-| Schema 与 parseInput 不一致 | 当前处理主干能力，A1 | 现有描述与解析并非全部同源。复用领域校验和事实，补主干参数契约测试；不为此先建通用 Schema 框架 |
+| Schema 与 parseInput 不一致 | 当前处理主干能力，A1 | 配置编辑器选择模块已共享参数描述和解析，其他入口继续按领域对齐。配置协作按编辑意图与效果过滤，领域指引按场景和能力声明选择 |
 | 写入结果跨刷新核实 | 已部分落地，P3/A2 | 标准记录、直接子表与标准页面发布已保留最小操作引用和原作用域，恢复后重新授权并只读核实；字段/规则等其他入口仍保持原操作未知。不恢复执行参数或授权，不升级为后台任务 |
 | 导航区新建/编辑协作 | 保留并回归，A1 | 当前应用与模块创建会使用导航表单；已有互斥与归属保护必须保持。导航表单的助手直接保存扩展延期 |
 | 远端字典、额外引用选择方式 | 字典共享候选已落地，额外引用方式条件处理 | 标准主表单与导航编辑器共享远端字典候选及加载状态，刷新或失败撤下旧候选；额外引用方式仍按主干场景触发，不维护助手专用缓存 |
@@ -163,7 +163,7 @@ M2、M3 的变更可能要求重新核实 M4；它们不是永久单向流水线
 按三个完整能力单元推进，保留平台治理、助手接入、真实演练的依赖顺序：
 
 1. **平台共享保存与可信读回，已补齐实现并维护回归。** 已接入回执的标准主记录页面，人工与助手使用同一保存执行、请求身份、未决保护与详情读回。响应丢失后只核实原请求，恢复只保留查询引用；提交已确认但详情失败时不将草稿或旧计算值升级为正式详情。静态/动态组件契约覆盖两种入口、新增及修改、聚合草稿、跨入口核实、未匹配回执、详情失败、存储失败和身份隔离。服务端请求身份与事务回执沿用既有数据库/HTTP 契约；切换子资源的树页面与未接入回执的自定义保存入口仍不在该保证内。完整真实用户失败恢复尚待验收。
-2. **助手完整目标与有界事实连续性，确认目标绑定已修正。** 确认续接已绑定产生本次确认的用户目标，并有界携带确认准备后的用户补充与纠正；审阅期间的局部金额追问不再替代原目标，后续暂缓与取消仍优先。确认后的用户补充在容量内完整保留，并随后续确认和失败续办传递；超量则保留已完成结果、停止自动续办，不裁剪后继续原目标。组件契约证明目标和纠正进入续接请求，不证明真实模型必然完整执行。继续验证多对象、多次确认、改口和人工修改后的剩余目标，按真实失败决定是否还需小型、有界的请求状态。标准编辑会话已补齐人工与助手共享的引用展示事实有效期，普通无关字段修改保留已核实名称；运行器投影实际决策边界及同批未执行能力，避免把未执行调用解释为回执。可编辑明细概要同时提供编辑器认可的行操作键，引用选择结果提供标准草稿实际接受的受保护回填快照；不另建行目录或来源事实缓存。上述能力维护契约与组件回归，冻结真实模型样本已核实引用名称、试改放弃及正式结果；稳定无需催办与整体效率改善门槛仍未通过。同作用域工具定义选择已与业务观察的保留窗口分开，在原总容量内优先保留；每轮仍重建允许定义，当前对话有界复用跨用户轮次的名称选择，人工修改后重建实时定义，身份、范围、页面实例及代次变化或对话恢复清理选择；业务读取和调用回放不跨轮次复用，重复审阅与实际效率继续验收；不预建任务执行引擎或固定业务清单，不扩大预算换取通过。
+2. **助手完整目标与有界事实连续性，确认目标绑定已修正。** 确认续接已绑定产生本次确认的用户目标，并有界携带确认准备后的用户补充与纠正；审阅期间的局部金额追问不再替代原目标，后续暂缓与取消仍优先。确认后的用户补充在容量内完整保留，并随后续确认和失败续办传递；超量则保留已完成结果、停止自动续办，不裁剪后继续原目标。组件契约证明目标和纠正进入续接请求，不证明真实模型必然完整执行。继续验证多对象、多次确认、改口和人工修改后的剩余目标，按真实失败决定是否还需小型、有界的请求状态。标准编辑会话已补齐人工与助手共享的引用展示事实有效期，普通无关字段修改保留已核实名称；运行器投影实际决策边界及同批未执行能力，避免把未执行调用解释为回执。可编辑明细概要同时提供编辑器认可的行操作键，引用选择结果提供标准草稿实际接受的受保护回填快照；不另建行目录或来源事实缓存。上述能力维护契约与组件回归，冻结真实模型样本已核实引用名称、试改放弃及正式结果；稳定无需催办与整体效率改善门槛仍未通过。同作用域工具定义选择已与业务观察的保留窗口分开，在原总容量内优先保留；每轮仍重建允许定义，当前对话有界复用跨用户轮次的名称选择，人工修改后重建实时定义，同一身份及执行范围内换页时按目标目录重新过滤名称。身份、执行范围变化或对话恢复清理名称选择。业务读取和调用回放不跨轮次复用，重复审阅与实际效率继续验收；不预建任务执行引擎或固定业务清单，不扩大预算换取通过。
 3. **冻结基线的普通用户验收与效率比较。** 至少覆盖三种自主交流思路：一次交付多对象目标、逐步补充并人工接手、只比较或暂缓后改变意图。独立用户只接收业务背景、身份权限及操作边界。每轮同时核对目标完成、草稿与正式值、保存后刷新或新会话查回，并访谈困惑与监督负担；同一问题的重试仍属于原轮。失败恢复的确定性契约与真实模型顺畅完成分别记录。
 
 平台单元以真实数据库/HTTP 的请求身份、事务回执和授权契约，以及组件对人工/助手入口的结果状态验证收口。助手单元以确认前后目标保留、无重复保存、旧确认失效、取消与范围变化阻断续接的契约收口。组件或浏览器 fixture 通过不提升为真实模型与普通用户通过。

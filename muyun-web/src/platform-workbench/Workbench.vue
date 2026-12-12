@@ -31,6 +31,8 @@ import type {
 import type { UiDropdownItem, UiTabItem } from '@muyun/vue-ui-antdv';
 import {
   createAssistantSurfaceRegistry,
+  currentAssistantToken,
+  mergeWorkspaceFacts,
   provideAssistantSurfaceHost,
   type AssistantTurnRequester,
   type AssistantWorkspaceContribution,
@@ -338,57 +340,32 @@ const constructionPlan = props.constructionPlanClient
 watch(assistantIdentity, () => constructionPlan?.current(), { flush: 'sync' });
 const configurationCollaboration = createConfigurationCollaboration(language);
 const configurationEditor = computed(() => props.assistantWorkspaceContribution?.editor?.());
+const assistantMenu = computed(() => {
+  const catalog = workbenchAssistantMenuCatalog(props.startup?.menus ?? [], language);
+  return { catalog, revision: JSON.stringify(catalog) };
+});
 const assistantSurfaceRegistry = createAssistantSurfaceRegistry(
   assistantIdentity,
-  () => {
-    const plan = constructionPlan?.current();
-    const planFacts = constructionPlan?.facts();
-    const contribution = props.assistantWorkspaceContribution?.current();
-    const menuCatalog = workbenchAssistantMenuCatalog(props.startup?.menus ?? [], language);
-    return {
-      revision: JSON.stringify([
-        plan?.generation,
-        contribution?.revision,
+  {
+    revision() {
+      const contribution = props.assistantWorkspaceContribution;
+      return JSON.stringify([
+        constructionPlan?.current().generation,
+        contribution?.revision?.() ?? contribution?.current().revision,
         configurationCollaboration.revision.value,
-        menuCatalog,
-      ]),
-      facts: {
-        ...(contribution?.facts ?? {}),
-        menuCatalog,
-        configurationTask: configurationCollaboration.task.value,
-        configurationBoundary: configurationCollaboration.boundary(configurationEditor.value),
-        configurationEditor: configurationEditor.value
-          ? {
-              kind: configurationEditor.value.kind,
-              openingCapability: configurationEditor.value.openingCapability,
-              moduleAlias: configurationEditor.value.moduleAlias,
-              title: configurationEditor.value.title,
-              hasUnsavedChanges: configurationEditor.value.hasUnsavedChanges,
-              visible: configurationEditor.value.visible,
-            }
-          : undefined,
-        ...(plan
-          ? {
-              constructionPlan: {
-                generation: plan.generation,
-                planId: plan.planId,
-                revision: plan.saved?.revision ?? 0,
-                goal: plan.candidate?.goal,
-                title: plan.candidate?.title,
-                constructionStatus: plan.saved?.constructionStatus ?? 'NOT_STARTED',
-                configurationSource: 'CURRENT_GOVERNANCE',
-                historicalDesign: plan.saved?.constructionStatus === 'DELIVERED',
-                persistence: planFacts?.persistence,
-                dirty: planFacts?.dirty,
-                manualEditing: planFacts?.manualEditing,
-                reviewRequired: planFacts?.reviewRequired,
-                confirmationResultUnknown: planFacts?.confirmationResultUnknown,
-                detailsCapability: 'construction.describe',
-              },
-            }
-          : {}),
-      },
-    };
+        assistantMenu.value.revision,
+      ]);
+    },
+    facts() {
+      return mergeWorkspaceFacts(
+        props.assistantWorkspaceContribution?.current().facts ?? {},
+        {
+          menuCatalog: structuredClone(assistantMenu.value.catalog),
+          constructionPlan: constructionPlan?.workspaceSummary(),
+        },
+        configurationCollaboration.describe(configurationEditor.value),
+      );
+    },
   },
   language,
 );
@@ -418,7 +395,7 @@ async function settleAssistantNavigation(signal?: AbortSignal, requireFormal = f
     throw new Error('Assistant target page changed before it became ready');
   }
   if (!requireFormal && activePageDescriptor.value?.hostType !== 'module-page-host') {
-    return assistantSurfaceRegistry.snapshot()?.token;
+    return currentAssistantToken(assistantSurfaceRegistry);
   }
   const pageInstanceKey = expectedPageInstanceKey;
   const controller = new AbortController();
@@ -450,18 +427,7 @@ async function settleAssistantNavigation(signal?: AbortSignal, requireFormal = f
 }
 function workbenchAssistantCapabilities() {
   const configuration = props.assistantWorkspaceContribution?.capabilities(settleAssistantNavigation) ?? [];
-  const editor = configurationEditor.value;
-  const shared = configurationCollaboration.filter(configuration, editor?.visible);
-  const openingCode =
-    configurationCollaboration.boundary(editor).state === 'OPEN_SELECTED_EDITOR_REQUIRED'
-      ? editor?.openingCapability
-      : undefined;
-  const opening = shared.find(
-    (capability) => capability.effect === 'page' && capability.descriptor.code === openingCode,
-  );
   return [
-    // The selected editor's required opening precedes generic navigation within the same core budget.
-    ...(opening ? [{ ...opening, schemaDiscovery: 'eager' as const }] : []),
     ...createWorkbenchAssistantCapabilities(
       () => props.startup?.menus ?? [],
       (menu) => {
@@ -477,8 +443,7 @@ function workbenchAssistantCapabilities() {
       language,
     ),
     ...(constructionPlan?.capabilities() ?? []),
-    ...shared.filter((capability) => capability !== opening),
-    ...(configuration.length ? configurationCollaboration.capabilities() : []),
+    ...configurationCollaboration.project(configuration, configurationEditor.value),
   ];
 }
 provideAssistantSurfaceHost({

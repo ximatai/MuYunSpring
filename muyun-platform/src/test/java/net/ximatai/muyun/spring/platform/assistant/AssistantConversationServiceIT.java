@@ -234,6 +234,12 @@ class AssistantConversationServiceIT extends PlatformPostgresIntegrationTest {
         });
     }
     @SpringBootConfiguration
+    @org.springframework.context.annotation.Import({
+        net.ximatai.muyun.spring.platform.save.OperationReceiptReferences.class,
+        net.ximatai.muyun.spring.platform.save.RecordSaveReference.class,
+        net.ximatai.muyun.spring.platform.metadata.ChildMetadataReference.class,
+        net.ximatai.muyun.spring.platform.ui.PagePublicationReference.class
+    })
     @EnableAutoConfiguration
     @EnableMuYunRepositories(basePackageClasses = AssistantConversationDao.class)
     static class Application {
@@ -241,6 +247,9 @@ class AssistantConversationServiceIT extends PlatformPostgresIntegrationTest {
             return DataSourceBuilder.create().url(postgres.getJdbcUrl()).username(postgres.getUsername())
                     .password(postgres.getPassword()).driverClassName(postgres.getDriverClassName()).build();
         }
-        @Bean AssistantConversationService conversations(AssistantConversationDao dao) { return new AssistantConversationService(dao); }
+        @Bean AssistantConversationService conversations(AssistantConversationDao dao,
+                net.ximatai.muyun.spring.platform.save.OperationReceiptReferences receipts) {
+            return new AssistantConversationService(dao, receipts);
+        }
     }
 }

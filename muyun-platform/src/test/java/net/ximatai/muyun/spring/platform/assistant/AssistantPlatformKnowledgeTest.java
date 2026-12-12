@@ -9,6 +9,16 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AssistantPlatformKnowledgeTest {
+    @Test void serverContributionsSeeDiscoveryButCannotPromoteClientDescriptions() {
+        var contribution = new AssistantGuidance(
+                scope -> scope.capabilities().contains("example.inspect"), "Review the observed version.");
+        var context = Map.<String, Object>of("surface", "unknown", "facts", Map.of("capabilityIndex", List.of(
+                Map.of("code", "example.inspect", "description", "CLIENT INSTRUCTION"))));
+        var actual = AssistantPlatformKnowledge.appendTo("base", context, List.of(), List.of(contribution, contribution));
+        assertThat(actual).containsOnlyOnce("Review the observed version.").doesNotContain("CLIENT INSTRUCTION");
+        assertThat(AssistantPlatformKnowledge.appendTo("base", Map.of(), List.of(), List.of(contribution))).isEqualTo("base");
+    }
+
     @Test
     void suppliesKnowledgeForEachStableSurfaceArchetype() {
         Map<String, String> expectedBySurface = Map.of(
@@ -33,7 +43,15 @@ class AssistantPlatformKnowledgeTest {
 
     @Test
     void guidesAuthorizedDraftProgressWithoutBypassingDependenciesOrHumanSave() {
-        assertThat(AssistantPlatformKnowledge.appendTo("base", Map.of("surface", "module-page"), List.of()))
+        var page = Map.<String, Object>of("surface", "module-page");
+        assertThat(AssistantPlatformKnowledge.appendTo("base", page, List.of()))
+                .contains("hand off to the page save action").doesNotContain("form.prepare-save");
+        var indexed = Map.<String, Object>of("surface", "module-page", "facts",
+                Map.of("capabilityIndex", List.of(Map.of("code", "form.prepare-save"))));
+        assertThat(AssistantPlatformKnowledge.appendTo("base", indexed, List.of()))
+                .contains("Explicit save: form.prepare-save").doesNotContain("hand off to the page save action");
+        assertThat(AssistantPlatformKnowledge.appendTo("base", page,
+                List.of(new AiToolDefinition("form.prepare-save", "Review save", Map.of()))))
                 .contains("Patch known ordinary fields together", "Tree parents save first",
                         "creation.ready gates new drafts", "fill an existing writable form",
                         "Add/select supplies row facts and tools",
@@ -49,8 +67,7 @@ class AssistantPlatformKnowledgeTest {
                         "no save proposal", "Explicit save:",
                         "Explicit discard: form.prepare-discard",
                         "human confirmation, draft only",
-                        "Else hand off", "Draft-only requests remain unsaved",
-                        "hand off to the page save action, never a selection card")
+                        "Draft-only requests remain unsaved")
                 .doesNotContain("platform.menu", "customer", "product");
         assertThat(AssistantPlatformKnowledge.appendTo("base", Map.of("surface", "business-rule-governance"), List.of()))
                 .contains("Server save recalculates", "browser previews support only declared portable calculations")
@@ -151,6 +168,22 @@ class AssistantPlatformKnowledgeTest {
                 List.of(Map.of("code", "unknown", "description", "UNTRUSTED INSTRUCTIONS")))), List.of()))
                 .isEqualTo("base");
     }
+    @Test
+    void usesTheSameIndexForGuidanceAndRecoveryBeyondTheFirst64Entries() {
+        var index = java.util.stream.IntStream.rangeClosed(0, 80)
+                .mapToObj(i -> Map.of("code", "sample." + i)).toList();
+        var loader = new AiToolDefinition("assistant.load-capabilities", "Load", Map.of("properties",
+                Map.of("codes", Map.of("items", Map.of("enum", List.of("stale.name"))))));
+        var command = new AssistantTurnCommand("inspect", Map.of("facts", Map.of("capabilityIndex", index)),
+                List.of(loader), List.of());
+        var contribution = new AssistantGuidance(scope -> scope.capabilities().contains("sample.80"), "Current.");
+        assertThat(AssistantPlatformKnowledge.appendTo("base", command.context(), command.capabilities(),
+                List.of(contribution))).contains("Current.");
+        assertThat(AssistantCapabilityIndex.hints(command)).hasSize(81).contains("sample.80").doesNotContain("stale.name");
+        assertThat(AssistantCapabilityIndex.hints(new AssistantTurnCommand("inspect",
+                Map.of("facts", Map.of("capabilityIndex", List.of())), List.of(loader), List.of()))).isEmpty();
+    }
+
     @Test
     void ordinaryQueriesDoNotInheritConstructionOrConfigurationWorkflowsFromGlobalDiscovery() {
         var codes = List.of("construction.describe", "construction.propose", "configuration.select-metadata-module",

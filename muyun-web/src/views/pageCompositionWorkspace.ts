@@ -1,12 +1,12 @@
-import { codeOperationErrorMessage } from '@muyun/web-core';
+import { moduleTargetInput } from '../platform-admin-runtime/moduleTargetInput';
 import { platformLanguageContext, type LanguageContext } from '@muyun/web-core';
 import { waitForConfigurationEditor } from './configurationEditorNavigation';
 import { inject, provide, shallowRef, type InjectionKey } from 'vue';
 import {
-  OperationUsageError,
   createAssistantTurnRequester,
   type AssistantCapability,
   type AssistantConfigurationEditor,
+  type AssistantWorkspaceContribution,
   type HttpClient,
 } from '@muyun/web-core';
 import { createPageCompositionSession, type PageCompositionSession } from './pageCompositionSession';
@@ -21,6 +21,7 @@ export function createPageCompositionWorkspace(
   onFocus?: () => void,
   language: LanguageContext = platformLanguageContext,
 ) {
+  const targetInput = moduleTargetInput(language);
   let owner = identity();
   const sessions = new Map<string, PageCompositionSession>();
   const active = shallowRef<PageCompositionSession>();
@@ -74,9 +75,20 @@ export function createPageCompositionWorkspace(
       createPageCompositionAssistantSurface(active.value.adapter, createAssistantTurnRequester(http))
     );
   }
+  function revision() {
+    resetScope();
+    return JSON.stringify([
+      owner,
+      active.value?.moduleAlias,
+      active.value?.contextRevision.value,
+      visible.value?.moduleAlias,
+    ]);
+  }
+
   return {
     session,
     focus,
+    resetScope,
     clearFocus,
     dispose,
     showEditor(value: PageCompositionSession) {
@@ -105,69 +117,30 @@ export function createPageCompositionWorkspace(
           : undefined,
       };
     },
+    revision,
     current() {
-      resetScope();
       return {
-        revision: JSON.stringify([
-          owner,
-          active.value?.moduleAlias,
-          active.value?.contextRevision.value,
-          visible.value?.moduleAlias,
-        ]),
+        revision: revision(),
         facts: { pageConfiguration: surface()?.describe() },
       };
     },
-    capabilities(): AssistantCapability[] {
+    capabilities(
+      settleNavigation?: Parameters<AssistantWorkspaceContribution['capabilities']>[0],
+    ): AssistantCapability[] {
       resetScope();
       if (!enabled()) return [];
       return [
         {
           effect: 'configuration-draft',
+          editorIntent: 'select-target',
           descriptor: {
             code: 'configuration.select-page-module',
             description:
               'Select an existing module’s shared page candidate without opening its editor. Read the current page description, revise and preview it, then request publication confirmation. Existing unsaved changes are retained. No construction plan is required.',
-            inputSchema: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['moduleAlias'],
-              properties: {
-                moduleAlias: {
-                  type: 'string',
-                  maxLength: 128,
-                  description: 'Exact existing module alias from observed facts. Do not guess an alias.',
-                },
-              },
-            },
+            inputSchema: targetInput.schema,
           },
           parseInput(input: unknown) {
-            if (
-              !input ||
-              typeof input !== 'object' ||
-              Array.isArray(input) ||
-              Object.keys(input).some((key) => key !== 'moduleAlias')
-            )
-              throw new OperationUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                  '请提供真实模块标识',
-                ),
-              );
-            const alias = (input as { moduleAlias?: unknown }).moduleAlias;
-            if (
-              typeof alias !== 'string' ||
-              alias.length > 128 ||
-              !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(alias)
-            )
-              throw new OperationUsageError(
-                codeOperationErrorMessage(
-                  language,
-                  'platform.screen.metadataWorkspace.provide-a-real-module-alias',
-                  '请提供真实模块标识',
-                ),
-              );
-            return alias;
+            return targetInput.parse(input).moduleAlias;
           },
           async execute(alias: string, context) {
             const retained = sessions.has(alias);
@@ -182,6 +155,27 @@ export function createPageCompositionWorkspace(
             return value.adapter.describe();
           },
         } satisfies AssistantCapability<string>,
+        ...(openEditor && settleNavigation
+          ? [
+              {
+                effect: 'page',
+                descriptor: {
+                  code: 'configuration.open-page-editor',
+                  description:
+                    'Open the standard page composition editor to adjust forms, lists and detail layouts for an existing module. Use moduleAlias from the current page or discovered modules. No metadata selection is required. Does not change metadata or publish.',
+                  inputSchema: targetInput.schema,
+                },
+                parseInput: (input: unknown) => targetInput.parse(input).moduleAlias,
+                async execute(moduleAlias, context) {
+                  context.applyEffect(
+                    () => openEditor(moduleAlias),
+                    () => settleNavigation(context.cancellationSignal ?? context.signal, true),
+                  );
+                  return { moduleAlias, opened: true, saved: false };
+                },
+              } satisfies AssistantCapability<string>,
+            ]
+          : []),
         ...(surface()?.capabilities() ?? []),
       ];
     },

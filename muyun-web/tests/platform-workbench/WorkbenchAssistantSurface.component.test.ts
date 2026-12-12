@@ -37,12 +37,27 @@ it('refreshes bounded visible menu facts and invalidates earlier workspace token
     tabs: [{ key: 'page', instanceKey: 'page-instance', title: 'Page' }],
     activeTabKey: 'page',
   };
+  let revision = 'v1';
+  const facts: Record<string, unknown> = {};
+  const current = vi.fn(() => ({ revision, facts }));
+  const assistantWorkspaceContribution = { current, revision: () => revision, capabilities: () => [] };
   const wrapper = mount(Workbench, {
-    props: { startup, assistantAvailable: true, assistantRequestTurn: vi.fn() },
+    props: {
+      startup,
+      assistantWorkspaceContribution,
+      assistantAvailable: true,
+      assistantRequestTurn: vi.fn(),
+    },
     slots: { default: () => h(Probe) },
   });
   await nextTick();
   const before = host!.registry.snapshot()!;
+  current.mockClear();
+  expect(host!.registry.currentToken!()).toEqual(before.token);
+  revision = 'v2';
+  expect(host!.registry.currentToken!()).not.toEqual(before.token);
+  expect(current).not.toHaveBeenCalled();
+  revision = 'v1';
   expect(before.context.facts.workspace).toMatchObject({
     menuCatalog: {
       items: [{ menuId: 'records', title: '业务记录', schemeId: 'ordinary' }],
@@ -66,6 +81,17 @@ it('refreshes bounded visible menu facts and invalidates earlier workspace token
     ),
   ).rejects.toThrow('Visible menu is unavailable');
   expect(wrapper.emitted('selectMenu')).toBeUndefined();
+  for (const key of [
+    'menuCatalog',
+    'configurationTask',
+    'configurationEditor',
+    'configurationBoundary',
+    'constructionPlan',
+  ]) {
+    facts[key] = 'collision';
+    expect(() => host!.registry.snapshot()).toThrow('Duplicate workspace fact: ' + key);
+    delete facts[key];
+  }
   wrapper.unmount();
 });
 
@@ -252,7 +278,7 @@ it('allows requirements planning and authorized navigation without a selected mo
   expect(before.context.facts.workspace).toMatchObject({
     configurationBoundary: {
       state: 'SELECT_CONFIGURATION_TARGET_REQUIRED',
-      appliesTo: 'selected-module-metadata-page-and-rule-candidates',
+      appliesTo: 'shared-configuration-candidates',
       draftEditingAvailable: false,
     },
   });

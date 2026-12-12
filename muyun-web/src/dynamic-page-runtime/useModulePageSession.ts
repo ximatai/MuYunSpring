@@ -21,7 +21,7 @@ import type {
   OperationReceiptReference,
   OperationPresentation,
 } from '@muyun/web-contracts';
-import type { AssistantOperationProposal } from '@muyun/web-core';
+import type { OperationProposal } from '@muyun/web-core';
 import { recordCreationReadiness } from './recordCreationReadiness';
 import {
   referenceDraftChanges,
@@ -93,7 +93,6 @@ import { FormulaRuntime } from '../formula/FormulaRuntime';
 import {
   createUuid,
   AppError,
-  AssistantOperationRejectedError,
   OperationUsageError,
   OperationRejectedError,
   createModuleContext,
@@ -1277,7 +1276,9 @@ export function useModulePageSession(
   const workspaceDraft = shallowRef<ModulePageWorkspaceDraft>();
   const workspaceDraftDirty = computed(() => workspaceDraft.value?.dirty() === true);
   function registerWorkspaceDraft(draft: ModulePageWorkspaceDraft | undefined) {
+    if (workspaceDraft.value === draft) return;
     workspaceDraft.value = draft;
+    assistantContextRevision.value += 1;
   }
   const sessionDirty = computed(
     () =>
@@ -4128,9 +4129,13 @@ export function useModulePageSession(
     };
   }
 
-  async function prepareRecordSave(presentValidation = true) {
+  async function prepareRecordSave(presentValidation = true, requestId?: string) {
     const draft = editingRecord.value;
-    if (!draft) return;
+    const extension = workspaceDraft.value;
+    const mode = editorMode.value;
+    const session = formSessionKey.value;
+    const scope = recordSaveScope.value;
+    if (!draft || mode === 'view' || (extension && !extension.ready())) return;
     if (
       incompleteAggregateChildRelations.value.size > 0 ||
       (editorMode.value === 'edit' &&
@@ -4163,6 +4168,11 @@ export function useModulePageSession(
     if (editorMode.value === 'create' ? context.can('create') !== true : context.can('update') !== true) {
       return;
     }
+    const payload = () =>
+      recordMutationPayload(draft, formFields.value.values(), context.runtime.snapshot()?.capabilities);
+    // Freeze the validation baseline before any asynchronous record-level authorization.
+    const record = payload();
+    const snapshot = JSON.stringify(record);
     if (props.recordOnly && editorMode.value === 'edit') {
       const recordId = draft.id == null ? undefined : String(draft.id);
       if (!recordId) return;
@@ -4178,7 +4188,23 @@ export function useModulePageSession(
     ) {
       return;
     }
-    return recordMutationPayload(draft, formFields.value.values(), context.runtime.snapshot()?.capabilities);
+    const isCurrent = () =>
+      !disposed &&
+      scope === recordSaveScope.value &&
+      session === formSessionKey.value &&
+      mode === editorMode.value &&
+      extension === workspaceDraft.value &&
+      draft === editingRecord.value &&
+      snapshot === JSON.stringify(payload());
+    if (!isCurrent() || mainFormPending.value || !mainFormValid.value || !relationDraftValid.value) return;
+    return {
+      record,
+      mode,
+      extension,
+      snapshot,
+      isCurrent,
+      requestId: reliableRecordSaveAvailable.value ? (requestId ?? createUuid()) : undefined,
+    };
   }
 
   const reliableRecordSaveAvailable = computed(
@@ -4373,11 +4399,8 @@ export function useModulePageSession(
     recordSaveError.value = undefined;
     if (recordSaveNeedsCheck.value) return checkRecordSave();
     try {
-      const record = await prepareRecordSave();
-      if (!record) return;
-      const draft = workspaceDraft.value;
-      if (draft && !draft.ready()) return;
-      await submitPreparedRecord(record, editorMode.value, actionKey, undefined, draft);
+      const prepared = await prepareRecordSave();
+      if (prepared) await submitPreparedRecord(prepared, actionKey);
     } catch (cause) {
       if (!recordSaveError.value)
         presentPlatformError(cause, { source: 'module-action', phase: 'action', language });
@@ -4385,12 +4408,17 @@ export function useModulePageSession(
   }
 
   async function submitPreparedRecord(
-    record: QueryListRecord,
-    mode: string,
+    prepared: NonNullable<Awaited<ReturnType<typeof prepareRecordSave>>>,
     actionKey: string,
-    requestId = reliableRecordSaveAvailable.value ? createUuid() : undefined,
-    draft?: ModulePageWorkspaceDraft,
   ) {
+    const { record, mode, extension, requestId } = prepared;
+    if (!prepared.isCurrent() || (extension && !extension.ready()))
+      throw new OperationRejectedError(
+        language.t(
+          'platform.screen.useModulePageSession.the-draft-has-changed-confirm-it-again',
+          '草稿已变化，请重新确认',
+        ),
+      );
     if (detailActionBusy.value)
       throw new OperationRejectedError(
         language.t(
@@ -4401,26 +4429,9 @@ export function useModulePageSession(
     // Assistant confirmation and page save enter the same mutation path.
     recordSaveError.value = undefined;
     const scope = recordSaveScope.value;
-    const snapshot = JSON.stringify(record);
-    const session = formSessionKey.value;
     assistantInteractionRevision.value += 1;
     const interaction = assistantInteractionRevision.value;
-    const isCurrent = () =>
-      !disposed &&
-      scope === recordSaveScope.value &&
-      session === formSessionKey.value &&
-      interaction === assistantInteractionRevision.value &&
-      mode === editorMode.value &&
-      draft === workspaceDraft.value &&
-      Boolean(editingRecord.value) &&
-      snapshot ===
-        JSON.stringify(
-          recordMutationPayload(
-            editingRecord.value!,
-            formFields.value.values(),
-            context.runtime.snapshot()?.capabilities,
-          ),
-        );
+    const isCurrent = () => interaction === assistantInteractionRevision.value && prepared.isCurrent();
     saving.value = true;
     activeDetailActionKey.value = actionKey;
     try {
@@ -4442,8 +4453,8 @@ export function useModulePageSession(
       }
       const id = record.id == null ? undefined : String(record.id);
       const result = await (
-        draft
-          ? draft.save({ record, mode: mode as 'create' | 'edit', recordDirty: detailDirty.value, requestId })
+        extension
+          ? extension.save({ record, mode, recordDirty: detailDirty.value, requestId })
           : mode === 'edit' && id
             ? context.crud.update(id, record, requestId ? { requestId } : undefined)
             : context.crud.insert(record, requestId ? { requestId } : undefined)
@@ -4493,11 +4504,13 @@ export function useModulePageSession(
     }
   }
 
-  const assistantSaveAvailable = computed(
+  const recordSaveReviewAvailable = computed(
     () =>
-      Boolean(rawContext.crud.saveReceipt) &&
-      !activeTreeResourceClient.value &&
-      !['platform', 'iam'].includes(context.moduleAlias.split('.')[0] ?? ''),
+      reliableRecordSaveAvailable.value &&
+      context.runtime.snapshot()?.recordSaveReview === true &&
+      !recordSaveNeedsCheck.value &&
+      // A workspace extension owns an additional payload not captured by the standard review.
+      !workspaceDraft.value,
   );
 
   function canReviewRecordDraft() {
@@ -4746,8 +4759,8 @@ export function useModulePageSession(
     };
   }
 
-  async function prepareAssistantSave(): Promise<AssistantOperationProposal> {
-    if (!assistantSaveAvailable.value)
+  async function prepareRecordSaveReview(): Promise<OperationProposal & { isSavedViewCurrent(): boolean }> {
+    if (!recordSaveReviewAvailable.value)
       throw new Error(
         language.t(
           'platform.screen.useModulePageSession.this-form-does-not-support-saving-from-the-conversation',
@@ -4756,9 +4769,8 @@ export function useModulePageSession(
       );
     const revision = assistantContextRevision.value;
     const identity = JSON.stringify([currentUser?.value, tenantScopeId.value]);
-    const mode = editorMode.value;
-    const record = await prepareRecordSave(false);
-    if (!record || revision !== assistantContextRevision.value)
+    const prepared = await prepareRecordSave(false);
+    if (!prepared?.requestId || prepared.extension || revision !== assistantContextRevision.value)
       throw new Error(
         language.t(
           'platform.screen.useModulePageSession.complete-form-validation-before-preparing-the-save-again',
@@ -4768,29 +4780,21 @@ export function useModulePageSession(
     const review = await reviewRecordDraft();
     const relationFacts = review.relations.filter((relation) => relation.loaded);
     const relationLines = review.relationLines;
-    const snapshot = JSON.stringify(record);
+    const { mode, requestId } = prepared;
     const definition = JSON.stringify(context.runtime.snapshot()?.uiDescriptor);
-    const requestId = createUuid();
     const saveScope = recordSaveScope.value;
     let savedContinuation: { interaction: number; recordId: string } | undefined;
     const isCurrent = () =>
       identity === JSON.stringify([currentUser?.value, tenantScopeId.value]) &&
       revision === assistantContextRevision.value &&
       definition === JSON.stringify(context.runtime.snapshot()?.uiDescriptor) &&
-      mode === editorMode.value &&
+      recordSaveReviewAvailable.value &&
       review.isCurrent() &&
       !detailActionBusy.value &&
-      Boolean(editingRecord.value) &&
-      JSON.stringify(
-        recordMutationPayload(
-          editingRecord.value!,
-          formFields.value.values(),
-          context.runtime.snapshot()?.capabilities,
-        ),
-      ) === snapshot;
+      prepared.isCurrent();
     const fieldLines = review.fieldLines;
     if (!isCurrent())
-      throw new AssistantOperationRejectedError(
+      throw new OperationRejectedError(
         language.t(
           'platform.screen.useModulePageSession.the-draft-has-changed-confirm-it-again',
           '草稿已变化，请重新确认',
@@ -4798,10 +4802,6 @@ export function useModulePageSession(
       );
     return {
       receiptReference: recordSaveReference(requestId),
-      modelSummary: language.t(
-        'platform.screen.useModulePageSession.save-the-current-form-and-its-embedded-details-after-user',
-        '保存当前表单及随单明细，等待用户确认，尚未提交。字段值仅依据当前表单能力返回的授权事实。',
-      ),
       presentation: {
         title: language.t('platform.screen.useModulePageSession.confirm-saving-value', '确认保存{value1}', {
           value1: modulePageTitle.value,
@@ -4836,42 +4836,31 @@ export function useModulePageSession(
       },
       expiresAt: Date.now() + 5 * 60_000,
       isCurrent,
-      continuation: {
-        message: language.t(
-          'platform.screen.useModulePageSession.this-record-has-been-saved-and-read-back-the-current',
-          '本次记录已保存并读回，正式值见当前页面事实，无需重复打开或查询本记录。结合这些事实核对原始需求，只继续尚未完成的部分；不得重建已保存记录。有后续变化或用户要求重新核实时才重新读取。用户要求仅审阅、暂缓或取消的事项不得执行；新的保存仍须另行确认。目标已完成时说明结果并停止。',
-        ),
-        isCurrent: () =>
-          savedContinuation !== undefined &&
-          identity === JSON.stringify([currentUser?.value, tenantScopeId.value]) &&
-          savedContinuation.interaction === assistantInteractionRevision.value &&
-          String(selectedRecord.value?.id ?? '') === savedContinuation.recordId &&
-          editorMode.value === 'view' &&
-          !detailActionBusy.value,
-      },
+      isSavedViewCurrent: () =>
+        savedContinuation !== undefined &&
+        identity === JSON.stringify([currentUser?.value, tenantScopeId.value]) &&
+        savedContinuation.interaction === assistantInteractionRevision.value &&
+        String(selectedRecord.value?.id ?? '') === savedContinuation.recordId &&
+        editorMode.value === 'view' &&
+        !detailActionBusy.value,
       async execute() {
         if (!isCurrent())
-          throw new AssistantOperationRejectedError(
+          throw new OperationRejectedError(
             language.t(
               'platform.screen.useModulePageSession.the-draft-has-changed-confirm-it-again',
               '草稿已变化，请重新确认',
             ),
           );
-        const validated = await prepareRecordSave();
-        if (!validated || !isCurrent())
-          throw new AssistantOperationRejectedError(
+        const validated = await prepareRecordSave(true, requestId);
+        if (!validated || validated.snapshot !== prepared.snapshot || !isCurrent())
+          throw new OperationRejectedError(
             language.t(
               'platform.screen.useModulePageSession.the-save-conditions-have-changed-confirm-them-again',
               '保存条件已变化，请重新确认',
             ),
           );
         const expectedInteraction = assistantInteractionRevision.value + 1;
-        const { result, viewRefreshed } = await submitPreparedRecord(
-          JSON.parse(snapshot),
-          mode,
-          'save',
-          requestId,
-        );
+        const { result, viewRefreshed } = await submitPreparedRecord(validated, 'save');
         if (viewRefreshed && assistantInteractionRevision.value === expectedInteraction) {
           savedContinuation = { interaction: expectedInteraction, recordId: String(result.record.id) };
         }
@@ -5821,11 +5810,11 @@ export function useModulePageSession(
     checkRecordSave,
     recordSaveNeedsCheck,
     recordSaveRecoveryError,
-    prepareAssistantSave,
+    prepareRecordSaveReview,
     canReviewRecordDraft,
     reviewRecordDraft,
     prepareRecordDraftDiscard,
-    assistantSaveAvailable,
+    recordSaveReviewAvailable,
     editRecord,
     deleteRecord,
     handleDetailAction,

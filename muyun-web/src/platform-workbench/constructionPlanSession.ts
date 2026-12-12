@@ -1634,6 +1634,26 @@ export function createConstructionPlanSession(
       return result;
     },
     facts,
+    workspaceSummary() {
+      const plan = current();
+      const planFacts = facts();
+      return {
+        generation: plan.generation,
+        planId: plan.planId,
+        revision: plan.saved?.revision ?? 0,
+        goal: plan.candidate?.goal,
+        title: plan.candidate?.title,
+        constructionStatus: plan.saved?.constructionStatus ?? 'NOT_STARTED',
+        configurationSource: 'CURRENT_GOVERNANCE',
+        historicalDesign: plan.saved?.constructionStatus === 'DELIVERED',
+        persistence: planFacts.persistence,
+        dirty: planFacts.dirty,
+        manualEditing: planFacts.manualEditing,
+        reviewRequired: planFacts.reviewRequired,
+        confirmationResultUnknown: planFacts.confirmationResultUnknown,
+        detailsCapability: 'construction.describe',
+      };
+    },
   };
 }
 export type ConstructionPlanSession = ReturnType<typeof createConstructionPlanSession>;
