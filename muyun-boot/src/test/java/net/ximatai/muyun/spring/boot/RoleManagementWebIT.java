@@ -1,6 +1,8 @@
 package net.ximatai.muyun.spring.boot;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import net.ximatai.muyun.spring.common.identity.CurrentUser;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
@@ -11,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
@@ -259,10 +262,9 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         reject(reverse, Map.of("changes", List.of(add(id, another))), admin);
         assertThat(get(reverse).path("choices").toString()).contains(id);
         post(reverse, Map.of("changes", List.of(add(id, account))), admin);
-        String grant = get(members).get(0).path("grantId").asText();
-        var removal = Map.of("roleId", id, "subjectId", account, "removeGrantId", grant);
+        var removal = removeAssignment(get(members).get(0));
         reject("/iam.user/" + another + "/roles", Map.of("changes", List.of(removal)), admin);
-        assertThat(get(reverse).path("assignments").toString()).contains(grant);
+        assertThat(get(reverse).path("assignments").findValuesAsText("grantId")).contains(removal.get("removeGrantId"));
         post(reverse, Map.of("changes", List.of(removal)), admin);
         assertThat(get(members).isEmpty()).isTrue();
     }
@@ -276,12 +278,8 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         insertDepartment(tenant, dept, org, dept, "West");
         insertEmployee(tenant, employee, org, dept, "E100", "Jane", false);
         insertEmployeeAccount(tenant, "link_" + tenant, employee, account, false);
-        for (var position : List.of(first, second)) {
-            jdbcTemplate.update("""
-                    insert into iam_employee_position (id, tenant_id, employee_id, organization_id, department_id,
-                         position_id, primary_position, enabled, deleted) values (?, ?, ?, ?, ?, ?, ?, true, false)
-                    """, position, tenant, employee, org, dept, position, position.equals(first));
-        }
+        insertPosition(first, employee, org, dept, true);
+        insertPosition(second, employee, org, dept, false);
         var role = create("Sales", "employment", "standard");
         String id = role.path("id").asText();
         var group = post("/iam.role/insert", Map.of("title", "West team", "assignmentType", "employment",
@@ -305,9 +303,7 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         var inherited = find(members, "groupId", groupId);
         var directory = find(members, "source", "directory");
         for (var protectedRow : List.of(inherited, directory)) {
-            var grant = protectedRow.path("grantId").asText();
-            var remove = Map.of("roleId", id, "subjectId", protectedRow.path("subject").path("id").asText(),
-                    "removeGrantId", grant);
+            var remove = removeAssignment(protectedRow);
             reject(roster, Map.of("version", role.path("version").asInt(), "changes", List.of(remove)), admin);
             reject(reverse, Map.of("changes", List.of(remove)), admin);
         }
@@ -323,6 +319,111 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(get("/iam.role/" + groupId + "/permissions").path("memberPermissions").get(0)
                 .path("id").asText()).isEqualTo(id);
         assertThat(get(roster).size()).isEqualTo(3);
+    }
+
+    @Test
+    void mergingEquivalentRolesPreservesBothDepartmentsAndOwnerOnlyUpdates() {
+        openTenant(this::insertActiveTenant);
+        String app = "sales" + Long.toUnsignedString(System.nanoTime(), 36);
+        String module = app + ".contract";
+        installDynamicReferenceTarget(app, module, "contract");
+        openTenantApplication(tenant, app);
+
+        String org = "o_" + tenant, employee = "e_" + tenant;
+        String east = "east_" + tenant, west = "west_" + tenant, other = "other_" + tenant;
+        String first = "p1_" + tenant, second = "p2_" + tenant;
+        insertOrganization(tenant, org, org, "Sales");
+        for (var department : List.of(east, west, other)) {
+            insertDepartment(tenant, department, org, department, department);
+        }
+        insertEmployee(tenant, employee, org, east, "E100", "Jane", false);
+        insertEmployeeAccount(tenant, "link_" + tenant, employee, account, false);
+        insertPosition(first, employee, org, east, true);
+        insertPosition(second, employee, org, west, false);
+        String own = contract(module, org, east, account);
+        String colleague = contract(module, org, west, "colleague");
+        String outside = contract(module, org, other, "other");
+        var user = bearerHeaders(issueActiveSessionToken(tenant, account, account));
+
+        String standard = contractRole(module, "Regional sales", "department", "roleDefault");
+        String duplicate = contractRole(module, "Legacy sales", "owner", "department");
+        String path = "/iam.employee/" + employee + "/roles";
+        post(path, Map.of("changes", List.of(add(standard, first), add(duplicate, first), add(duplicate, second))), admin);
+        var before = get(path).path("assignments");
+        assertThat(before).hasSize(3);
+        assertContractAccess(module, user, own, colleague);
+
+        // The same role on two jobs still supplies two departments.
+        var changes = new ArrayList<Map<String, String>>();
+        for (var row : before) {
+            if (duplicate.equals(row.path("roleId").asText())) {
+                changes.add(removeAssignment(row));
+            }
+        }
+        changes.add(add(standard, second));
+        post(path, Map.of("changes", changes), admin);
+        var after = get(path).path("assignments");
+        assertThat(after.findValuesAsText("roleId")).containsExactly(standard, standard);
+        assertThat(after.valueStream().map(row -> row.path("subject").path("id").asText()))
+                .containsExactlyInAnyOrder(first, second);
+        assertThat(after.findValuesAsText("grantId")).contains(find(before, "roleId", standard).path("grantId").asText());
+        assertContractAccess(module, user, own, colleague);
+        assertThat(recordResult(module, "view", outside)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+
+        var secondJob = after.valueStream().filter(row -> second.equals(row.path("subject").path("id").asText()))
+                .findFirst().orElseThrow();
+        post(path, Map.of("changes", List.of(removeAssignment(secondJob))), admin);
+        assertThat(post("/" + module + "/query", Map.of(), user).path("records").findValuesAsText("id"))
+                .containsExactly(own);
+        assertThat(recordResult(module, "view", colleague)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+    }
+
+    private void insertPosition(String id, String employee, String org, String department, boolean primary) {
+        jdbcTemplate.update("""
+                insert into iam_employee_position (id, tenant_id, employee_id, organization_id, department_id,
+                     position_id, primary_position, enabled, deleted) values (?, ?, ?, ?, ?, ?, ?, true, false)
+                """, id, tenant, employee, org, department, id, primary);
+    }
+
+    private String contract(String module, String org, String department, String owner) {
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("sales", "Sales"));
+             var ignored = TenantContext.use(tenant)) {
+            var record = dynamicRecordService.newRecord(module, "contract").setValue("title", department);
+            record.setAuthUserId(owner);
+            record.setAuthOrganizationId(org);
+            record.setAuthDepartmentId(department);
+            return dynamicRecordService.mainEntity(module).create(record);
+        }
+    }
+
+    private String contractRole(String module, String title, String readDefault, String viewScope) {
+        var role = create(title, "employment", "standard");
+        String id = role.path("id").asText();
+        post("/iam.role/permissionMatrix/" + id + "/replace", Map.of(
+                "version", role.path("version").asInt(),
+                "defaults", Map.of("read", readDefault, "update", "owner", "delete", "owner"),
+                "actions", List.of(
+                        Map.of("moduleAlias", module, "actionCode", "view", "granted", true, "dataScopePolicy", viewScope),
+                        Map.of("moduleAlias", module, "actionCode", "update", "granted", true))), admin);
+        return id;
+    }
+
+    private Map<String, String> removeAssignment(JsonNode row) {
+        return Map.of("roleId", row.path("roleId").asText(), "subjectId", row.path("subject").path("id").asText(),
+                "removeGrantId", row.path("grantId").asText());
+    }
+
+    private void assertContractAccess(String module, HttpHeaders user, String own, String colleague) {
+        assertThat(post("/" + module + "/query", Map.of(), user).path("records").findValuesAsText("id"))
+                .containsExactlyInAnyOrder(own, colleague);
+        assertThat(recordResult(module, "view", colleague)).isEqualTo("MATCHED");
+        assertThat(recordResult(module, "update", own)).isEqualTo("MATCHED");
+        assertThat(recordResult(module, "update", colleague)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+    }
+
+    private String recordResult(String module, String action, String record) {
+        return post("/iam.role/permissions/explain", Map.of("userId", account,
+                "moduleAlias", module, "actionCode", action, "recordId", record), admin).path("recordResult").asText();
     }
 
     private JsonNode create(String title, String type, String kind) {
