@@ -194,13 +194,19 @@ async function shortcut(rows: PermissionRow[], code: Shortcut) {
       .map((row) => ({ row, actions: row.actions.filter((action) => action.granted) }))
       .filter(({ actions }) => actions.length);
     if (!affected.length) return;
+    const affectedModules = new Set(affected.map(({ row }) => row.moduleAlias));
+    const includesExtra = details.value.some(
+      ({ row, extra }) => affectedModules.has(row.moduleAlias) && extra.some((action) => action.granted),
+    );
     const confirmed = await confirmAction(
       {
         title: t('platform.role.clear-title', '清空 {modules} 个模块的 {actions} 项授权？', {
           modules: affected.length,
           actions: affected.reduce((total, { actions }) => total + actions.length, 0),
         }),
-        content: t('platform.role.clear-body', '包括更多动作中的授权。核对并保存后生效。'),
+        content: includesExtra
+          ? t('platform.role.clear-body', '包括更多动作中的授权。核对并保存后生效。')
+          : t('platform.role.clear-after-save', '核对并保存后生效。'),
         details: {
           title: t('platform.role.clear-detail', '将移除的授权'),
           expanded: affected.length <= 3,
@@ -369,11 +375,11 @@ const countFor = (field: ScopeKey) =>
                   :aria-expanded="expanded.has(row.moduleAlias)"
                   @click="toggle(expanded, row.moduleAlias, !expanded.has(row.moduleAlias))"
                 >
-                  {{
-                    extra.length
-                      ? extra.filter((a) => a.granted).length + ' / ' + extra.length
-                      : t('platform.role.quick', '快捷')
-                  }}
+                  <template v-if="extra.length">
+                    {{ narrow ? t('platform.role.more', '更多') : '' }}
+                    {{ extra.filter((a) => a.granted).length }} / {{ extra.length }}
+                  </template>
+                  <template v-else>{{ t('platform.role.quick', '快捷') }}</template>
                 </UiButton>
               </td>
             </tr>
@@ -764,7 +770,7 @@ p {
   .module {
     width: auto;
     grid-column: 1 / -1;
-    padding-inline-end: 90px !important;
+    padding-inline-end: 126px !important;
   }
   .module-row .module .module-check {
     min-height: 26px;

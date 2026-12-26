@@ -163,7 +163,6 @@ function handleMenuSelect(key: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   position: relative;
   isolation: isolate;
   border: 1px solid transparent;

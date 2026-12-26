@@ -52,6 +52,15 @@ it.each(uiThemeSkins)('keeps global tools aligned and usable from desktop to pho
         expect(button.getBoundingClientRect().width).toBeGreaterThanOrEqual(36);
         expect(button.getBoundingClientRect().top).toBe(buttons[0]!.getBoundingClientRect().top);
       }
+      const assistant = buttons[0]!.getBoundingClientRect();
+      const icon = wrapper.get('.assistant-toggle svg').element.getBoundingClientRect();
+      const label = wrapper.get('.assistant-label').element.getBoundingClientRect();
+      if (width > 480) {
+        expect(label.left - icon.right).toBeCloseTo(8, 0);
+      } else {
+        expect(label.width).toBe(0);
+        expect(icon.left + icon.width / 2).toBeCloseTo(assistant.left + assistant.width / 2, 0);
+      }
       expect(wrapper.get('.app-topbar').text()).toContain('应用管理');
       const title = wrapper.get('.workbench-page-refresh').element.getBoundingClientRect();
       expect(title.width).toBeGreaterThan(32);

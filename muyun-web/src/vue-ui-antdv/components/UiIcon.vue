@@ -111,12 +111,22 @@ const props = defineProps<{
   decorative?: boolean;
 }>();
 
-const icons = {
-  user: UserOutlined,
-  app: AppstoreOutlined,
+const lucideIcons = {
   'fit-screen': Shrink,
   'locate-start': ArrowUpToLine,
   'locate-end': ArrowDownToLine,
+  assistant: Sparkles,
+  'grip-vertical': GripVertical,
+  safety: HardHat,
+  'open-in-new': ExternalLink,
+  pin: Pin,
+  'pin-off': PinOff,
+} as const;
+
+const icons = {
+  ...lucideIcons,
+  user: UserOutlined,
+  app: AppstoreOutlined,
   'zoom-in': ZoomInOutlined,
   'zoom-out': ZoomOutOutlined,
   locate: AimOutlined,
@@ -124,7 +134,6 @@ const icons = {
   fullscreen: FullscreenOutlined,
   'fullscreen-exit': FullscreenExitOutlined,
   language: GlobalOutlined,
-  assistant: Sparkles,
   check: CheckOutlined,
   close: CloseOutlined,
   delete: DeleteOutlined,
@@ -139,18 +148,13 @@ const icons = {
   help: QuestionCircleOutlined,
   left: LeftOutlined,
   lock: LockOutlined,
-  'grip-vertical': GripVertical,
-  safety: HardHat,
   'menu-collapse': MenuFoldOutlined,
   'menu-expand': MenuUnfoldOutlined,
   minus: MinusOutlined,
   mail: MailOutlined,
   announcement: NotificationOutlined,
   notification: BellOutlined,
-  'open-in-new': ExternalLink,
   plus: PlusOutlined,
-  pin: Pin,
-  'pin-off': PinOff,
   power: PoweroffOutlined,
   'qr-code': QrcodeOutlined,
   reload: ReloadOutlined,
@@ -163,21 +167,10 @@ const icons = {
   'swap-vertical': SwapOutlined,
 } as const;
 
-const lucideIconNames = new Set<UiIconName>([
-  'assistant',
-  'open-in-new',
-  'pin',
-  'pin-off',
-  'fit-screen',
-  'locate-start',
-  'locate-end',
-]);
-
+const isLucide = computed(() => Object.hasOwn(lucideIcons, props.name));
 const icon = computed(() => icons[props.name]);
 const iconRotate = computed(() => (props.name === 'swap-vertical' ? 90 : undefined));
-const lucideProps = computed(() =>
-  lucideIconNames.has(props.name) ? { size: 16, strokeWidth: 1.8 } : undefined,
-);
+const lucideProps = computed(() => (isLucide.value ? { size: 16, strokeWidth: 1.8 } : undefined));
 </script>
 
 <template>
@@ -186,7 +179,7 @@ const lucideProps = computed(() =>
     :class="[
       $attrs.class,
       {
-        'ui-icon--lucide': lucideIconNames.has(name),
+        'ui-icon--lucide': isLucide,
       },
     ]"
     :style="$attrs.style"

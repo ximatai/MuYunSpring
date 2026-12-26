@@ -503,6 +503,14 @@ it('separates deselection from a reviewed grant reset including custom actions i
   await button('取消选择').trigger('click');
   expect(dirty()).toBe(false);
   expect(confirmAction).not.toHaveBeenCalled();
+  select('sales.m1');
+  await flushPromises();
+  await button('清空授权').trigger('click');
+  await flushPromises();
+  const commonOnly = vi.mocked(confirmAction).mock.lastCall![0];
+  expect(commonOnly.title).toBe('清空 1 个模块的 4 项授权？');
+  expect(commonOnly.content).toBe('核对并保存后生效。');
+  await button('取消选择').trigger('click');
   select('sales.m0');
   select('sales.m10');
   await flushPromises();
@@ -510,6 +518,7 @@ it('separates deselection from a reviewed grant reset including custom actions i
   await flushPromises();
   const review = vi.mocked(confirmAction).mock.lastCall![0];
   expect(review.title).toBe('清空 1 个模块的 5 项授权？');
+  expect(review.content).toContain('包括更多动作中的授权');
   expect(review.details?.lines).toEqual(['销售管理 / 客户管理 · 菜单 / 查看 / 新增 / 修改 / 审核合同']);
   expect(dirty()).toBe(false);
   vi.mocked(confirmAction).mockResolvedValueOnce(true);

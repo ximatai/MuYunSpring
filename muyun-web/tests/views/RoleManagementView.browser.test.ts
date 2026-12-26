@@ -86,6 +86,12 @@ it('keeps the matrix, summary, scope editor and mobile role list reachable at re
       .poll(() => app.get('[data-module="sales.m3"] [data-action="view"] label').text())
       .toBe('查看');
     await expect.element(access).toBeChecked();
+    const more = app.get('[data-module="sales.m3"] .more button');
+    expect(more.text()).toMatch(/更多\s*0\s*\/\s*3/);
+    const moduleCheck = app.get('[data-module="sales.m3"] .module-check');
+    expect(moduleCheck.element.getBoundingClientRect().right).toBeLessThanOrEqual(
+      more.element.getBoundingClientRect().left,
+    );
     checkWidth('.role-page article');
     checkWidth('.scroll');
     await expect.element(page.getByRole('button', { name: '核对并保存' })).toBeEnabled();
