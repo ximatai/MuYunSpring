@@ -207,8 +207,10 @@ export function restoreWorkbenchStartupStateFromUrl(
     return state;
   }
   if (descriptor.pageType === 'dynamic-module' && moduleDetailRecordId(descriptor)) {
+    const menu = descriptor.title ? undefined : recordListMenu(state.menus, descriptor.target.moduleAlias);
     const recordDescriptor = {
       ...descriptor,
+      ...(menu ? { title: menu.title, titleText: menu.titleText } : {}),
       tabPolicy: { ...descriptor.tabPolicy, identity: 'by-params' as const },
     };
     if (newInstance) {
@@ -692,6 +694,26 @@ function isUrlDescriptor(
   descriptor: PageDescriptor,
 ): descriptor is Extract<PageDescriptor, { pageType: 'remote-url' | 'external-link' }> {
   return descriptor.pageType === 'remote-url' || descriptor.pageType === 'external-link';
+}
+
+// A direct detail may reuse an unambiguous list title, never the menu's scope or tab identity.
+function recordListMenu(nodes: MenuTreeNode[], moduleAlias: string): MenuRecord | undefined {
+  const matches: MenuRecord[] = [];
+  function visit(items: MenuTreeNode[]) {
+    for (const { record, children } of items) {
+      if (record.enabled === false) continue;
+      const target = getMenuNavigationTarget(record);
+      if (
+        target?.menuType === 'module' &&
+        target.moduleAlias === moduleAlias &&
+        (target.pageMode ?? 'LIST') === 'LIST'
+      )
+        matches.push(record);
+      visit(children);
+    }
+  }
+  visit(nodes);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function directTabTitleOf(descriptor: PageDescriptor): string {

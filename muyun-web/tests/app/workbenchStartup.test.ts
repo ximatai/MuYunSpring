@@ -1,6 +1,6 @@
 import { assert, it } from 'vitest';
 import { AppError } from '@/web-core/errors';
-import type { CurrentUser, MenuTab, MenuTreeNode } from '@muyun/web-contracts';
+import type { CurrentUser, MenuRecord, MenuTab, MenuTreeNode } from '@muyun/web-contracts';
 import {
   activeTabUrlOf,
   arrangeLockedMenuTabs,
@@ -1533,3 +1533,57 @@ it.each(['', '?MenuId=category'])(
     assert.equal(reopened.tabs[0]?.pageDescriptor?.titleText, undefined);
   },
 );
+
+it('borrows only a unique visible list title for a direct record without inheriting list context', async () => {
+  const { createLanguageContext, createCodeTextPresentation } = await import('@muyun/web-core');
+  const titleText = createCodeTextPresentation(
+    'test.users',
+    '用户管理',
+    createLanguageContext({ languageTag: 'zh-CN' }),
+  );
+  const record: MenuRecord = {
+    id: 'directory',
+    schemeId: 'app',
+    title: '用户管理',
+    entryType: 'module',
+    openMode: 'tab',
+    moduleAlias: 'iam.user',
+    pageMode: 'LIST',
+    entryParamsJson: '{"tenantId":"other"}',
+    defaultUiConfigId: 'list-ui',
+    defaultQueryTemplateId: 'list-template',
+    titleText,
+  };
+  const state = { session: { currentUser }, menus: [{ record, children: [] }] };
+  const url = '/iam/user?mode=detail&recordId=alice';
+  const restored = restoreWorkbenchStartupStateFromUrl(state, url);
+  const tab = restored.tabs![0]!;
+  assert.equal(tab.title, '用户管理');
+  assert.deepEqual(tab.pageDescriptor?.titleText, titleText);
+  assert.equal(tab.pageDescriptor?.menuId, undefined);
+  assert.equal(tab.pageDescriptor?.entryParamsJson, undefined);
+  assert.equal(tab.pageDescriptor?.tabPolicy.identity, 'by-params');
+  assert.deepEqual(tab.pageDescriptor?.target, { moduleAlias: 'iam.user', pageMode: 'DETAIL' });
+  assert.equal(activeTabUrlOf(restored), url);
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl(state, url, { title: 'Alice' }, true).tabs![0]?.title,
+    'Alice',
+  );
+  const other = {
+    record: { ...record, title: '分区账号', titleText: undefined, id: 'other', openMode: 'window' as const },
+    children: [],
+  };
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [other] }, url).tabs![0]?.title,
+    '分区账号',
+  );
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [...state.menus, other] }, url).tabs![0]?.title,
+    'iam.user',
+  );
+  other.record.enabled = false;
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [other, ...state.menus] }, url).tabs![0]?.title,
+    '用户管理',
+  );
+});
