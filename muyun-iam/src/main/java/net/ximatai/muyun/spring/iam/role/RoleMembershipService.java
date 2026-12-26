@@ -104,6 +104,8 @@ public class RoleMembershipService {
 
     @Transactional
     public int changeRoster(String roleId, RoleAssignmentType type, Changes request) {
+        // Validate the draft against the definition that will actually be assigned.
+        roles.administration().lock(roleId);
         var role = scoped(roleId, type);
         if (Boolean.TRUE.equals(role.getSystemManaged()) || request == null) throw invalid();
         if (!Objects.equals(request.version(), role.getVersion())) {

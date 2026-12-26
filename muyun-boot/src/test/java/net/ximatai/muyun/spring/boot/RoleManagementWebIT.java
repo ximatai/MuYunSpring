@@ -1,6 +1,7 @@
 package net.ximatai.muyun.spring.boot;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
@@ -446,6 +447,42 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(effective.path("sources").get(0).path("roleId").asText()).isEqualTo(selected);
         assertThat(effective.path("roleOrigins").size()).isEqualTo(1);
         assertThat(effective.path("roleOrigins").path(selected)).isEqualTo(person.path("roleOrigins").path(selected));
+    }
+
+    @Test
+    void rosterRejectsARevisionCommittedWhileWaitingForTheRoleWriteLock() throws Exception {
+        openTenant(this::insertActiveTenant);
+        var role = create("Concurrent assignment", "account", "standard");
+        String id = role.path("id").asText();
+        String members = "/iam.role/" + id + "/account-members";
+        var request = Map.of("version", role.path("version").asInt(), "changes", List.of(add(id, account)));
+        var pending = transactionTemplate.execute(status -> {
+            PlatformAbilityRuntime.lockMutationPartition("iam.role", id);
+            var response = java.util.concurrent.CompletableFuture.supplyAsync(() -> restTemplate.exchange(
+                    members, HttpMethod.POST, new HttpEntity<>(request, admin), JsonNode.class));
+            // Wait for the other connection to reach this exact partition, not for a fixed delay.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    select exists (select 1 from pg_locks where locktype = 'advisory' and not granted
+                        and pg_backend_pid() = any(pg_blocking_pids(pid)))
+                    """, Boolean.class))) {
+                assertThat(response.isDone()).as("roster write must wait for the role definition").isFalse();
+                assertThat(System.nanoTime()).as("roster write reached the role lock").isLessThan(deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
+            }
+            try (var operator = CurrentUserContext.use(CurrentUser.systemUser("editor", "Role editor"));
+                 var scope = TenantContext.use(tenant)) {
+                roleService.grantAction(id, "iam.user", "view");
+            }
+            return response;
+        });
+        var response = pending.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(response.getStatusCode()).as("%s", response.getBody()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(get(members)).isEmpty();
+        var current = get("/iam.role/" + id + "/permissions");
+        assertThat(userViewGranted(current)).isTrue();
+        post(members, Map.of("version", current.path("version").asInt(), "changes", List.of(add(id, account))), admin);
+        assertThat(get(members)).hasSize(1);
     }
 
     @Test

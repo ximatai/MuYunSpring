@@ -74,7 +74,7 @@ final class RoleAdministrationPolicy {
         }
     }
 
-    private void lock(String id) {
+    void lock(String id) {
         PlatformAbilityRuntime.lockMutationPartition(RoleService.MODULE_ALIAS, id);
     }
 
