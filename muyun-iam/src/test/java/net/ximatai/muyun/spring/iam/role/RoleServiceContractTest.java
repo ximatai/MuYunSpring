@@ -469,7 +469,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldAllowSystemUserToMaintainSystemManagedRoleInTenantContext() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.insert(any())).thenReturn("managed-1");
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
@@ -568,7 +568,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldResolveConstructorProvidedReferenceCatalogLazilyAndValidateGrants() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
@@ -749,7 +749,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldDefaultEmploymentDataActionToRoleDefault() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
@@ -921,7 +921,7 @@ class RoleServiceContractTest {
 
     @Test
     void crossTenantGrantRequiresAnExplicitPlatformPrincipalAndPlatformContext() {
-        RoleDao roles = mock(RoleDao.class);
+        RoleDao roles = writableRoleDao();
         RoleActionDao actions = mock(RoleActionDao.class);
         when(roles.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(
                 platformRole("platform-role", RoleAssignmentType.EMPLOYMENT, RoleKind.STANDARD, RoleSharePolicy.PLATFORM)));
@@ -970,7 +970,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldGrantAndRevokeRoleActionAsEnabledFact() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class)))
@@ -1002,7 +1002,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldStorePermissionActionCodeReturnedByGrantVerifier() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
@@ -1280,6 +1280,29 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void neverCombinesOlderDefaultsWithNewlyInheritedActions() {
+        RoleDao roles = mock(RoleDao.class);
+        RoleActionDao actions = mock(RoleActionDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class), actions);
+        var role = accountRole("sales", RoleKind.STANDARD);
+        role.setDefaultReadScope(RoleDefaultScope.ALL);
+        var before = EffectiveRoleGrant.account(role, "user", ManagementScopeType.TENANT, "tenant_a");
+        // A save replaces explicit OWNER with inherited OWNER between reading the role and the action.
+        role.setVersion(role.getVersion() + 1);
+        role.setDefaultReadScope(RoleDefaultScope.OWNER);
+        var current = EffectiveRoleGrant.account(role, "user", ManagementScopeType.TENANT, "tenant_a");
+        var view = enabledAction("action", "sales", "sales.contract", "view");
+        view.setDataScopePolicy(DataScopePolicy.ROLE_DEFAULT);
+        when(actions.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(view));
+        when(roles.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(role));
+        try (var tenant = TenantContext.use("tenant_a")) {
+            assertThat(service.effectiveActionGrantsWithContext(List.of(before), "sales.contract", "view")).isEmpty();
+            assertThat(service.effectiveActionGrantsWithContext(List.of(current), "sales.contract", "view"))
+                    .singleElement().satisfies(grant -> assertThat(grant.effectiveScope("view")).isEqualTo(DataScopePolicy.OWNER));
+        }
+    }
+
+    @Test
     void shouldKeepLegacyEffectiveActionGrantsDistinctWhenRoleHasMultipleContexts() {
         RoleActionDao roleActionDao = mock(RoleActionDao.class);
         RoleAction action = enabledAction("action-1", "position-role", "sales.contract", "view");
@@ -1446,6 +1469,12 @@ class RoleServiceContractTest {
                 mock(OrganizationService.class),
                 mock(TenantApplicationService.class),
                 referenceCatalog);
+    }
+
+    private RoleDao writableRoleDao() {
+        RoleDao dao = mock(RoleDao.class);
+        when(dao.updateByIdAndVersion(any(), any())).thenReturn(1);
+        return dao;
     }
 
     private Role accountRole(String id, RoleKind kind) {

@@ -5,7 +5,9 @@ import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.time.PlatformTimeService;
+import net.ximatai.muyun.spring.iam.role.DefaultOrganizationRoleProvisioner;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
+import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +25,7 @@ import java.util.Map;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 
 class RoleManagementWebIT extends ApplicationHttpFixture {
@@ -31,6 +34,9 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
 
     @MockitoSpyBean
     private PlatformTimeService grantTime;
+
+    @MockitoSpyBean
+    private PlatformModuleService modules;
 
     private HttpHeaders admin;
     private HttpHeaders selection;
@@ -260,6 +266,142 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         var ordinary = bearerHeaders(issueActiveSessionToken(tenant, account, account));
         assertThat(restTemplate.exchange("/iam.permission_query/overview/" + account, HttpMethod.GET,
                 new HttpEntity<>(ordinary), JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void organizationTemplateUsesOneRevisionAndReturnsThePersistedVersion(
+            @Autowired DefaultOrganizationRoleProvisioner organizations) {
+        openTenant(this::insertActiveTenant);
+        var org = "org_" + tenant;
+        insertOrganization(tenant, org, "HQ", "Headquarters");
+        var created = organizations.ensureOrganizationAdminRole(tenant, org);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from iam_role_action where role_id = ?",
+                Integer.class, created.getId())).isGreaterThan(1);
+        assertThat(created.getVersion()).isOne();
+        assertThat(organizations.ensureOrganizationAdminRole(tenant, org).getVersion()).isEqualTo(created.getVersion());
+        assertThat(jdbcTemplate.queryForObject("select version from iam_role where id = ?",
+                Integer.class, created.getId())).isEqualTo(created.getVersion());
+    }
+
+    @Test
+    void singleAndBatchPermissionWritesInvalidateOpenMatrixDrafts() {
+        openTenant(this::insertActiveTenant);
+        var role = create("Versioned role", "account", "standard");
+        String id = role.path("id").asText();
+        String matrix = "/iam.role/permissionMatrix/" + id + "/replace";
+        String workspace = "/iam.role/" + id + "/permissions";
+        var action = Map.of("moduleAlias", "iam.user", "actionCode", "view");
+        var draft = List.of(Map.of("moduleAlias", "iam.user", "actionCode", "view",
+                "granted", true, "dataScopePolicy", "all"));
+        int version = role.path("version").asInt();
+        for (String suffix : List.of("", "/batch")) {
+            var body = suffix.isEmpty() ? action : Map.of("actions", List.of(action));
+            post("/iam.role/grant/" + id + suffix, body, admin);
+            int granted = get(workspace).path("version").asInt();
+            assertThat(granted).isGreaterThan(version);
+            post("/iam.role/revoke/" + id + suffix, body, admin);
+            var stale = restTemplate.exchange(matrix, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("version", granted, "actions", draft), admin), JsonNode.class);
+            assertThat(stale.getStatusCode()).as("%s", stale.getBody()).isEqualTo(HttpStatus.CONFLICT);
+            reject(matrix, Map.of("actions", draft), admin);
+            reject(matrix, Map.of("version", granted, "actions", List.of()), admin);
+            var revoked = get(workspace);
+            version = revoked.path("version").asInt();
+            assertThat(version).isGreaterThan(granted);
+            assertThat(userViewGranted(revoked)).isFalse();
+        }
+        // A rejected write must not invalidate other open drafts.
+        reject("/iam.role/grant/" + id, Map.of("moduleAlias", "iam.user", "actionCode", "view",
+                "dataScopePolicy", "department"), admin);
+        assertThat(get(workspace).path("version").asInt()).isEqualTo(version);
+    }
+
+    @Test
+    void revocationDoesNotRequireEditingAnObsoleteRoleOwner() {
+        openTenant(this::insertActiveTenant);
+        var org = "old_" + tenant;
+        insertOrganization(tenant, org, "OLD", "Former office");
+        var scope = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + org);
+        var id = post("/iam.role/insert", Map.of("title", "Former employee", "roleKind", "standard",
+                "assignmentType", "account", "enabled", true), scope).path("data").path("id").asText();
+        var action = Map.of("moduleAlias", "iam.user", "actionCode", "view");
+        post("/iam.role/grant/" + id, action, admin);
+        var path = "/iam.role/" + id + "/permissions";
+        int version = get(path).path("version").asInt();
+        jdbcTemplate.update("update iam_organization set deleted = true where id = ?", org);
+        post("/iam.role/revoke/" + id, action, admin);
+        var result = get(path);
+        assertThat(userViewGranted(result)).isFalse();
+        assertThat(result.path("version").asInt()).isGreaterThan(version);
+        reject("/iam.role/grant/" + id, action, admin);
+    }
+
+    @Test
+    void failedChildInsertRollsBackTheRevisionAndEarlierActions() {
+        openTenant(this::insertActiveTenant);
+        var role = create("Rollback", "account", "standard");
+        var id = role.path("id").asText();
+        // A retained row is invisible to active queries, but still occupies the unique key.
+        jdbcTemplate.update("""
+                insert into iam_role_action (id, tenant_id, role_id, module_alias, action_code, enabled, deleted)
+                values (?, ?, ?, 'iam.user', 'view', true, true)
+                """, "retained_" + tenant, tenant, id);
+        var menu = Map.of("moduleAlias", "iam.user", "actionCode", "menu");
+        var view = Map.of("moduleAlias", "iam.user", "actionCode", "view");
+        for (var suffix : List.of("", "/batch")) {
+            var body = suffix.isEmpty() ? view : Map.of("actions", List.of(menu, view));
+            var response = restTemplate.exchange("/iam.role/grant/" + id + suffix, HttpMethod.POST,
+                    new HttpEntity<>(body, admin), JsonNode.class);
+            assertThat(response.getStatusCode().isError()).as("%s", response.getBody()).isTrue();
+            assertThat(get("/iam.role/" + id + "/permissions").path("version")).isEqualTo(role.path("version"));
+            assertThat(jdbcTemplate.queryForObject("select count(*) from iam_role_action where role_id = ? and not deleted",
+                    Integer.class, id)).isZero();
+        }
+    }
+
+    @Test
+    void copyingRejectsUnresolvedRoleDefaultsWithoutInsertingTheTarget() {
+        openTenant(this::insertActiveTenant);
+        var id = create("Incomplete", "account", "standard").path("id").asText();
+        post("/iam.role/grant/" + id, Map.of("moduleAlias", "iam.user", "actionCode", "view"), admin);
+        jdbcTemplate.update("update iam_role set default_read_scope = null where id = ?", id);
+        reject("/iam.role/" + id + "/copy", Map.of("title", "Invalid copy"), admin);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from iam_role where tenant_id = ? and title = ?",
+                Integer.class, tenant, "Invalid copy")).isZero();
+    }
+
+    @Test
+    void copyingReadsTheSourceAndItsActionsFromOneSnapshot() {
+        openTenant(this::insertActiveTenant);
+        var role = create("Concurrent source", "account", "standard");
+        var id = role.path("id").asText();
+        String matrix = "/iam.role/permissionMatrix/" + id + "/replace";
+        post(matrix, Map.of("version", role.path("version").asInt(), "defaults",
+                Map.of("read", "all", "update", "owner", "delete", "owner")), admin);
+        int version = get("/iam.role/" + id + "/permissions").path("version").asInt();
+        // Commit a second administrator's request between reading the source role and its actions.
+        var edited = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(call -> {
+            if (edited.compareAndSet(false, true)) {
+                post(matrix, Map.of("version", version, "defaults",
+                        Map.of("read", "owner", "update", "owner", "delete", "owner"),
+                        "actions", List.of(Map.of("moduleAlias", "iam.user", "actionCode", "view",
+                                "granted", true))), admin);
+            }
+            return call.callRealMethod();
+        }).when(modules).listVisibleModules(tenant);
+        var copy = post("/iam.role/" + id + "/copy", Map.of("title", "Snapshot copy"), admin).path("data").asText();
+        var result = get("/iam.role/" + copy + "/permissions");
+        assertThat(result.path("defaults").path("read").asText()).isEqualTo("all");
+        assertThat(userViewGranted(result)).isFalse();
+        var current = get("/iam.role/" + id + "/permissions");
+        assertThat(current.path("defaults").path("read").asText()).isEqualTo("owner");
+        assertThat(userViewGranted(current)).isTrue();
+    }
+
+    private boolean userViewGranted(JsonNode workspace) {
+        var actions = find(workspace.path("matrix").path("modules"), "moduleAlias", "iam.user").path("actions");
+        return find(actions, "actionCode", "view").path("granted").asBoolean();
     }
 
     @Test

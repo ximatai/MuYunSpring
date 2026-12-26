@@ -1,11 +1,20 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import net.ximatai.muyun.spring.ability.action.BusinessExceptions;
+import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 
 /** Captured from the granting role, never from another assignment or a role group. */
 public record RoleScopeDefaults(RoleDefaultScope read, RoleDefaultScope update, RoleDefaultScope delete) {
     public static RoleScopeDefaults of(Role role) {
         return new RoleScopeDefaults(role.getDefaultReadScope(), role.getDefaultUpdateScope(), role.getDefaultDeleteScope());
+    }
+
+    void requireComplete() {
+        if (read == null || update == null || delete == null) {
+            throw BusinessExceptions.warningText("iam.role.defaults-required",
+                    TextReference.code("iam.role.defaults-required", "请完整指定读取、修改和删除范围"));
+        }
     }
 
     public DataScopePolicy resolve(String permissionActionCode) {

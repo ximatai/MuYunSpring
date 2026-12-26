@@ -559,11 +559,13 @@ public class RoleService extends TenantActiveScopedService<Role>
                         .eq("enabled", Boolean.TRUE)), ALL);
     }
 
+    @Transactional
     public int grantAction(String roleId, String moduleAlias, String actionCode) {
         return grantAction(roleId, moduleAlias, actionCode, null,
                 TenantScopePolicy.CURRENT_TENANT, null, null, null);
     }
 
+    @Transactional
     public int grantAction(String roleId,
                            String moduleAlias,
                            String actionCode,
@@ -572,6 +574,7 @@ public class RoleService extends TenantActiveScopedService<Role>
         return grantAction(roleId, moduleAlias, actionCode, dataScopePolicy, tenantScopePolicy, null, null, null);
     }
 
+    @Transactional
     public int grantAction(String roleId,
                            String moduleAlias,
                            String actionCode,
@@ -592,6 +595,7 @@ public class RoleService extends TenantActiveScopedService<Role>
                 .map(ActionGrantCommand::toPermissionCommand).toList());
     }
 
+    @Transactional
     public int revokeAction(String roleId, String moduleAlias, String actionCode) {
         return replacePermissionActions(roleId, List.of(new ActionRevokeCommand(moduleAlias, actionCode).toPermissionCommand()));
     }
@@ -606,15 +610,24 @@ public class RoleService extends TenantActiveScopedService<Role>
     /** Apply only submitted decisions. A single permission may be addressed through several action aliases. */
     @Transactional
     public int replacePermissionActions(String roleId, List<PermissionActionCommand> commands) {
-        return replacePermissionActions(roleId, commands, null, null);
+        return applyPermissionActions(roleId, commands, null, null);
     }
 
     @Transactional
     public int replacePermissionActions(String roleId, List<PermissionActionCommand> commands,
                                         RoleScopeDefaults defaults, Integer expectedVersion) {
-        if (defaults == null && (commands == null || commands.isEmpty())) return 0;
+        if (expectedVersion == null) throw new OptimisticLockException("请重新加载角色权限后再保存");
+        return applyPermissionActions(roleId, commands, defaults, expectedVersion);
+    }
+
+    private int applyPermissionActions(String roleId, List<PermissionActionCommand> commands,
+                                       RoleScopeDefaults defaults, Integer expectedVersion) {
+        if (expectedVersion == null && (commands == null || commands.isEmpty())) return 0;
         Role role = requireConfigurableRole(roleId);
         requireSystemManagedMutationAllowed(role, "configure role permissions");
+        if (expectedVersion != null && !expectedVersion.equals(role.getVersion())) {
+            throw new OptimisticLockException("角色已变更，请刷新后重试");
+        }
         var edits = new LinkedHashMap<String, PermissionEdit>();
         List<PermissionActionCommand> input = commands == null ? List.of() : commands.stream()
                 .filter(Objects::nonNull).toList();
@@ -639,37 +652,71 @@ public class RoleService extends TenantActiveScopedService<Role>
             }
         }
 
-        int changed = 0;
-        if (defaults != null || expectedVersion != null) {
-            if (expectedVersion == null || !expectedVersion.equals(role.getVersion())) {
-                throw new OptimisticLockException("角色已变更，请刷新后重试");
-            }
-            boolean defaultsChanged = defaults != null && !RoleScopeDefaults.of(role).equals(defaults);
-            if (defaults != null) {
-                if (defaults.read() == null || defaults.update() == null || defaults.delete() == null) {
-                    throw BusinessExceptions.warningText("iam.role.defaults-required",
-                            TextReference.code("iam.role.defaults-required", "请完整指定读取、修改和删除范围"));
-                }
-                role.setDefaultReadScope(defaults.read());
-                role.setDefaultUpdateScope(defaults.update());
-                role.setDefaultDeleteScope(defaults.delete());
-            }
-            // The workspace shares one revision across defaults and action-only edits.
-            if (defaultsChanged || !edits.isEmpty()) {
-                if (update(role) != 1) throw new OptimisticLockException("角色已变更，请刷新后重试");
-                if (defaultsChanged) changed++;
+        boolean defaultsChanged = defaults != null && !RoleScopeDefaults.of(role).equals(defaults);
+        if (defaults != null) {
+            defaults.requireComplete();
+            role.setDefaultReadScope(defaults.read());
+            role.setDefaultUpdateScope(defaults.update());
+            role.setDefaultDeleteScope(defaults.delete());
+        }
+        var writes = new ArrayList<RoleAction>();
+        if (!edits.isEmpty()) {
+            var existing = new LinkedHashMap<String, RoleAction>();
+            roleActionDao.query(actionsOf(role)
+                            .in("moduleAlias", List.copyOf(modules))
+                            .in("actionCode", edits.values().stream()
+                                    .map(edit -> edit.action().permissionActionCode()).distinct().toList()), ALL)
+                    .forEach(row -> existing.put(GrantableAction.permissionKey(row.getModuleAlias(), row.getActionCode()), row));
+            edits.forEach((key, edit) -> {
+                RoleAction grant = preparePermissionEdit(role, edit.action(), edit.command(), existing.get(key));
+                if (grant != null) writes.add(grant);
+            });
+        }
+        if (!defaultsChanged && writes.isEmpty()) {
+            if (expectedVersion != null) requireCurrentRevision(role);
+            return 0;
+        }
+
+        // Every entry point reserves the same role revision before writing its children.
+        if (defaultsChanged) {
+            if (update(role) != 1) throw new OptimisticLockException("角色已变更，请刷新后重试");
+        } else {
+            reservePermissionRevision(role, writes);
+        }
+        for (RoleAction grant : writes) {
+            if (grant.getId() == null) {
+                prepareRoleActionInsert(role, grant);
+                roleActionDao.insert(grant);
+            } else {
+                prepareChildUpdate(grant);
+                if (roleActionDao.updateById(grant) != 1) throw new OptimisticLockException("角色权限已变更，请刷新后重试");
             }
         }
-        if (edits.isEmpty()) return changed;
-        var existing = new LinkedHashMap<String, RoleAction>();
-        roleActionDao.query(actionsOf(role)
-                        .in("moduleAlias", List.copyOf(modules))
-                        .in("actionCode", edits.values().stream().map(edit -> edit.action().permissionActionCode()).distinct().toList()), ALL)
-                .forEach(row -> existing.put(GrantableAction.permissionKey(row.getModuleAlias(), row.getActionCode()), row));
-        for (PermissionEdit edit : edits.values()) {
-            changed += applyPermissionEdit(role, edit.action(), edit.command(), existing.get(edit.action().permissionKey()));
+        return writes.size() + (defaultsChanged ? 1 : 0);
+    }
+
+    private Role requireCurrentRevision(Role role) {
+        Role stored = selectActiveRaw(role.getId());
+        if (stored == null || stored.getVersion() == null || !stored.getVersion().equals(role.getVersion())) {
+            throw new OptimisticLockException("角色已变更，请刷新后重试");
         }
-        return changed;
+        return stored;
+    }
+
+    /** Action-only writes change the revision, not the definition. In particular a stale
+     * organization must not prevent removing access from a previously assigned role. */
+    private void reservePermissionRevision(Role role, List<RoleAction> writes) {
+        Role stored = requireCurrentRevision(role);
+        requireMutationContext(stored);
+        if (writes.stream().anyMatch(grant -> Boolean.TRUE.equals(grant.getEnabled()))) {
+            validateOwnerScope(stored);
+        }
+        Integer version = stored.getVersion();
+        EntityLifecycle.prepareUpdate(stored, Instant.now());
+        if (getDao().updateByIdAndVersion(stored, version) != 1) {
+            throw new OptimisticLockException("角色已变更，请刷新后重试");
+        }
+        afterChanged(stored);
     }
 
     private Criteria actionsOf(Role role) {
@@ -679,39 +726,34 @@ public class RoleService extends TenantActiveScopedService<Role>
 
     private record PermissionEdit(GrantableAction action, PermissionActionCommand command) {}
 
-    private int applyPermissionEdit(Role role, GrantableAction action, PermissionActionCommand command, RoleAction grant) {
+    private RoleAction preparePermissionEdit(Role role, GrantableAction action,
+                                             PermissionActionCommand command, RoleAction grant) {
         if (!command.granted()) {
-            if (grant == null || !Boolean.TRUE.equals(grant.getEnabled())) return 0;
+            if (grant == null || !Boolean.TRUE.equals(grant.getEnabled())) return null;
             grant.setEnabled(false);
-            prepareChildUpdate(grant);
-            return roleActionDao.updateById(grant);
+            return grant;
         }
 
         DataScopePolicy scope = normalizeDataScopePolicy(role, action.moduleAlias(),
                 actionScope(action, command.dataScopePolicy()), command.scopeCondition(),
                 command.referenceFieldId(), command.referenceActionCode());
-        boolean exists = grant != null;
-        if (!exists) {
+        if (grant == null) {
             grant = new RoleAction();
             grant.setRoleId(role.getId());
             grant.setModuleAlias(action.moduleAlias());
             grant.setActionCode(action.permissionActionCode());
         }
-        grant.setDataScopePolicy(scope);
-        grant.setTenantScopePolicy(normalizeTenantScopePolicy(role, command.tenantScopePolicy()));
-        grant.setScopeCondition(normalizeBlank(command.scopeCondition()));
-        grant.setReferenceFieldId(scope == DataScopePolicy.REFERENCE_DEPENDENCY
-                ? normalizeBlank(command.referenceFieldId()) : null);
-        grant.setReferenceActionCode(scope == DataScopePolicy.REFERENCE_DEPENDENCY
-                ? normalizeReferenceActionCode(command.referenceActionCode()) : null);
-        grant.setEnabled(true);
-        if (exists) {
-            prepareChildUpdate(grant);
-            return roleActionDao.updateById(grant);
-        }
-        prepareRoleActionInsert(role, grant);
-        roleActionDao.insert(grant);
-        return 1;
+        boolean changed = grant.getId() == null;
+        changed |= setIfChanged(grant::getDataScopePolicy, grant::setDataScopePolicy, scope);
+        changed |= setIfChanged(grant::getTenantScopePolicy, grant::setTenantScopePolicy,
+                normalizeTenantScopePolicy(role, command.tenantScopePolicy()));
+        changed |= setIfChanged(grant::getScopeCondition, grant::setScopeCondition, normalizeBlank(command.scopeCondition()));
+        changed |= setIfChanged(grant::getReferenceFieldId, grant::setReferenceFieldId,
+                scope == DataScopePolicy.REFERENCE_DEPENDENCY ? normalizeBlank(command.referenceFieldId()) : null);
+        changed |= setIfChanged(grant::getReferenceActionCode, grant::setReferenceActionCode,
+                scope == DataScopePolicy.REFERENCE_DEPENDENCY ? normalizeReferenceActionCode(command.referenceActionCode()) : null);
+        changed |= setIfChanged(grant::getEnabled, grant::setEnabled, true);
+        return changed ? grant : null;
     }
 
     /** Check the resolved permission key. Only the declaring action policy chooses whether to inherit a key. */
@@ -779,22 +821,45 @@ public class RoleService extends TenantActiveScopedService<Role>
 
     /** A grant belongs to the role definition, even when its members belong to a different tenant. */
     private List<RoleAction> enabledActions(Map<String, String> tenantByRole, String moduleAlias, String actionCode) {
+        var result = new ArrayList<RoleAction>();
+        forEachDefinitionOwner(tenantByRole, (ids, criteria) -> {
+            criteria.in("roleId", ids).eq("enabled", Boolean.TRUE);
+            if (moduleAlias != null) criteria.eq("moduleAlias", moduleAlias).eq("actionCode", actionCode);
+            result.addAll(roleActionDao.query(criteria, ALL));
+        });
+        return result;
+    }
+
+    private void forEachDefinitionOwner(Map<String, String> tenantByRole,
+                                        java.util.function.BiConsumer<List<String>, Criteria> read) {
         var idsByOwner = new LinkedHashMap<String, List<String>>();
         tenantByRole.forEach((id, tenant) -> idsByOwner.computeIfAbsent(tenant, key -> new ArrayList<>()).add(id));
-        var result = new ArrayList<RoleAction>();
         idsByOwner.forEach((tenant, ids) -> {
-            Criteria criteria = Criteria.of().in("roleId", ids).eq("enabled", Boolean.TRUE);
-            if (moduleAlias != null) criteria.eq("moduleAlias", moduleAlias).eq("actionCode", actionCode);
             if (tenant != null) {
-                result.addAll(roleActionDao.query(activeCriteria(criteria.eq("tenantId", tenant)), ALL));
+                read.accept(ids, activeCriteria(Criteria.of().eq("tenantId", tenant)));
             } else {
                 // Only previously resolved platform definitions, never tenant grants with a matching role ID.
-                try (var ignored = TenantContext.bypassTenantFilter("read actions of resolved platform roles")) {
-                    result.addAll(roleActionDao.query(activeCriteria(criteria.isNull("tenantId")), ALL));
+                try (var ignored = TenantContext.bypassTenantFilter("read resolved platform role definitions")) {
+                    read.accept(ids, activeCriteria(Criteria.of().isNull("tenantId")));
                 }
             }
         });
-        return result;
+    }
+
+    /** Under READ COMMITTED a matrix save can happen between the role and action queries.
+     * Recheck only roles whose defaults we will actually combine with the action. */
+    private Map<String, Integer> defaultRevisions(List<RoleAction> actions, Map<String, String> owners) {
+        var inherited = new LinkedHashMap<String, String>();
+        for (var action : actions) {
+            if (action.getDataScopePolicy() == DataScopePolicy.ROLE_DEFAULT && owners.containsKey(action.getRoleId())) {
+                inherited.put(action.getRoleId(), owners.get(action.getRoleId()));
+            }
+        }
+        var versions = new LinkedHashMap<String, Integer>();
+        forEachDefinitionOwner(inherited, (ids, criteria) ->
+                getDao().query(criteria.in("id", ids).eq("enabled", true), ALL)
+                        .forEach(role -> versions.put(role.getId(), role.getVersion())));
+        return versions;
     }
 
     List<EffectiveRoleActionGrant> effectiveActionGrantsWithContext(List<EffectiveRoleGrant> roleGrants,
@@ -811,13 +876,19 @@ public class RoleService extends TenantActiveScopedService<Role>
         if (actionGrants.isEmpty()) {
             return List.of();
         }
+        var revisions = defaultRevisions(actionGrants, owners);
         ArrayList<EffectiveRoleActionGrant> effective = new ArrayList<>();
         for (RoleAction actionGrant : actionGrants) {
             List<EffectiveRoleGrant> matchedRoleGrants = grantsByRoleId.get(actionGrant.getRoleId());
             if (matchedRoleGrants == null || matchedRoleGrants.isEmpty()) {
                 continue;
             }
-            matchedRoleGrants.forEach(roleGrant -> effective.add(new EffectiveRoleActionGrant(actionGrant, roleGrant)));
+            for (var roleGrant : matchedRoleGrants) {
+                if (actionGrant.getDataScopePolicy() == DataScopePolicy.ROLE_DEFAULT
+                        && (roleGrant.roleVersion() == null
+                        || !roleGrant.roleVersion().equals(revisions.get(roleGrant.roleId())))) continue;
+                effective.add(new EffectiveRoleActionGrant(actionGrant, roleGrant));
+            }
         }
         return List.copyOf(effective);
     }

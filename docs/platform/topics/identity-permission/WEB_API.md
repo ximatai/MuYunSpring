@@ -355,7 +355,7 @@
 | 方法 | URL | 功能 |
 | --- | --- | --- |
 | `GET` | `/iam.role/{roleId}/permissions` | 同一快照返回角色版本、默认范围、模块、动作矩阵和范围目录。角色组返回 `memberPermissions`，不提供可编辑矩阵。 |
-| `POST` | `/iam.role/{roleId}/copy` | 请求传 `title`。需要原角色的授权管理权限和新建权限。仅复制可完整解析的普通角色，在同一归属下创建，返回新角色 ID。 |
+| `POST` | `/iam.role/{roleId}/copy` | 请求传 `title`。需要原角色的授权管理权限和新建权限。从同一快照复制普通角色的权限定义，在同一归属下创建，返回新角色 ID。三个默认范围必须完整，存在无法解析的授权时整次拒绝。 |
 | `GET`、`POST` | `/iam.role/{roleId}/account-members` | 按角色查看或批量调整账号分配。 |
 | `GET`、`POST` | `/iam.role/{roleId}/employment-members` | 按角色查看或批量调整任职分配，显示所经角色组和来源。 |
 | `GET` | 上述两条成员路径追加 `/count` | 在同一管理范围统计授权分配记录，包括任职角色组来源。 |
@@ -419,7 +419,7 @@
 
 ### 提交角色授权
 
-工作区提交 `/iam.role/permissionMatrix/{roleId}/replace` 时总是回传快照的 `version`，仅修改动作也会进行版本检查。矩阵中 `shortcut` 标记只读或编辑操作可添加的动作，`sensitive` 用于提交前提示。修改默认范围时，随 `actions` 传入 `defaults` 的三个值和角色详情的 `version`。只修改默认值可以传空数组。省略 `defaults` 保留现有默认值，未提交的动作保持原状态。版本过期、角色不可配置或任一动作校验失败时整次回滚。返回实际变更数。
+提交 `/iam.role/permissionMatrix/{roleId}/replace` 必须回传快照的 `version`，仅修改动作也会进行版本检查。单项和批量 `grant`、`revoke` 与矩阵共用角色版本，其他入口修改权限后，旧草稿必须重新加载。矩阵中 `shortcut` 标记只读或编辑操作可添加的动作，`sensitive` 用于提交前提示。修改默认范围时，随 `actions` 传入 `defaults` 的三个值和角色详情的 `version`。只修改默认值可以传空数组。省略 `defaults` 保留现有默认值，未提交的动作保持原状态。版本过期、角色不可配置或任一动作校验失败时整次回滚。返回实际变更数。
 
 ```json
 {

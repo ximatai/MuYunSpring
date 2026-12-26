@@ -1412,6 +1412,7 @@ class IamWebControllerTest {
                         .contentType("application/json")
                         .content("""
                                 {
+                                  "version":7,
                                   "actions":[
                                     {"moduleAlias":"sales.contract","actionCode":"query","granted":true,
                                      "dataScopePolicy":"owner"},
@@ -1423,7 +1424,7 @@ class IamWebControllerTest {
                 .andExpect(jsonPath("$").value(2));
 
         ArgumentCaptor<List<RoleService.PermissionActionCommand>> actionsCaptor = ArgumentCaptor.captor();
-        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture(), any(), any());
+        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture(), any(), eq(7));
         assertThat(actionsCaptor.getValue()).hasSize(2);
         assertThat(actionsCaptor.getValue().get(0).granted()).isTrue();
         assertThat(actionsCaptor.getValue().get(0).dataScopePolicy()).isEqualTo(DataScopePolicy.OWNER);

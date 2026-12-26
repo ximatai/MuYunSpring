@@ -16,12 +16,13 @@ public record EffectiveRoleGrant(
         String roleTenantId,
         String grantId,
         String source,
-        Instant expiresAt
+        Instant expiresAt,
+        Integer roleVersion
 ) {
     EffectiveRoleGrant from(RoleGrant grant) {
         return new EffectiveRoleGrant(roleId, sourceType, sourceId, organizationId, departmentId,
                 employeePositionId, managementScopeType, managementScopeId, groupRoleId, defaults, roleTenantId,
-                grant.getId(), grant instanceof EmploymentRoleGrant job ? job.getSource() : "manual", grant.getExpiresAt());
+                grant.getId(), grant instanceof EmploymentRoleGrant job ? job.getSource() : "manual", grant.getExpiresAt(), roleVersion);
     }
 
     public static EffectiveRoleGrant account(Role role,
@@ -29,7 +30,7 @@ public record EffectiveRoleGrant(
                                              ManagementScopeType managementScopeType,
                                              String managementScopeId) {
         return new EffectiveRoleGrant(role.getId(), RoleAssignmentType.ACCOUNT, userId, null, null, null,
-                managementScopeType, managementScopeId, null, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null);
+                managementScopeType, managementScopeId, null, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null, role.getVersion());
     }
 
     public static EffectiveRoleGrant employment(Role role,
@@ -38,6 +39,6 @@ public record EffectiveRoleGrant(
                                                 String organizationId,
                                                 String departmentId) {
         return new EffectiveRoleGrant(role.getId(), RoleAssignmentType.EMPLOYMENT, employeePositionId,
-                organizationId, departmentId, employeePositionId, null, null, groupRoleId, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null);
+                organizationId, departmentId, employeePositionId, null, null, groupRoleId, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null, role.getVersion());
     }
 }

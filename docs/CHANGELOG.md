@@ -21,7 +21,7 @@
 ### Compatibility
 
 - 前后端请同版升级。在 `iam_account_role_grant` 和 `iam_employment_role_grant` 两张表中确认已添加可空的 `expires_at` 和 `reason` 字段。旧分配默认长期有效。历史临时授权需单独核对，见[存量权限校准](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/PERMISSION_CALIBRATION.md)。
-- 自定义客户端调整、续期或移除分配时需提交原分配的 `grantVersion`。角色默认范围通过权限矩阵提交，常规角色编辑不再修改默认范围。详见[权限接口](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/WEB_API.md)。
+- 自定义客户端调整、续期或移除分配时需提交原分配的 `grantVersion`。权限矩阵保存必须携带角色快照的 `version`，单项和批量授权、撤权也会推进该版本。角色默认范围通过权限矩阵提交，常规角色编辑不再修改默认范围。详见[权限接口](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/WEB_API.md)。
 
 ## 0.26.47 - 2026-12-12
 

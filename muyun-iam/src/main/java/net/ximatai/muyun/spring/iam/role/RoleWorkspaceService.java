@@ -69,13 +69,15 @@ public class RoleWorkspaceService {
     }
 
     /** Copy a definition in the same ownership boundary. Never copy assignments, group links or managed flags. */
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String copy(String roleId, String title) {
         access.authorizeRoleAction(PlatformAction.CREATE.code(), Set.of());
         Role source = roles.requireEnabledRole(roleId);
         if (source.getRoleKind() != RoleKind.STANDARD || Boolean.TRUE.equals(source.getSystemManaged())) {
             throw new PlatformAccessDeniedException("Only editable standard roles can be copied");
         }
+        // Inserting a new role would otherwise turn missing source scopes into OWNER grants.
+        RoleScopeDefaults.of(source).requireComplete();
         Catalogue catalogue = catalogue(source.getTenantId());
         var byKey = catalogue.byKey();
         var commands = new ArrayList<RoleService.PermissionActionCommand>();

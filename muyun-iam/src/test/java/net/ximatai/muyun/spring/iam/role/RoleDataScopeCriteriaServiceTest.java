@@ -1229,7 +1229,7 @@ class RoleDataScopeCriteriaServiceTest {
                                                   String departmentId,
                                                   String employeePositionId) {
         return new EffectiveRoleGrant(roleId, sourceType, sourceId, organizationId, departmentId, employeePositionId,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
     }
 
     private EffectiveRoleGrant effectiveAccountRoleGrant(String roleId,
@@ -1237,7 +1237,7 @@ class RoleDataScopeCriteriaServiceTest {
                                                          ManagementScopeType scopeType,
                                                          String scopeId) {
         return new EffectiveRoleGrant(roleId, RoleAssignmentType.ACCOUNT, userId, null, null, null,
-                scopeType, scopeId, null, null, null, null, null, null);
+                scopeType, scopeId, null, null, null, null, null, null, null);
     }
 
     private EffectiveRoleActionGrant effectiveActionGrant(RoleAction actionGrant, EffectiveRoleGrant roleGrant) {

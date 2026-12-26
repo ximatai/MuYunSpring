@@ -61,8 +61,8 @@ public class DefaultOrganizationRoleProvisioner implements OrganizationCreationP
                     ORGANIZATION_ADMIN_ROLE_TITLE,
                     ORGANIZATION_ADMIN_ROLE_DESCRIPTION
             );
-            rolePermissionTemplateService.applyOrganizationAdminTemplate(role.getId());
-            return role;
+            int changed = rolePermissionTemplateService.applyOrganizationAdminTemplate(role.getId());
+            return changed == 0 ? role : roleService.requireEnabledRole(role.getId());
         }
     }
 
