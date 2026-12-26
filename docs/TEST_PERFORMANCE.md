@@ -54,3 +54,11 @@ java scripts/performance/JdbcProfile.java build/sample.jfr
 ```
 
 只选择本次 Gradle Test Executor 的 PID。报告将 JDBC 套接字读取归到调用栈，跨线程累计，帧之间重叠。一次 SQL 可以多次读取，结果不代表 SQL 条数或服务端执行时间。采样会增加开销，正式计时关闭采样。原始录制和测试日志仅在本地保留。
+
+## 组织导入的后续评估
+
+后续提速可独立从 `DirectoryImportIT.organizationImportWritesOnlyReviewedNodesAndReusesTheirMappings` 开始。它覆盖组织选择、映射复用、同步预览、确认和外部身份写入。先区分准备数据、执行作业、数据库往返和等待时间，再决定优化测试装配还是业务路径。单个测试的总时长不能直接归因于其中一步。
+
+对照时保持数据库环境和数据规模一致。保留真实 HTTP、越权拒绝、过期预览冲突和二次导入复用的校验。首次预览预计创建 44 个账号，首次确认后有 44 条外部身份。追加导入中断后，按原范围同步时不能错误收回已写入的任职授权。重试追加导入后，原任职仍应保留。
+
+先比较单场景，再比较 `verifyAll` 强制执行的总耗时与用例清单。定向提速和增量复用分别报告。
