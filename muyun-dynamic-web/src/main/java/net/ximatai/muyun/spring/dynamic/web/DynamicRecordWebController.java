@@ -25,6 +25,7 @@ import net.ximatai.muyun.spring.ability.query.QuerySchema;
 import net.ximatai.muyun.spring.web.ActionWeb;
 import net.ximatai.muyun.spring.web.StandardMutationResultSupport;
 import net.ximatai.muyun.spring.platform.web.CrudWeb;
+import net.ximatai.muyun.spring.platform.web.ListQueryRestriction;
 import net.ximatai.muyun.spring.platform.web.CompiledRecordScope;
 import net.ximatai.muyun.spring.web.BusinessContentQueryWebContext;
 import net.ximatai.muyun.spring.platform.web.ModuleDiscoveryEndpoint;
@@ -374,8 +375,9 @@ public class DynamicRecordWebController implements
 
     @Override
     public Criteria queryCriteria(WebQueryRequest request) {
-        return querySupport.criteria(requireExecutionPlan(DynamicWebRequest.moduleAlias()), request,
+        var compiled = querySupport.criteria(requireExecutionPlan(DynamicWebRequest.moduleAlias()), request,
                 service()::queryCriteria, criteria -> contentUserCriteria(service(), criteria));
+        return ListQueryRestriction.apply(request, compiled);
     }
 
     private Criteria navigatorReferenceCriteria(String moduleAlias, WebQueryRequest request) {

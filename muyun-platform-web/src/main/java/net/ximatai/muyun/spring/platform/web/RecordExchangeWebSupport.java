@@ -20,6 +20,7 @@ import net.ximatai.muyun.spring.dynamic.metadata.*;
 import net.ximatai.muyun.spring.dynamic.runtime.*;
 import net.ximatai.muyun.spring.platform.content.*;
 import net.ximatai.muyun.spring.platform.exchange.*;
+import net.ximatai.muyun.spring.platform.exchange.exporter.DynamicExportCommand;
 import net.ximatai.muyun.spring.web.*;
 
 import org.springframework.aop.support.AopUtils;
@@ -101,42 +102,82 @@ public final class RecordExchangeWebSupport {
     }
 
     public byte[] export(CrudWeb<?, ?> web, ExportRequest request) {
-        var access = access(web, request.options().language());
-        boolean explicit = request.ids() != null && !request.ids().isEmpty();
-        var selected = explicit && request.query() == null
-                ? request.ids()
-                : queryIds(web, request.query(), explicit ? request.ids() : List.of());
-        var exportIds = exportableIds(web, selected, explicit);
-        return WebOutputSupport.withViewSurface(
-                net.ximatai.muyun.spring.ability.output.RecordOutputSurface.EXPORT,
-                () -> exchange.export(access, exportIds, request.options()));
+        return export(web, request.options(), () -> {
+            var context = requireExport(web);
+            if (request.ids() != null && !request.ids().isEmpty()) {
+                var selected = requireSelection(web, context, request.ids());
+                if (request.query() == null) return selected;
+                return queryIds(web, request.query(), context, selected);
+            }
+            return queryIds(web, request.query(), context, List.of());
+        });
     }
 
-    /** Selection by ID must pass the same export scope as a query, before issuing any receipts. */
-    private List<String> exportableIds(CrudWeb<?, ?> web, List<String> selected, boolean explicitSelection) {
-        if (selected == null || selected.size() > RecordExchangeService.MAX_ROWS) {
-            throw new IllegalArgumentException("Choose at most 1000 records for export");
-        }
-        var ids = new LinkedHashSet<>(selected);
+    private byte[] export(CrudWeb<?, ?> web, RecordExchangeService.Export options, Supplier<List<String>> select) {
+        var access = access(web, options.language());
+        return WebOutputSupport.withViewSurface(
+                net.ximatai.muyun.spring.ability.output.RecordOutputSurface.EXPORT,
+                () -> exchange.exportQuery(access, select, options));
+    }
+
+    private ActionExecutionContext requireExport(CrudWeb<?, ?> web) {
         var context = actions.resolveActionCode(web.webScopeName(), PlatformAction.EXPORT.code(), Set.of());
         policies.requireAuthorized(context);
-        if (ids.isEmpty()) return List.of();
-        Criteria criteria = Criteria.of().in("id", List.copyOf(ids));
-        Set<String> allowed;
+        return context;
+    }
+
+    private Criteria exportCriteria(CrudWeb<?, ?> web, ActionExecutionContext context) {
+        if (web.service() instanceof DynamicEntityOperations) {
+            return records.mainReadCriteriaForAction(web.webScopeName(), PlatformAction.EXPORT.code());
+        }
+        if (web.service() instanceof DataScopeAbility<?> scoped) {
+            var scope = scoped.readScopeByPolicy(context.actionPolicy(), Criteria.of());
+            return scoped.withDataScopeTenant(scope, () -> scoped.activeCriteria(scope.criteria()));
+        }
+        return null;
+    }
+
+    /** A selection is checked before any page, query or sort can hide an unauthorized ID. */
+    private List<String> requireSelection(CrudWeb<?, ?> web, ActionExecutionContext context, List<String> selected) {
+        if (selected.stream().anyMatch(id -> id == null || id.isBlank()))
+            throw new IllegalArgumentException("Invalid record ID for export");
+        var ids = List.copyOf(new LinkedHashSet<>(selected));
+        for (int offset = 0; offset < ids.size(); offset += RecordExchangeService.MAX_ROWS) {
+            var batch = ids.subList(offset, Math.min(ids.size(), offset + RecordExchangeService.MAX_ROWS));
+            if (exportCount(web, context, Criteria.of().in("id", batch)) != batch.size()) {
+                throw new PlatformAccessDeniedException("Selected record is outside the export scope");
+            }
+        }
+        return ids;
+    }
+
+    private long exportCount(CrudWeb<?, ?> web, ActionExecutionContext context, Criteria criteria) {
+        var service = web.service();
+        if (service instanceof DynamicEntityOperations dynamic)
+            return dynamic.countForAction(PlatformAction.EXPORT.code(), criteria);
+        if (service instanceof DataScopeAbility<?> scoped) {
+            var scope = scoped.readScopeByPolicy(context.actionPolicy(), criteria);
+            return scoped.withDataScopeTenant(scope, () -> scoped.count(scope.criteria()));
+        }
+        return service.count(criteria);
+    }
+
+    /** Custom list adapters may return a subset of their rows outside the requested scope. */
+    private List<String> filterQueryIds(CrudWeb<?, ?> web, ActionExecutionContext context, List<String> ids) {
+        if (ids.isEmpty()) return ids;
+        var criteria = Criteria.of().in("id", ids);
+        if (exportCount(web, context, criteria) == ids.size()) return ids;
+        var page = PageRequest.of(1, ids.size());
+        List<? extends EntityContract> rows;
         if (web.service() instanceof DynamicEntityOperations dynamic) {
-            allowed = dynamic.pageForAction(PlatformAction.EXPORT.code(), criteria, PageRequest.of(1, ids.size()))
-                    .getRecords().stream().map(EntityContract::getId).collect(java.util.stream.Collectors.toSet());
+            rows = dynamic.pageForAction(PlatformAction.EXPORT.code(), criteria, page).getRecords();
         } else if (web.service() instanceof DataScopeAbility<?> scoped) {
             var scope = scoped.readScopeByPolicy(context.actionPolicy(), criteria);
-            allowed = scoped.withDataScopeTenant(scope, () -> scoped.list(scope.criteria(), PageRequest.of(1, ids.size()))
-                    .stream().map(EntityContract::getId).collect(java.util.stream.Collectors.toSet()));
+            rows = scoped.withDataScopeTenant(scope, () -> scoped.list(scope.criteria(), page));
         } else {
-            // Modules without data-scope capability still re-authorize VIEW on every exported row.
-            return List.copyOf(ids);
+            rows = web.service().list(criteria, page);
         }
-        if (explicitSelection && !allowed.containsAll(ids)) {
-            throw new PlatformAccessDeniedException("Selected record is outside the export scope");
-        }
+        var allowed = rows.stream().map(EntityContract::getId).collect(java.util.stream.Collectors.toSet());
         return ids.stream().filter(allowed::contains).toList();
     }
 
@@ -165,31 +206,27 @@ public final class RecordExchangeWebSupport {
      * Legacy transport keeps its compiled query/page contract while file identity and projection
      * share the common engine.
      */
-    public byte[] compatibilityExportQuery(
-            net.ximatai.muyun.spring.platform.exchange.exporter.DynamicExportCommand query) {
+    public byte[] compatibilityExportQuery(DynamicExportCommand query) {
+        return compatibilityExportQuery(query, List.of());
+    }
+
+    public byte[] compatibilityExportQuery(DynamicExportCommand query, List<String> selected) {
         String module = query.descriptor().moduleAlias();
-        var page =
-                new PageRequest(
-                        query.pageRequest().getOffset(),
-                        Math.min(
-                                query.pageRequest().getLimit(),
-                                RecordExchangeService.MAX_ROWS + 1));
-        var ids =
-                records
-                        .recordsForAction(
-                                module, PlatformAction.EXPORT, "record-exchange-compatibility")
-                        .list(
-                                query.descriptor().mainEntityAlias(),
-                                query.criteria(),
-                                page,
-                                query.sortArray())
-                        .stream()
-                        .map(DynamicRecord::getId)
-                        .toList();
-        return exchange.export(
-                access(controller(module)),
-                ids,
-                new RecordExchangeService.Export("DATA", LanguageContext.currentTag(), "UTC"));
+        var web = controller(module);
+        var options = new RecordExchangeService.Export("DATA", LanguageContext.currentTag(), "UTC");
+        return export(web, options, () -> {
+            var context = requireExport(web);
+            Criteria criteria = query.criteria();
+            if (!selected.isEmpty()) {
+                var allowed = requireSelection(web, context, selected);
+                criteria = Criteria.copyOf(criteria).and(Criteria.of().in("id", allowed));
+            }
+            var page = new PageRequest(query.pageRequest().getOffset(),
+                    Math.min(query.pageRequest().getLimit(), RecordExchangeService.MAX_ROWS + 1));
+            return records.recordsForAction(module, PlatformAction.EXPORT, "record-exchange-compatibility")
+                    .list(query.descriptor().mainEntityAlias(), criteria, page, query.sortArray())
+                    .stream().map(DynamicRecord::getId).toList();
+        });
     }
 
     public void requireCompatibilityFileRead(String module, byte[] bytes) {
@@ -218,21 +255,20 @@ public final class RecordExchangeWebSupport {
         }
     }
 
-    private List<String> queryIds(CrudWeb<?, ?> web, WebQueryRequest input, List<String> selected) {
-        WebQueryRequest query =
-                input == null ? new WebQueryRequest(null, List.of(), List.of()) : input;
+    private List<String> queryIds(CrudWeb<?, ?> web, WebQueryRequest input, ActionExecutionContext context,
+                                  List<String> selected) {
+        WebQueryRequest query = input == null ? new WebQueryRequest(null, List.of(), List.of()) : input;
+        Criteria restriction = selected.isEmpty() ? exportCriteria(web, context) : Criteria.of().in("id", selected);
+        Set<String> selection = Set.copyOf(selected);
         var result = new ArrayList<String>();
-        var conditions = new ArrayList<>(query.conditions());
-        if (!selected.isEmpty())
-            conditions.add(
-                    new WebQueryCondition(
-                            "id", "in", new ArrayList<Object>(new LinkedHashSet<>(selected))));
-        for (int page = 1; page <= 11; page++) {
+        var seen = new HashSet<String>();
+        int pageSize = 500;
+        for (int page = 1; ; page++) {
             var paged =
                     new WebQueryRequest(
-                            new WebPageRequest(page, 100),
+                            new WebPageRequest(page, pageSize),
                             false,
-                            conditions,
+                            query.conditions(),
                             query.criteria(),
                             query.queryForm(),
                             query.sorts(),
@@ -245,10 +281,23 @@ public final class RecordExchangeWebSupport {
                             query.navigationQueryKey(),
                             query.navigatorHostModuleAlias(),
                             query.navigatorTargetLevelKey());
-            var response = action(web, PlatformAction.QUERY, null, () -> web.query(paged));
-            if (response.total() > RecordExchangeService.MAX_ROWS)
-                throw new IllegalArgumentException(
-                        "查询超过 1000 条，请缩小范围后导出 / Narrow the export query");
+            var response = action(web, PlatformAction.QUERY, null,
+                    () -> ListQueryRestriction.within(paged, restriction, () -> web.query(paged)));
+            // A custom list may cap the requested page size. Keep its actual window stable
+            // so that a full but smaller first page cannot be mistaken for the final page.
+            if (page == 1 && response.pageSize() > 0 && response.pageSize() < pageSize)
+                pageSize = response.pageSize();
+            if (response.pageNum() != page || response.records().size() > pageSize
+                    || (!response.totalKnown() && !response.records().isEmpty() && response.pageSize() != pageSize)) {
+                throw new IllegalArgumentException("The list does not support stable export pagination");
+            }
+            // Published lists apply the authorized predicate before counting. Do not scan
+            // unbounded pages from a custom adapter which ignores it.
+            if ((response.totalKnown() && response.total() > RecordExchangeService.MAX_ROWS)
+                    || seen.size() + response.records().size() > RecordExchangeService.MAX_ROWS) {
+                throw new IllegalArgumentException("查询超过 1000 条，请缩小范围后导出 / Narrow the export query");
+            }
+            var pageIds = new ArrayList<String>();
             // Standard lists may return entity records or source-neutral published field
             // projections.
             for (Object record : response.records()) {
@@ -259,11 +308,25 @@ public final class RecordExchangeWebSupport {
                 if (!(id instanceof String value) || value.isBlank())
                     throw new IllegalStateException(
                             "The list projection has no stable record identity");
-                result.add(value);
+                if (!seen.add(value))
+                    throw new IllegalArgumentException("Duplicate export rows; choose a stable sort order");
+                pageIds.add(value);
             }
-            if (response.records().size() < 100 || result.size() >= response.total()) break;
+            // Custom list implementations can bypass the standard query compiler. Never trust
+            // returned identities, even when the selected IDs have already been authorized.
+            if (!selection.isEmpty() && !selection.containsAll(pageIds)) {
+                throw new PlatformAccessDeniedException("List returned a record outside the export selection");
+            }
+            result.addAll(selection.isEmpty() ? filterQueryIds(web, context, pageIds) : pageIds);
+            if (response.totalKnown() && seen.size() == response.total()) break;
+            if (response.totalKnown() && seen.size() > response.total())
+                throw new IllegalStateException("Inconsistent export query total");
+            if (pageIds.size() < pageSize) {
+                if (response.totalKnown()) throw new IllegalStateException("Incomplete export query result");
+                break;
+            }
         }
-        return result;
+        return List.copyOf(result);
     }
 
     private Access access(CrudWeb<?, ?> web, String language) {

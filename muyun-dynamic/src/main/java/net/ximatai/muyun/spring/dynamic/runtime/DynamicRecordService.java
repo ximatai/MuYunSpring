@@ -774,6 +774,15 @@ public class DynamicRecordService {
                 .recycleBinReadCriteria(scope.criteria())));
     }
 
+    /** Restrict a second read of the same main entity before it counts or pages its results. */
+    public Criteria mainReadCriteriaForAction(String moduleAlias, String actionCode) {
+        String alias = mainEntityAlias(moduleAlias);
+        ActionExecutionPolicy policy = access.entityActionPolicy(moduleAlias, alias, actionCode);
+        access.authorize(moduleAlias, policy, Set.of());
+        var scope = access.readScope(moduleAlias, policy, Criteria.of());
+        return access.withTenantScope(scope, () -> access.entityService(moduleAlias, alias).activeCriteria(scope.criteria()));
+    }
+
     public <R> R withQueryReadScope(String moduleAlias, Criteria criteria, Function<Criteria, R> action) {
         return queryRuntime.withQueryReadScope(moduleAlias, criteria, action);
     }

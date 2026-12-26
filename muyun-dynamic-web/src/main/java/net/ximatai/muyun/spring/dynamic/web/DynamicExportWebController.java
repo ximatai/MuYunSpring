@@ -14,7 +14,6 @@ import net.ximatai.muyun.spring.common.exception.PlatformException;
 import net.ximatai.muyun.spring.common.platform.ActionEndpoint;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
-import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
 import net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.dynamic.descriptor.DynamicEntityDescriptor;
@@ -77,7 +76,9 @@ public class DynamicExportWebController {
         tenantScope(moduleAlias, () -> {
             DynamicModuleDescriptor descriptor = recordService.describe(moduleAlias);
             requireExchangeCapability(descriptor);
-            byte[] bytes = exportFacade.compatibilityExportQuery(selectedExportCommand(descriptor, request));
+            if (request == null) throw new PlatformException("dynamic selected export ids must not be empty");
+            var ids = selectedIds(request.ids());
+            byte[] bytes = exportFacade.compatibilityExportQuery(exportCommand(descriptor, request.query()), ids);
             writeXlsx(response, moduleAlias.replace('.', '_') + "-selected-export.xlsx", bytes);
             return null;
         });
@@ -97,16 +98,6 @@ public class DynamicExportWebController {
         DynamicWebQueryFieldSupport.validatePhysicalSorts(operations, normalized.sorts());
         return new DynamicExportCommand(descriptor, criteria, exportPage(normalized),
                 List.of(DynamicWebQueryMapper.sorts(normalized.sorts())));
-    }
-
-    private DynamicExportCommand selectedExportCommand(DynamicModuleDescriptor descriptor,
-                                                       DynamicSelectedExportRequest request) {
-        DynamicSelectedExportRequest normalized = request == null
-                ? new DynamicSelectedExportRequest(List.of(), null) : request;
-        List<String> ids = selectedIds(normalized.ids());
-        DynamicExportCommand query = exportCommand(descriptor, normalized.query());
-        Criteria criteria = Criteria.copyOf(query.criteria()).and(Criteria.of().in(StandardEntitySchema.ID_FIELD, ids));
-        return new DynamicExportCommand(descriptor, criteria, query.pageRequest(), query.sorts());
     }
 
     private PageRequest exportPage(WebQueryRequest request) {

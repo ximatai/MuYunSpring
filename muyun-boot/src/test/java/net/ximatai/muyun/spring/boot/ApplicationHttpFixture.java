@@ -285,6 +285,12 @@ abstract class ApplicationHttpFixture {
     }
 
     void installDynamicReferenceTarget(String applicationAlias, String moduleAlias, String entityAlias, boolean recycleBin) {
+        installDynamicReferenceTarget(applicationAlias, moduleAlias, entityAlias,
+                recycleBin ? Map.of(EntityCapability.RECYCLE_BIN, true) : Map.of());
+    }
+
+    void installDynamicReferenceTarget(String applicationAlias, String moduleAlias, String entityAlias,
+                                       Map<EntityCapability, Boolean> capabilities) {
         try (CurrentUserContext.Scope user = CurrentUserContext.use(
                 CurrentUser.systemUser("dynamic-reference-fixture", "Dynamic reference fixture"));
              TenantContext.Scope ignored = TenantContext.system("install dynamic reference target fixture")) {
@@ -300,15 +306,20 @@ abstract class ApplicationHttpFixture {
                 module.setModuleKind(ModuleKind.DYNAMIC);
                 module.setTitle("Dynamic reference target");
                 moduleService.insert(module);
-                moduleActionRegistrar.registerAll(List.of(PlatformAction.MENU, PlatformAction.CREATE, PlatformAction.VIEW, PlatformAction.UPDATE)
-                        .stream()
+                var actions = new java.util.ArrayList<>(List.of(PlatformAction.MENU, PlatformAction.CREATE,
+                        PlatformAction.VIEW, PlatformAction.UPDATE));
+                if (capabilities.containsKey(EntityCapability.EXCHANGE)) {
+                    actions.add(PlatformAction.QUERY);
+                    actions.add(PlatformAction.EXPORT);
+                }
+                moduleActionRegistrar.registerAll(actions.stream()
                         .map(action -> dynamicStandardAction(moduleAlias, entityAlias, action))
                         .toList());
 
                 ModuleMainMetadataCreationResult main = metadataOrchestrationService.createMainMetadata(moduleAlias,
                         new ModuleMainMetadataCreateCommand(entityAlias, "Dynamic reference target", null,
                                 applicationAlias + "_" + entityAlias, true));
-                if (recycleBin) {
+                if (capabilities.containsKey(EntityCapability.RECYCLE_BIN)) {
                     metadataOrchestrationService.createChildMetadata(moduleAlias, main.relation().getId(),
                             new net.ximatai.muyun.spring.platform.metadata.ModuleChildMetadataCreateCommand(
                                     "line", "Retained child", null, applicationAlias + "_line"));
@@ -324,7 +335,7 @@ abstract class ApplicationHttpFixture {
                 title.setTitleField(Boolean.TRUE);
                 title.setEnabled(Boolean.TRUE);
                 MetadataRelationChangeSetPreviewCommand proposal = new MetadataRelationChangeSetPreviewCommand(
-                        main.metadata().getVersion(), recycleBin ? Map.of(net.ximatai.muyun.spring.common.platform.EntityCapability.RECYCLE_BIN, true) : Map.of(), List.of(new MetadataFieldChangeSetDraft(
+                        main.metadata().getVersion(), capabilities, List.of(new MetadataFieldChangeSetDraft(
                                 MetadataFieldChangeSetDraft.Operation.ADD, null, null, title)));
                 MetadataRelationChangeSetPreview preview = metadataChangeSetPreviewService.preview(moduleAlias,
                         main.relation().getId(), proposal);

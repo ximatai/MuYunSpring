@@ -165,11 +165,12 @@ final class CrudWebRuntimeSupport {
 
     static Criteria navigatorCriteria(CrudWeb<?, ?> controller, WebQueryRequest request) {
         String uiConfigId = request == null ? null : request.uiConfigId();
-        return PageContextScopePolicy.criteria(
+        Criteria navigation = PageContextScopePolicy.criteria(
                 pageContextBindings(controller, uiConfigId, PageContextTarget.LIST_QUERY),
                 request == null ? Map.of() : request.externalQueryValues(), false,
                 controller.webScopeName(), net.ximatai.muyun.spring.common.platform.PlatformAction.QUERY,
                 controller.pageSelectionContextResolvers());
+        return ListQueryRestriction.apply(request, navigation);
     }
 
     static List<PageContextBindingDefinition> recordScopeBindings(CrudWeb<?, ?> controller) {

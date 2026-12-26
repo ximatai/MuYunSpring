@@ -21,7 +21,6 @@ import net.ximatai.muyun.spring.dynamic.runtime.DynamicEntityOperations;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecord;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
 import net.ximatai.muyun.spring.platform.exchange.exporter.DynamicExportCommand;
-import net.ximatai.muyun.spring.platform.exchange.exporter.DynamicExportFacade;
 import net.ximatai.muyun.spring.platform.module.ModuleKind;
 import net.ximatai.muyun.spring.platform.ui.PlatformQueryGroupOperator;
 import net.ximatai.muyun.spring.platform.web.ModuleExecutionPlan;
@@ -49,8 +48,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -82,6 +81,7 @@ class DynamicExportWebControllerTest {
             return criteria;
         });
         when(exports.compatibilityExportQuery(any())).thenReturn(new byte[]{7, 8, 9});
+        when(exports.compatibilityExportQuery(any(), any())).thenReturn(new byte[]{7, 8, 9});
         mvc = MockMvcBuilders.standaloneSetup(new DynamicExportWebController(
                         records, mock(ActiveTenantVerifier.class), exports, plans))
                 .setControllerAdvice(new PlatformWebExceptionHandler())
@@ -141,16 +141,13 @@ class DynamicExportWebControllerTest {
                                  "sorts":[{"field":"orderNo","desc":true}],"externalQueryValues":{"ownerId":"user-1"}}}
                                 """))
                 .andExpect(status().isOk());
-        var command = command();
+        var captor = ArgumentCaptor.forClass(DynamicExportCommand.class);
+        verify(exports).compatibilityExportQuery(captor.capture(), org.mockito.ArgumentMatchers.eq(List.of("order-1", "order-2")));
+        var command = captor.getValue();
         assertClause(command.criteria(), "ownerId", CriteriaOperator.EQ, "user-1");
         assertThat(command.pageRequest().getOffset()).isZero();
         assertThat(command.pageRequest().getLimit()).isEqualTo(Integer.MAX_VALUE);
         assertThat(command.sorts()).hasSize(1);
-        assertThat(clauses(command.criteria())).anySatisfy(clause -> {
-            assertThat(clause.getField()).isEqualTo("id");
-            assertThat(clause.getOperator()).isEqualTo(CriteriaOperator.IN);
-            assertThat(clause.getValues()).containsExactly("order-1", "order-2");
-        });
     }
 
     @Test
@@ -158,7 +155,7 @@ class DynamicExportWebControllerTest {
         mvc.perform(post("/{module}/export/data", MODULE).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"uiConfigId\":\"ui-old\"}")).andExpect(status().isConflict());
         mvc.perform(post("/{module}/export/data", MODULE)).andExpect(status().isBadRequest());
-        verify(exports, never()).compatibilityExportQuery(any());
+        verifyNoInteractions(exports);
     }
 
     @Test
@@ -167,7 +164,7 @@ class DynamicExportWebControllerTest {
                 PageContextBindingDefinition.navigator("owner", net.ximatai.muyun.spring.platform.web.PageContextTarget.LIST_QUERY, "ownerId")))));
         mvc.perform(post("/{module}/export/data", MODULE).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"uiConfigId\":\"ui-list\",\"unpaged\":true}")).andExpect(status().isBadRequest());
-        verify(exports, never()).compatibilityExportQuery(any());
+        verifyNoInteractions(exports);
     }
 
     @Test
@@ -179,7 +176,7 @@ class DynamicExportWebControllerTest {
             mvc.perform(post("/{module}/export/data", MODULE).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"uiConfigId\":\"ui-list\"," + extra + "}")).andExpect(status().isBadRequest());
         }
-        verify(exports, never()).compatibilityExportQuery(any());
+        verifyNoInteractions(exports);
     }
 
     @Test
@@ -188,7 +185,7 @@ class DynamicExportWebControllerTest {
                 .content("{\"ids\":[]}")).andExpect(status().isBadRequest());
         when(records.describe(MODULE)).thenReturn(descriptor(false));
         mvc.perform(post("/{module}/export/data", MODULE)).andExpect(status().isBadRequest());
-        verify(exports, never()).compatibilityExportQuery(any());
+        verifyNoInteractions(exports);
     }
 
     private DynamicExportCommand command() {

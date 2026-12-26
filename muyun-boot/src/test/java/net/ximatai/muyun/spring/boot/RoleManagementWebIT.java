@@ -3,10 +3,12 @@ package net.ximatai.muyun.spring.boot;
 import com.fasterxml.jackson.databind.JsonNode;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.time.PlatformTimeService;
 import net.ximatai.muyun.spring.iam.role.DefaultOrganizationRoleProvisioner;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
+import net.ximatai.muyun.spring.platform.exchange.RecordExchangeReceipts;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,9 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
 
     @MockitoSpyBean
     private PlatformModuleService modules;
+
+    @MockitoSpyBean
+    private RecordExchangeReceipts receipts;
 
     private HttpHeaders admin;
     private HttpHeaders selection;
@@ -523,14 +528,109 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(get(roster).size()).isEqualTo(3);
     }
 
+    private Sales exportableSales() {
+        var sales = salesWithTwoPositions(Map.of(EntityCapability.EXCHANGE, true));
+        post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", List.of(
+                Map.of("moduleAlias", sales.module(), "actionCode", "view", "dataScopePolicy", "all"),
+                Map.of("moduleAlias", sales.module(), "actionCode", "export", "dataScopePolicy", "owner"))), admin);
+        post("/iam.employee/" + sales.employee() + "/roles",
+                Map.of("changes", List.of(add(sales.standard(), sales.first()))), admin);
+        return sales;
+    }
+
+    @Test
+    void selectedExportsRejectMixedScopesOnBothTransports() {
+        var sales = exportableSales();
+        var selected = Map.of("ids", List.of(sales.own(), sales.colleague()));
+        for (var path : List.of("/exchange/files/export", "/export/selected")) {
+            var endpoint = "/" + sales.module() + path;
+            var allowed = restTemplate.exchange(endpoint, HttpMethod.POST,
+                    new HttpEntity<>(Map.of("ids", List.of(sales.own())), sales.user()), byte[].class);
+            assertThat(allowed.getStatusCode()).as("%s %s", path, allowed.getStatusCode().isError()
+                    ? new String(allowed.getBody(), java.nio.charset.StandardCharsets.UTF_8) : "").isEqualTo(HttpStatus.OK);
+            for (var body : List.of(selected, Map.of("ids", selected.get("ids"), "query",
+                    Map.of("page", Map.of("pageNum", 1, "pageSize", 1))))) {
+                var rejected = restTemplate.exchange(endpoint, HttpMethod.POST,
+                        new HttpEntity<>(body, sales.user()), byte[].class);
+                assertThat(rejected.getStatusCode()).as("%s %s", path, body).isEqualTo(HttpStatus.FORBIDDEN);
+            }
+        }
+    }
+
+    @Test
+    void exportCannotMixTheAuthorizedOwnerWithContentWrittenAfterReassignment() throws Exception {
+        var sales = exportableSales();
+        var table = sales.module().replace('.', '_');
+        var changed = new java.util.concurrent.atomic.AtomicBoolean();
+        // A second connection commits the reassignment between selection and reopening the row.
+        doAnswer(call -> {
+            if (changed.compareAndSet(false, true)) {
+                var update = java.util.concurrent.CompletableFuture.supplyAsync(() -> jdbcTemplate.update(
+                        "update " + table + " set auth_user_id = ?, title = ? where id = ?",
+                        "someone-else", "Restricted revision", sales.own()));
+                assertThat(update.get(10, java.util.concurrent.TimeUnit.SECONDS)).isEqualTo(1);
+            }
+            return call.callRealMethod();
+        }).when(receipts).document(org.mockito.ArgumentMatchers.eq(sales.module()),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        var endpoint = "/" + sales.module() + "/exchange/files/export";
+        var request = new HttpEntity<>(Map.of("ids", List.of(sales.own())), sales.user());
+        var result = restTemplate.exchange(endpoint, HttpMethod.POST, request, byte[].class);
+        assertThat(changed).isTrue();
+        assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(workbookXml(result.getBody())).contains("east_" + tenant).doesNotContain("Restricted revision");
+        var next = restTemplate.exchange(endpoint, HttpMethod.POST, request, byte[].class);
+        assertThat(next.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private static String workbookXml(byte[] bytes) throws java.io.IOException {
+        var xml = new StringBuilder();
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if (entry.getName().endsWith(".xml")) xml.append(new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+        return xml.toString();
+    }
+
+    @Test
+    void queryExportLimitsTheAuthorizedResultRatherThanTheVisibleList() throws Exception {
+        var sales = exportableSales();
+        var table = sales.module().replace('.', '_');
+        jdbcTemplate.update("insert into " + table + " (id, tenant_id, title, auth_user_id, deleted) "
+                + "select 'other_' || n, ?, 'Unauthorized contract', 'someone-else', false from generate_series(1,1000) n", tenant);
+        assertThat(post("/" + sales.module() + "/query", Map.of(), sales.user()).path("total").asInt()).isGreaterThan(1000);
+        var response = restTemplate.exchange("/" + sales.module() + "/exchange/files/export", HttpMethod.POST,
+                new HttpEntity<>(Map.of("query", Map.of()), sales.user()), byte[].class);
+        assertThat(response.getStatusCode()).as("%s", response.getStatusCode().isError()
+                ? new String(response.getBody(), java.nio.charset.StandardCharsets.UTF_8) : "").isEqualTo(HttpStatus.OK);
+        assertThat(workbookXml(response.getBody())).contains("east_" + tenant).doesNotContain("Unauthorized contract", "west_" + tenant);
+        post("/iam.role/grant/" + sales.standard(), Map.of("moduleAlias", sales.module(),
+                "actionCode", "export", "dataScopePolicy", "all"), admin);
+        var endpoint = "/" + sales.module() + "/exchange/files/export";
+        var tooMany = restTemplate.exchange(endpoint, HttpMethod.POST,
+                new HttpEntity<>(Map.of("query", Map.of()), sales.user()), JsonNode.class);
+        assertThat(tooMany.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(tooMany.getBody().path("message").asText()).contains("1000");
+        var ids = java.util.stream.IntStream.rangeClosed(1, 101).mapToObj(i -> "other_" + i).toList();
+        var selected = restTemplate.exchange(endpoint, HttpMethod.POST,
+                new HttpEntity<>(Map.of("query", Map.of(), "ids", ids), sales.user()), byte[].class);
+        assertThat(selected.getStatusCode()).as("server-side selection is independent of the client query limit")
+                .isEqualTo(HttpStatus.OK);
+    }
+
     private record Sales(String module, String employee, String first, String second, String own,
                          String colleague, String outside, HttpHeaders user, String standard) {}
 
     private Sales salesWithTwoPositions() {
+        return salesWithTwoPositions(Map.of());
+    }
+
+    private Sales salesWithTwoPositions(Map<EntityCapability, Boolean> capabilities) {
         openTenant(this::insertActiveTenant);
         String app = "sales" + Long.toUnsignedString(System.nanoTime(), 36);
         String module = app + ".contract";
-        installDynamicReferenceTarget(app, module, "contract");
+        installDynamicReferenceTarget(app, module, "contract", capabilities);
         openTenantApplication(tenant, app);
 
         String org = "o_" + tenant, employee = "e_" + tenant;
