@@ -5,22 +5,30 @@ import type {
   RolePermissionAction,
   RolePermissionExplanation,
   RolePermissionOverview,
-  UserSelectorItem,
 } from '@muyun/web-contracts';
-import { ManagementTabs, presentPlatformError } from '@muyun/platform-components';
+import {
+  ManagementTabs,
+  ReferencePicker,
+  createUserReferencePickerProvider,
+  userReferencePickerColumns,
+  presentPlatformError,
+} from '@muyun/platform-components';
 import { UiButton, UiEmpty, UiInput, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { createRoleGrantClient } from './roleGrantClient';
 import { membershipLabels } from './roleMembership';
 import { rolePresentation } from './rolePresentation';
 import RolePermissionOverviewPanel from './RolePermissionOverviewPanel.vue';
 import PermissionDiagnosis from './PermissionDiagnosis.vue';
-import { useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
+import { useAuthenticationScope, useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
 import RoleTenantPicker from './RoleTenantPicker.vue';
 
 const props = defineProps<{ userId?: string; tenantId?: string }>();
 const user = useCurrentUserContext();
+const authentication = useAuthenticationScope();
+const identity = computed(() => JSON.stringify([user?.value?.userId, user?.value?.tenantId]));
 const system = computed(() => !!user?.value?.system);
 const tenant = ref(props.tenantId);
+const canBrowse = computed(() => (!user || !!user.value) && (!system.value || !!tenant.value));
 const language = useLanguageContext();
 const t = language.t;
 const { job, roleNames } = membershipLabels(language);
@@ -30,11 +38,12 @@ const client = createRoleGrantClient(
   })),
 );
 const { actionTitle } = rolePresentation(language);
-const users = shallowRef<UserSelectorItem[]>([]);
-const keyword = ref('');
 const selected = ref('');
-const accountsLoading = ref(false);
-const unavailable = ref(false);
+const accountReload = ref(0);
+const accountColumns = userReferencePickerColumns.filter((column) => column.key === 'account');
+function candidate(id: string, username?: string) {
+  return { id, title: username || id, account: username || id };
+}
 const overviewError = ref(false);
 const snapshot = shallowRef<RolePermissionOverview>();
 const overview = computed(() => {
@@ -55,21 +64,33 @@ const recordId = ref('');
 const inspecting = ref(false);
 const result = shallowRef<RolePermissionExplanation>();
 const scroll = ref<HTMLElement>();
-let searchRevision = 0;
 let accountRevision = 0;
 let inspectionRevision = 0;
-let nextPage = 1;
-let timer: ReturnType<typeof setTimeout> | undefined;
-const options = computed(() => {
-  const items = users.value.map((user) => ({
-    label: [user.employeeTitle, user.username, user.departmentTitle].filter(Boolean).join(' · ') || user.id,
-    value: user.id,
-  }));
-  if (selected.value && !items.some((item) => item.value === selected.value)) {
-    items.unshift({ label: overview.value?.username || selected.value, value: selected.value });
-  }
-  return items;
-});
+// The inspection endpoint projects account names only. Never fall back to the general IAM directory.
+const accounts = computed(() =>
+  createUserReferencePickerProvider({
+    sourceIdentity: {
+      targetModuleAlias: 'iam.user',
+      source: { kind: 'businessPurpose', id: 'iam.permission_query.accounts' },
+      authorizationScope: system.value ? tenant.value : user?.value?.tenantId,
+    },
+    async searchPage({ keyword, pageNum, pageSize }) {
+      const result = await client.inspectionAccounts({
+        keyword: keyword || undefined,
+        page: { pageNum, pageSize },
+      });
+      return {
+        records: result.records.map(({ id, username }) => candidate(id, username)),
+        total: result.total,
+      };
+    },
+    async resolveUsers(ids) {
+      // The only persisted selection is the subject of this authorized overview.
+      const subject = snapshot.value;
+      return subject && ids.includes(subject.userId) ? [candidate(subject.userId, subject.username)] : [];
+    },
+  }),
+);
 const moduleOptions = computed(() =>
   (overview.value?.modules ?? []).map((m) => ({
     label: [m.applicationTitle, m.title].filter(Boolean).join(' / '),
@@ -92,34 +113,6 @@ watch(
 function report(cause: unknown) {
   presentPlatformError(cause, { language, source: 'permission-query', phase: 'load' });
 }
-async function list(page = 1) {
-  if (page < 1) return;
-  const request = ++searchRevision;
-  accountsLoading.value = true;
-  try {
-    const response = await client.inspectionAccounts({
-      keyword: keyword.value.trim() || undefined,
-      page: { pageNum: page, pageSize: 40 },
-    });
-    if (request !== searchRevision) return;
-    users.value = page === 1 ? response.records : [...users.value, ...response.records];
-    unavailable.value = false;
-    nextPage = page < response.pages ? page + 1 : 0;
-  } catch (cause) {
-    if (request !== searchRevision) return;
-    unavailable.value = true;
-    report(cause);
-  } finally {
-    if (request === searchRevision) accountsLoading.value = false;
-  }
-}
-function search(value: string) {
-  if (timer) clearTimeout(timer);
-  keyword.value = value;
-  searchRevision++;
-  nextPage = 0;
-  timer = setTimeout(() => void list(), 230);
-}
 function clearResult() {
   inspectionRevision++;
   inspecting.value = false;
@@ -141,7 +134,6 @@ async function chooseAccount(value: unknown) {
   chooseModule('');
   mode.value = 'overview';
   loading.value = !!userId;
-  if (keyword.value) search('');
   if (!userId) return;
   try {
     const account = await client.overview(userId);
@@ -195,40 +187,36 @@ onActivated(() => {
   visible.value = true;
 });
 watch(
-  [() => props.userId, tenant, system, visible],
-  async ([userId, value, isSystem, shown], previous, onCleanup) => {
-    let active = true;
-    onCleanup(() => {
-      active = false;
-    });
-    if (timer) clearTimeout(timer);
-    searchRevision++;
-    accountsLoading.value = false;
-    unavailable.value = false;
-    keyword.value = '';
-    users.value = [];
-    nextPage = 0;
-    if (!shown) {
+  [() => props.userId, tenant, system, visible, identity, () => authentication?.value, canBrowse],
+  ([userId, value, isSystem, shown, principal, session, allowed], previous) => {
+    const scopeChanged =
+      previous[1] !== value ||
+      previous[2] !== isSystem ||
+      previous[4] !== principal ||
+      previous[5] !== session;
+    if (scopeChanged || !allowed) {
+      accountReload.value++;
+      selected.value = '';
+    }
+    if (!shown || !allowed) {
       accountRevision++;
+      loading.value = false;
+      overviewError.value = false;
       snapshot.value = undefined;
       clearResult();
       return;
     }
-    const returning = previous[3] === false && previous[1] === value && previous[2] === isSystem;
+    const returning = previous[3] === false && !scopeChanged;
+    const matchesTenant = isSystem
+      ? value === props.tenantId
+      : !props.tenantId || !user?.value?.tenantId || user.value.tenantId === props.tenantId;
     const target =
-      userId && (!isSystem || (value && value === props.tenantId))
-        ? userId
-        : returning && !userId && !previous[0]
-          ? selected.value
-          : undefined;
-    await chooseAccount(target);
-    if (active && (!isSystem || value) && !overviewError.value) await list();
+      userId && matchesTenant ? userId : returning && !userId && !previous[0] ? selected.value : undefined;
+    void chooseAccount(target);
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
-  if (timer) clearTimeout(timer);
-  searchRevision++;
   accountRevision++;
   inspectionRevision++;
 });
@@ -238,24 +226,25 @@ onBeforeUnmount(() => {
     <header>
       <h2>{{ t('platform.role.inspection', '权限查询') }}</h2>
       <RoleTenantPicker v-if="system" v-model:value="tenant" />
-      <UiSelect
+      <ReferencePicker
+        v-if="visible && canBrowse"
+        :key="accountReload"
         class="account-select"
-        :disabled="system && !tenant"
-        :value="selected || undefined"
-        :options="options"
-        :loading="accountsLoading"
-        :aria-label="t('platform.role.account', '账号')"
-        show-search
-        :filter-option="false"
+        mode="dropdown"
+        :value="snapshot?.userId"
+        :provider="accounts"
+        :columns="accountColumns"
+        :page-size="40"
+        :dropdown-search-delay="230"
+        :title="t('platform.role.account', '账号')"
         :placeholder="t('platform.role.search-user', '输入账号名搜索')"
-        @search="search"
-        @reach-end="!accountsLoading && list(nextPage)"
+        :search-placeholder="t('platform.role.search-user', '输入账号名搜索')"
         @update:value="chooseAccount"
       />
       <UiButton
-        :disabled="loading || inspecting || (system && !tenant)"
+        :disabled="loading || inspecting || !canBrowse"
         icon-name="reload"
-        @click="selected ? chooseAccount(selected) : list()"
+        @click="selected ? chooseAccount(selected) : accountReload++"
       >
         {{ t('platform.role.refresh', '刷新') }}
       </UiButton>
@@ -266,7 +255,7 @@ onBeforeUnmount(() => {
         :description="
           system && !tenant
             ? t('platform.role.select-tenant', '选择目标租户')
-            : unavailable || overviewError
+            : overviewError
               ? t(
                   'platform.role.admin-only',
                   '查询不可用。请确认已进入有效租户，具有管理员权限，且目标账号已启用。',
@@ -393,7 +382,7 @@ header,
   padding: 16px 16px 8px;
   gap: 12px;
 }
-header :deep(.account-select) {
+header .account-select {
   flex: 1 1 200px;
   max-width: 430px;
   min-width: 0;

@@ -22,12 +22,14 @@ async function setup(
   const props = ref(initial);
   const visible = ref(true);
   const language = createLanguageContext({ languageTag: 'zh-CN' });
+  const principal = ref({ userId: 'admin', system, tenantId: system ? undefined : 'tenant1' });
+  const session = ref(Symbol());
   const wrapper = mount(
     defineComponent({
       setup() {
         provideModuleContextConfig({ http });
         provideLanguageContext(language);
-        provideCurrentUserContext(ref({ userId: 'admin', system, tenantId: system ? undefined : 'tenant1' }));
+        provideCurrentUserContext(principal, session);
         return () => h(KeepAlive, () => (visible.value ? h(PermissionQueryView, props.value) : null));
       },
     }),
@@ -35,7 +37,7 @@ async function setup(
   );
   cleanup.push(() => wrapper.unmount());
   await flushPromises();
-  return { wrapper, requests, language, props, visible };
+  return { wrapper, requests, language, props, visible, principal, session };
 }
 
 it('opens a person in the active tenant and inspects an action without executing it', async () => {
@@ -369,4 +371,54 @@ it('matches granted actions by code and ignores an old response after a manual r
   await flushPromises();
   expect(wrapper.text()).not.toContain('功能权限通过');
   expect(wrapper.get('.fields button').attributes('disabled')).toBeDefined();
+});
+
+it('resolves a direct account only from its authorized overview and drops an old tenant page', async () => {
+  let release!: (page: unknown) => void;
+  const oldPage = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { wrapper, requests } = await setup(true, { tenantId: 'tenant1', userId: 'user1' }, (req) => {
+    if (!req.path.endsWith('/accounts')) return;
+    if (req.headers?.['X-MuYun-Tenant-Id'] === 'tenant1') return oldPage;
+    return { records: [{ id: 'user2', username: 'same-team' }], total: 1 };
+  });
+  const options = () => wrapper.getComponent(UiSelect).props('options');
+  expect(options()).toEqual([expect.objectContaining({ value: 'user1', label: 'zsan' })]);
+  await wrapper.getComponent(RoleTenantPicker).vm.$emit('update:value', 'tenant2');
+  await flushPromises();
+  release({ records: [{ id: 'old', username: 'expired' }], total: 1 });
+  await flushPromises();
+  expect(options()).toEqual([expect.objectContaining({ value: 'user2', label: 'same-team' })]);
+  expect(requests.every(({ path }) => path.startsWith('/iam.permission_query/'))).toBe(true);
+  expect(wrapper.text()).not.toContain('销售负责人');
+});
+
+it('invalidates account labels and late decisions when a retained lookup crosses sessions or tenants', async () => {
+  let complete!: (value: ReturnType<typeof explanation>) => void;
+  const pending = new Promise((resolve) => {
+    complete = resolve;
+  });
+  const { wrapper, principal, session, requests } = await setup(false, {}, (req) =>
+    req.path.endsWith('/explain') ? pending : undefined,
+  );
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user1');
+  await flushPromises();
+  await wrapper.get('.entry button').trigger('click');
+  await flushPromises();
+  principal.value.tenantId = 'tenant2';
+  await flushPromises();
+  complete(explanation({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' }));
+  await flushPromises();
+  expect(wrapper.getComponent(UiSelect).props('value')).toBeUndefined();
+  expect(wrapper.find('.diagnosis').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('销售负责人');
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user2');
+  await flushPromises();
+  expect(wrapper.getComponent(UiSelect).props('value')).toBe('user2');
+  session.value = Symbol();
+  await flushPromises();
+  expect(wrapper.getComponent(UiSelect).props('value')).toBeUndefined();
+  expect(requests.filter((r) => r.path.endsWith('/accounts'))).toHaveLength(3);
+  expect(requests.filter((r) => r.path.includes('/overview/'))).toHaveLength(2);
 });

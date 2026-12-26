@@ -291,7 +291,7 @@ function clearWorkspacePushAnimations() {
     transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.management-explorer-column-content :slotted(*) {
+.management-explorer-column-content > :slotted(*) {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;

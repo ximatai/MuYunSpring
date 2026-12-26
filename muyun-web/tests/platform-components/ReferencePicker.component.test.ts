@@ -1316,3 +1316,43 @@ it('isolates historical titles, candidates and late responses when a retained pr
   expect(wrapper.emitted('update:value')).toEqual([[['west-24', 'east-1']]]);
   expect(wrapper.text()).not.toContain('旧授权');
 });
+
+it('debounces dropdown discovery and drops previous results and timers across authorization scopes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const old = deferred<{ records: ReferencePickerCandidate[]; total: number }>();
+  const searchPage = vi
+    .fn()
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValue({ records, total: records.length });
+  const wrapper = mountPicker({
+    mode: 'dropdown',
+    provider: provider({ searchPage }),
+    dropdownSearchDelay: 200,
+  });
+  try {
+    const field = wrapper.getComponent({ name: 'UiSelect' });
+    expect(searchPage).toHaveBeenCalledTimes(1);
+    field.vm.$emit('search', 'A');
+    field.vm.$emit('search', 'A-01');
+    old.resolve({ records, total: 2 });
+    await flushPromises();
+    expect(field.props('options')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchPage).toHaveBeenCalledTimes(2);
+    expect(searchPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'A-01', pageNum: 1 }));
+    expect(field.props('options')).toHaveLength(2);
+    field.vm.$emit('search', 'previous tenant');
+    await wrapper.setProps({ reloadKey: 'next-tenant' });
+    await vi.advanceTimersByTimeAsync(210);
+    expect(searchPage).toHaveBeenCalledTimes(3);
+    expect(searchPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '', pageNum: 1 }));
+    field.vm.$emit('search', 'disabled');
+    await wrapper.setProps({ disabled: true });
+    await vi.advanceTimersByTimeAsync(210);
+    expect(searchPage).toHaveBeenCalledTimes(3);
+    expect(field.props('loading')).toBe(false);
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
+});

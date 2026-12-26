@@ -2,15 +2,20 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { provideLanguageContext, createLanguageContext, provideModuleContextConfig } from '@muyun/web-core';
+import {
+  providePageLayout,
+  provideLanguageContext,
+  createLanguageContext,
+  provideModuleContextConfig,
+} from '@muyun/web-core';
 import PermissionQueryView from '@/views/PermissionQueryView.vue';
 import RoleManagementView from '@/views/RoleManagementView.vue';
 import { roleHttp } from './roleFixtures';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
-async function mountPage(query = false) {
-  const { http } = roleHttp();
+async function mountPage(query = false, respond?: Parameters<typeof roleHttp>[0]) {
+  const { http } = roleHttp(respond);
   const language = createLanguageContext({ languageTag: 'zh-CN' });
   await page.viewport(1360, 820);
   const host = document.createElement('div');
@@ -22,6 +27,7 @@ async function mountPage(query = false) {
       setup() {
         provideModuleContextConfig({ http });
         provideLanguageContext(language);
+        providePageLayout('workspace');
         return () => (query ? h(PermissionQueryView, { userId: 'user1' }) : h(RoleManagementView));
       },
     }),
@@ -45,7 +51,11 @@ it('keeps the matrix, summary, scope editor and mobile role list reachable at re
     expect(visible('.role-page article')).toBe(true);
     const access = page.getByRole('checkbox', { name: '回款记录 · 查看', exact: true });
     await expect.element(access).toBeVisible();
-    const heading = app.get('.headline h2').element.getBoundingClientRect();
+    const list = app.get('aside .list').element;
+    expect(list.clientHeight).toBeGreaterThan(450);
+    expect(app.get('aside .scope').element.clientHeight).toBeLessThan(50);
+    expect(app.get('aside input').element.clientHeight).toBeLessThan(50);
+    const heading = app.get('article h2').element.getBoundingClientRect();
     const selectedTab = app.get('[role="tab"][aria-selected="true"]').element;
     expect(Math.abs(heading.left - selectedTab.getBoundingClientRect().left)).toBeLessThan(2);
     host.style.setProperty('--muyun-primary', 'rgb(60, 110, 155)');
@@ -67,7 +77,7 @@ it('keeps the matrix, summary, scope editor and mobile role list reachable at re
     expect(app.get('[role="tab"][aria-selected="true"]').text()).toBe('数据范围');
     await page.viewport(390, 790);
     await flushPromises();
-    expect(visible('.role-page aside')).toBe(true);
+    await expect.poll(() => visible('.role-page aside')).toBe(true);
     await userEvent.click(app.get('[data-role-id="sales"]').element);
     expect(visible('.role-page article')).toBe(true);
     await page.getByRole('tab', { name: '功能权限', exact: true }).click();
@@ -109,6 +119,7 @@ it('shows the current assignments, separates positions and keeps the pending sav
     await page.getByRole('button', { name: '加入草稿（1）' }).click();
     await expect.element(page.getByText('待添加')).toBeVisible();
     await page.viewport(390, 790);
+    await expect.element(page.getByRole('button', { name: '新建角色组' })).toBeVisible();
     await userEvent.click(app.get('[data-role-id="sales"]').element);
     checkWidth('.members');
     checkWidth('.members .list');
@@ -185,6 +196,63 @@ it('keeps the role assignment choice labeled, keyboard accessible and usable on 
     const el = group.element();
     expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth + 1);
     await page.getByRole('button', { name: /取\s*消/ }).click();
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});
+
+it('keeps the same editor, pending changes and filter on a round trip through the compact navigator', async () => {
+  const { app, host, visible, checkWidth } = await mountPage();
+  try {
+    await page.viewport(390, 790);
+    const search = page.getByPlaceholder('搜索角色名称或说明');
+    await search.fill('销售');
+    await userEvent.click(app.get('[data-role-id="sales"]').element);
+    await page.getByRole('checkbox', { name: '回款记录 · 查看', exact: true }).click();
+    const editor = app.get('article').element;
+    const scroll = app.get('.scroll').element;
+    const previous = scroll.scrollTop;
+    await page.getByRole('button', { name: '角色列表', exact: true }).click();
+    await expect.element(search).toHaveValue('销售');
+    expect(visible('article')).toBe(false);
+    await userEvent.click(app.get('[data-role-id="sales"]').element);
+    expect(app.get('article').element).toBe(editor);
+    expect(scroll.scrollTop).toBe(previous);
+    await expect.element(page.getByRole('button', { name: '核对并保存' })).toBeEnabled();
+    await page.viewport(1140, 740);
+    await expect.element(search).toBeVisible();
+    expect(visible('article')).toBe(true);
+    checkWidth('.role-layout');
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});
+
+it('keeps a retry reachable when an already saved role fails to reload on a phone', async () => {
+  let writes = 0;
+  let fail = false;
+  const { app, host } = await mountPage(false, ({ path }) => {
+    if (path.endsWith('/replace')) {
+      writes++;
+      fail = true;
+    }
+    if (path === '/iam.role/query' && fail) return Promise.reject(new Error('offline'));
+  });
+  try {
+    await page.viewport(390, 790);
+    await expect.element(page.getByRole('button', { name: '新建角色组' })).toBeVisible();
+    await userEvent.click(app.get('[data-role-id="sales"]').element);
+    await page.getByRole('checkbox', { name: '回款记录 · 查看', exact: true }).click();
+    await page.getByRole('button', { name: '核对并保存' }).click();
+    await page.getByRole('button', { name: /^保\s*存$|^确认变更并保存$/ }).click();
+    const retry = page.getByRole('button', { name: '重新加载', exact: true });
+    await expect.element(retry).toBeEnabled();
+    fail = false;
+    await retry.click();
+    await expect.element(page.getByRole('tab', { name: '功能权限' })).toBeVisible();
+    expect(writes).toBe(1);
   } finally {
     app.unmount();
     host.remove();

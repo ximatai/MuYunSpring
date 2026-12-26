@@ -269,6 +269,7 @@ export function roleHttp(respond?: (request: HttpRequestOptions) => unknown) {
             { id: 'user1', username: 'zsan' },
             { id: 'user2', username: 'lisi' },
           ],
+          total: 2,
           pageNum: 1,
           pages: 1,
         } as T;

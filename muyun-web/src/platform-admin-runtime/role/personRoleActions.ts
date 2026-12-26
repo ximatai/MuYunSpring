@@ -32,6 +32,8 @@ export const personRoleActions: ModulePageRecordActionContribution[] = [
         title: '管理角色',
         titleKey: 'platform.role.assign',
         component: PersonRolesDrawer,
+        // All dismissal paths still run the extension's pending-save and unsaved-change guards.
+        dismissal: 'dismissible',
         width: 'standard',
       });
     },

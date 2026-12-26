@@ -416,7 +416,7 @@ it('record explorer regions pass constrained height through to tree and list scr
     panelSource,
     /\.record-explorer-panel-content \{[\s\S]*display: flex;[\s\S]*flex-direction: column;[\s\S]*min-height: 0;/,
   );
-  assert.match(panelSource, /\.record-explorer-panel-content :slotted\(\*\) \{[\s\S]*flex: 1 1 auto;/);
+  assert.match(panelSource, /\.record-explorer-panel-content > :slotted\(\*\) \{[\s\S]*flex: 1 1 auto;/);
   assert.match(treeSource, /\.tree-record-explorer \{[\s\S]*flex: 1 1 auto;/);
   // Scroll ownership is verified through real long-content interaction in RecordExplorerPanel.browser.test.ts.
   assert.match(crudListSource, /\.crud-record-list-explorer \{[\s\S]*flex: 1 1 auto;/);

@@ -527,7 +527,7 @@ const countFor = (field: ScopeKey) =>
   flex-wrap: wrap;
 }
 .tools {
-  padding: 12px 16px;
+  padding: 12px 0;
 }
 .tools > :first-child {
   flex: 1 1 190px;
@@ -543,7 +543,7 @@ const countFor = (field: ScopeKey) =>
   font-size: 13px;
 }
 .shortcuts {
-  margin: 0 16px 12px;
+  margin-bottom: 12px;
   font-size: 13px;
   color: var(--muyun-text-muted);
   padding: 8px 12px;
@@ -633,7 +633,7 @@ thead th:last-child {
   margin-top: 4px;
 }
 .scopes {
-  padding: 20px;
+  padding: 12px 0;
   display: block;
 }
 h3 {
@@ -680,17 +680,11 @@ p {
   text-align: center;
 }
 .narrow {
-  .tools {
-    padding: 12px;
-  }
   .tools > :first-child {
     max-width: none;
   }
   .tools :deep(.module-filter) {
     flex: 1;
-  }
-  .shortcuts {
-    margin: 0 12px 10px;
   }
   table,
   thead,
@@ -744,8 +738,7 @@ p {
   .changed .module-row {
     box-shadow: inset 3px 0 var(--muyun-primary);
   }
-  .details td,
-  .scopes {
+  .details td {
     padding: 12px;
   }
 }

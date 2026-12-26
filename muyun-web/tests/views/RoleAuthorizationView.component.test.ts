@@ -173,7 +173,7 @@ it('distinguishes groups, managed roles and disabled roles, without loading disa
   await wrapper.get('[data-role-id="admin"]').trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('租户管理员的权限');
-  expect(wrapper.get('.meta').text()).not.toContain('项授权');
+  expect(wrapper.get('article header').text()).not.toContain('项授权');
   expect(wrapper.find('.copy-role').exists()).toBe(false);
   expect(wrapper.get('[data-module] .module').getComponent(UiCheckbox).props('disabled')).toBe(true);
   await wrapper.get('[data-role-id="retired"]').trigger('click');
@@ -191,7 +191,7 @@ it('shows the source of system privileges instead of an empty grant matrix for a
   await wrapper.get('[data-role-id="admin"]').trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('租户管理员的权限由系统身份提供');
-  expect(wrapper.get('.meta').text()).not.toContain('0 项授权');
+  expect(wrapper.get('article header').text()).not.toContain('0 项授权');
   expect(wrapper.get('nav').text()).toBe('角色成员基本设置');
   expect(wrapper.getComponent(RoleMembersPanel).props('readonly')).toBe(true);
   expect(wrapper.find('[data-module]').exists()).toBe(false);

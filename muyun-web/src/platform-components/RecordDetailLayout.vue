@@ -210,6 +210,10 @@ withDefaults(
   justify-content: flex-end;
 }
 
+/* Keep the original action and focus target mounted underneath an active child drawer. */
+[inert] .record-detail-layout--drawer > .record-detail-layout-operation {
+  visibility: hidden;
+}
 .record-detail-layout-operation {
   margin: 0 -14px -14px;
   padding: 12px 14px;

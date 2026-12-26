@@ -332,7 +332,7 @@ footer {
 .tools,
 .target,
 footer {
-  padding: 14px 20px;
+  padding: 12px 0;
 }
 .tools > :first-child {
   flex: 1 1 160px;
@@ -363,7 +363,7 @@ footer {
   place-items: center;
 }
 .row {
-  padding: 14px 20px;
+  padding: 12px 0;
   border-top: 1px solid var(--muyun-border);
   font-size: 14px;
   overflow-wrap: anywhere;
@@ -398,7 +398,7 @@ footer span {
   .target,
   .row,
   footer {
-    padding: 12px;
+    padding: 12px 0;
   }
   .tools > :first-child,
   footer span {
