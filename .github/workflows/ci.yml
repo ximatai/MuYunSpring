@@ -59,9 +59,9 @@ jobs:
               scripts/version.mjs | scripts/version-lib.mjs | scripts/version.test.mjs | \
               scripts/maven-publication* | scripts/wait-maven-central.mjs | scripts/github-release* | scripts/reuse-backend-ci* | \
               build.gradle | build.gradle.kts | settings.gradle | settings.gradle.kts | gradle.properties | \
-              gradle/* | gradlew | gradlew.bat | contracts/business-icons.json | \
+              gradle/* | gradlew | gradlew.bat | scripts/performance/* | contracts/business-icons.json | \
               muyun-common/* | muyun-ability/* | muyun-dynamic/* | \
-              muyun-platform/* | muyun-iam/* | muyun-web-adapter/* | \
+              muyun-platform/* | muyun-iam/* | muyun-iam-welink/* | muyun-demo/* | muyun-demo-web/* | muyun-web-adapter/* | \
               muyun-platform-web/* | muyun-iam-web/* | muyun-dynamic-web/* | \
               muyun-spring-bom/* | muyun-spring-boot-starter/* | muyun-boot/*)
                 backend=true
@@ -71,7 +71,7 @@ jobs:
             case "$file" in
               .github/workflows/ci.yml | .github/workflows/release.yml | .github/workflows/version-rollover.yml | \
               gradle.properties | scripts/version.mjs | scripts/version-lib.mjs | scripts/version.test.mjs | \
-              muyun-web/* | docs/frontend/* | contracts/business-icons.json)
+              muyun-web/* | docs/frontend/* | scripts/performance/* | contracts/business-icons.json)
                 frontend=true
                 ;;
             esac
@@ -117,6 +117,19 @@ jobs:
       - name: Run tests
         if: needs.changes.outputs.backend == 'true'
         run: ./gradlew verifyAll --configuration-cache --no-daemon --stacktrace
+
+      - name: Summarize backend timings
+        if: needs.changes.outputs.backend == 'true'
+        run: |
+          python3 -B -m unittest discover scripts/performance
+          python3 scripts/performance/report.py --save backend-times.json
+
+      - name: Upload backend timings
+        if: needs.changes.outputs.backend == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-times-${{ github.run_attempt }}
+          path: backend-times.json
 
       - name: Verify unsigned local Maven publication
         if: needs.changes.outputs.backend == 'true'
@@ -186,6 +199,16 @@ jobs:
       - name: Run unit and component tests
         run: npm run test:local --prefix muyun-web
 
+      - name: Summarize local timings
+        if: hashFiles('muyun-web/test-results/verification/run-*/vitest.json') != ''
+        run: python3 scripts/performance/report.py muyun-web/test-results/verification/run-*/vitest.json --save local-times.json
+
+      - name: Upload local timings
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-times-${{ github.run_attempt }}
+          path: local-times.json
+
       - name: Build
         run: npm run build --prefix muyun-web
 
@@ -220,6 +243,16 @@ jobs:
 
       - name: Run browser tests
         run: npm run test:browser
+
+      - name: Summarize browser timings
+        if: hashFiles('muyun-web/test-results/verification/run-*/vitest.json') != ''
+        run: python3 ../scripts/performance/report.py test-results/verification/run-*/vitest.json --save browser-times.json
+
+      - name: Upload browser timings
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-times-${{ github.run_attempt }}
+          path: muyun-web/browser-times.json
 
   required:
     name: Build & Test (Java 21)

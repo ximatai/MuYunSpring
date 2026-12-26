@@ -31,7 +31,7 @@ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.*;
 import javax.sql.DataSource;
 import java.util.*;
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.*;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(classes = ReferenceDependencyPaginationIT.Host.class)
 class ReferenceDependencyPaginationIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @Autowired IDatabaseOperations<?> db;
     @Autowired RoleDao roleRows;
     @Autowired RoleActionDao actionRows;

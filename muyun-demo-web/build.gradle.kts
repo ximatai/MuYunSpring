@@ -16,5 +16,6 @@ dependencies {
     testImplementation(libs.spring.tx)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(testFixtures(project(":muyun-platform")))
     testRuntimeOnly(libs.junit.platform.launcher)
 }

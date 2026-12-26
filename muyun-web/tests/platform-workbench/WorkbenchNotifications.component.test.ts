@@ -254,16 +254,24 @@ it.each(['session replacement', 'host scope change'])(
     expect(workflow.loadCount.mock.calls[0]![0].signal.aborted).toBe(true);
     expect(workflow.loadItems.mock.calls[0]![0].signal.aborted).toBe(true);
 
-    oldCount.resolve(100);
-    oldContent.resolve([{ key: 'old', title: '上次会话的内容' }]);
-    handlers[0]!({ tenantId: 'tenant-a', sectionKey: 'workflow' });
-    await flushPromises();
-    const bell = wrapper.get('button[aria-label="消息通知，共 2 项"]');
-    expect(bell.attributes('aria-expanded')).toBe('false');
-    await bell.trigger('click');
+    // The stale push must not schedule a count. Reopening legitimately schedules its own calibration.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      oldCount.resolve(100);
+      oldContent.resolve([{ key: 'old', title: '上次会话的内容' }]);
+      handlers[0]!({ tenantId: 'tenant-a', sectionKey: 'workflow' });
+      await vi.advanceTimersByTimeAsync(100);
+      await flushPromises();
+      const bell = wrapper.get('button[aria-label="消息通知，共 2 项"]');
+      expect(bell.attributes('aria-expanded')).toBe('false');
+      expect(workflow.loadCount).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    await wrapper.get('button[aria-label="消息通知，共 2 项"]').trigger('click');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('事项 流程待办'));
     expect(document.body.textContent).not.toContain('上次会话的内容');
-    expect(workflow.loadCount).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(workflow.loadCount).toHaveBeenCalledTimes(3));
   },
 );
 

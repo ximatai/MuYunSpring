@@ -10,7 +10,7 @@ it('stops after the failed stage, preserves the failure and identifies unexecute
   const error = new Error('version test failed');
   const runNpm = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(error);
   const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
-  await expect(runCheck(runNpm)).rejects.toBe(error);
+  await expect(runCheck(runNpm, false)).rejects.toBe(error);
   expect(runNpm.mock.calls).toEqual([
     ['version:check', ['run', 'version:check']],
     ['version:test', ['run', 'version:test']],
@@ -23,7 +23,7 @@ it('stops after the failed stage, preserves the failure and identifies unexecute
 
 it('retains every complete-verification stage and reports success only after build', async () => {
   const runNpm = vi.fn().mockResolvedValue(undefined);
-  await runCheck(runNpm);
+  await runCheck(runNpm, false);
   expect(runNpm.mock.calls.map(([name]) => name)).toEqual([
     'version:check',
     'version:test',
@@ -33,4 +33,36 @@ it('retains every complete-verification stage and reports success only after bui
     'build',
   ]);
   expect(console.log).toHaveBeenCalledWith(expect.stringContaining('complete verification: passed'));
+});
+
+it('waits for launched checks and keeps Vitest out of a failed build', async () => {
+  let finish!: () => void;
+  const build = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const run = vi.fn(async (name: string) => {
+    if (name === 'format:check' || name === 'lint') throw new Error(name);
+    if (name === 'build') await build;
+  });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const result = runCheck(run, true);
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5));
+  expect(error).not.toHaveBeenCalled();
+  finish();
+  await expect(result).rejects.toThrow('Failed stages: lint, format:check');
+  expect(error).toHaveBeenCalledWith('[verify] remaining stages: npm run test');
+  expect(run).toHaveBeenCalledTimes(5);
+});
+
+it('runs all Vitest projects after parallel static checks and the host build', async () => {
+  const run = vi.fn().mockResolvedValue(undefined);
+  await runCheck(run, true);
+  expect(run.mock.calls.map(([name]) => name)).toEqual([
+    'version:check',
+    'version:test',
+    'lint',
+    'format:check',
+    'build',
+    'test',
+  ]);
 });

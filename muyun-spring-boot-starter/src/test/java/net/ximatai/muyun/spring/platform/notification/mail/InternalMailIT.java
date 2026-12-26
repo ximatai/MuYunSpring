@@ -54,7 +54,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -100,7 +100,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "muyun.initial-admin.initial-password=MailIntegration!123"
 })
 class InternalMailIT {
-    @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase POSTGRES = new TestDatabase();
     private static final String PATH = "/" + InternalMailModule.ALIAS;
     private static final String PASSWORD = "MailIntegration!123";
     private static final PageRequest FIRST = PageRequest.of(1, 20);

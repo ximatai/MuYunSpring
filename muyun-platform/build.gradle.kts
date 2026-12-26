@@ -28,6 +28,7 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 
     testFixturesImplementation(libs.spring.boot.starter.test)
+    testFixturesImplementation(libs.testcontainers.postgresql)
 }
 
 tasks.processResources {

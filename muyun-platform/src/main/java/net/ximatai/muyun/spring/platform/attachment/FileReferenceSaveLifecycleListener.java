@@ -49,8 +49,9 @@ public final class FileReferenceSaveLifecycleListener implements EntitySaveLifec
 
     @Override
     public <T extends EntityContract> void prepareValues(CrudAbility<T> ability, T existing, T incoming) {
-        existing = existingRecord(ability, existing, incoming);
         Map<String, FileReferenceDefinition> definitions = definitions(incoming);
+        if (definitions.isEmpty()) return;
+        existing = existingRecord(ability, existing, incoming);
         if (incoming instanceof DynamicRecord record) {
             var submitted = record.getPlatformValues().keySet();
             T snapshot = existing;
@@ -96,8 +97,9 @@ public final class FileReferenceSaveLifecycleListener implements EntitySaveLifec
 
     @Override
     public <T extends EntityContract> void beforeSave(CrudAbility<T> ability, T existing, T incoming) {
-        existing = existingRecord(ability, existing, incoming);
         Map<String, FileReferenceDefinition> allDefinitions = writtenDefinitions(incoming);
+        if (allDefinitions.isEmpty()) return;
+        existing = existingRecord(ability, existing, incoming);
         Map<String, FileReferenceDefinition> definitions = fileServerDefinitions(allDefinitions);
         Map<String, FileReferenceDefinition> inlineDefinitions = inlineDefinitions(allDefinitions);
         java.util.List<ResolvedFileDeletion> deletions = removedFileReferences(existing, incoming, definitions);

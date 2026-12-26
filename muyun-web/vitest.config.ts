@@ -1,4 +1,4 @@
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { defineConfig, mergeConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 import {
@@ -14,6 +14,15 @@ import { createViteConfig } from './vite.config.ts';
 import { workflowCanvasDrag } from './tests/platform-components/workflowCanvasBrowserCommands.ts';
 
 const schoolLayoutEnabled = process.env.MUYUN_SCHOOL_LAYOUT_SERVICE === '1';
+
+// Leave memory for the Vite graph, Chromium and the OS. Files remain isolated.
+const capacity = Math.max(1, Math.min(availableParallelism(), Math.floor(totalmem() / 2 ** 31)));
+const largeHost = capacity >= 12;
+function workers(key: string, ceiling: number) {
+  const value = Number(process.env[key] ?? Math.min(ceiling, capacity));
+  if (!Number.isInteger(value) || value < 1 || value > 16) throw new Error(`${key} must be 1..16`);
+  return value;
+}
 
 export default mergeConfig(
   createViteConfig('test'),
@@ -62,7 +71,7 @@ export default mergeConfig(
       // Keep file isolation while avoiding a separate Node process for every test file.
       pool: 'threads',
       // Bound Vue compilation and DOM-environment memory during full verification.
-      maxWorkers: 4,
+      maxWorkers: workers('MUYUN_TEST_WORKERS', largeHost ? 8 : 4),
       projects: [
         {
           extends: true,
@@ -72,7 +81,7 @@ export default mergeConfig(
             // Run after Node/jsdom with a smaller worker budget and isolated DOM and gesture state.
             sequence: { groupOrder: 1 },
             fileParallelism: true,
-            maxWorkers: Math.min(2, availableParallelism()),
+            maxWorkers: workers('MUYUN_BROWSER_WORKERS', largeHost ? 4 : 2),
             isolate: true,
             include: ['tests/**/*.browser.test.ts'],
             setupFiles: ['./tests/setup.ts'],

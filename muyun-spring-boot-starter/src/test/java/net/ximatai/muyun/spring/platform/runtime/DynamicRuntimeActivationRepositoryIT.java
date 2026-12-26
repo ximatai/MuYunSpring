@@ -40,7 +40,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import javax.sql.DataSource;
@@ -59,7 +59,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(classes = DynamicRuntimeActivationRepositoryIT.Application.class, properties = {
         "muyun.database.repository-schema-mode=ENSURE", "muyun.runtime.mode=development"})
 class DynamicRuntimeActivationRepositoryIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @Autowired DynamicRuntimeActivationService activation;
     @Autowired net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordRuntime runtime;
     @Autowired DynamicRuntimeActivationDao dao;

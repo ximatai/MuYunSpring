@@ -40,7 +40,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.*;
 
 import java.math.BigInteger;
@@ -61,7 +61,7 @@ import javax.sql.DataSource;
 @SpringBootTest(classes = DirectorySyncIT.Application.class)
 class DirectorySyncIT {
     @Container
-    static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    static final TestDatabase postgres = new TestDatabase();
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry p) {

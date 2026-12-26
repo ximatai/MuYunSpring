@@ -17,7 +17,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -38,7 +38,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(classes = JobMultinodeIT.Application.class,
         properties = "muyun.database.repository-schema-mode=ENSURE")
 class JobMultinodeIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @Autowired JobPlanDao plans;
     @Autowired JobRunDao runs;
     @Autowired IDatabaseOperations<?> db;
