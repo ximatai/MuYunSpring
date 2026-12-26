@@ -1164,6 +1164,50 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void sharedGrantKeepsQueryScopedWhileViewAndUpdateFollowTheirOwnPublishedPolicies() {
+        var sales = salesWithTwoPositions(Map.of(EntityCapability.EXCHANGE, true));
+        String module = sales.module();
+        String role = sales.standard();
+        var user = sales.user();
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("publisher", "Publisher"));
+             var scope = TenantContext.system("publish action overrides for one test module")) {
+            assertThat(jdbcTemplate.update("""
+                    update platform_module_action set data_auth_override = false
+                    where module_alias = ? and action_code in ('view','update')
+                    """, module)).isEqualTo(2);
+            dynamicRuntimeRefreshService.refresh(module);
+        }
+        var editor = get("/iam.role/" + role + "/permissions");
+        var actions = find(editor.path("matrix").path("modules"), "moduleAlias", module).path("actions");
+        assertThat(find(actions, "actionCode", "view").path("dataAuth").asBoolean()).isTrue();
+        assertThat(find(actions, "actionCode", "update").path("dataAuth").asBoolean(true)).isFalse();
+        post("/iam.role/permissionMatrix/" + role + "/replace",
+                Map.of("version", editor.path("version").asInt(), "actions", List.of(
+                        Map.of("moduleAlias", module, "actionCode", "view", "granted", true, "dataScopePolicy", "owner"),
+                        Map.of("moduleAlias", module, "actionCode", "update", "granted", true))), admin);
+        String copy = post("/iam.role/" + role + "/copy", Map.of("title", "Published policies"), admin)
+                .path("data").asText();
+        var copied = find(get("/iam.role/" + copy + "/permissions").path("matrix").path("modules"),
+                "moduleAlias", module).path("actions");
+        assertThat(find(copied, "actionCode", "view").path("dataScopePolicy").asText()).isEqualTo("owner");
+        assertThat(find(copied, "actionCode", "update").path("dataScopePolicy").asText()).isEqualTo("none");
+        post("/iam.employee/" + sales.employee() + "/roles",
+                Map.of("changes", List.of(add(copy, sales.first()))), admin);
+
+        assertThat(post("/" + module + "/query", Map.of(), user).path("records").findValuesAsText("id"))
+                .containsExactly(sales.own());
+        String target = sales.colleague();
+        assertThat(recordResult(module, "query", target)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+        assertThat(recordResult(module, "view", target)).isEqualTo("MATCHED");
+        assertThat(recordResult(module, "update", target)).isEqualTo("MATCHED");
+        String view = "/" + module + "/view/" + target;
+        var current = get(view, user);
+        post("/" + module + "/update/" + target, Map.of("version", current.path("version").asInt(),
+                "values", Map.of("title", "Updated outside the list")), user);
+        assertThat(get(view, user).path("values").path("title").asText()).isEqualTo("Updated outside the list");
+    }
+
+    @Test
     void mergingEquivalentRolesPreservesBothDepartmentsAndOwnerOnlyUpdates() {
         var sales = salesWithTwoPositions();
         String module = sales.module(), employee = sales.employee(), standard = sales.standard();
