@@ -19,7 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>();
 const language = useLanguageContext();
 const t = language.t;
-const { job, person, source } = membershipLabels(language);
+const { job, person, source, assignmentCounts, assignmentImpact } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
 const type = computed(() => props.role.assignmentType ?? 'employment');
 const platform = computed(() => props.role.ownerScopeType === 'platform');
@@ -160,11 +160,7 @@ async function save() {
     !(await confirmAction(
       {
         title: t('platform.role.save-members', '保存成员变更'),
-        content: t(
-          'platform.role.members-impact',
-          '新增 {added} 条，移除 {removed} 条。移除当前分配后，其他来源仍可能提供相同权限。',
-          { added: pending.value.length, removed: removed.value.size },
-        ),
+        content: assignmentImpact(changes),
         details: {
           title: props.role.title ?? '',
           expanded: changes.length <= 3,
@@ -326,14 +322,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <footer v-if="!failed && !loading">
-        <span>{{
-          dirty
-            ? t('platform.role.members-draft', '新增 {added} · 移除 {removed}', {
-                added: pending.length,
-                removed: removed.size,
-              })
-            : count
-        }}</span>
+        <span>{{ dirty ? assignmentCounts(pending.length, removed.size) : count }}</span>
         <UiButton v-if="!readonly" :disabled="!dirty || busy" @click="reset">
           {{ t('platform.role.reset', '撤销修改') }}
         </UiButton>

@@ -76,6 +76,7 @@ it('keeps one reversible draft across tabs and saves a versioned subset after re
   await button('数据范围').trigger('click');
   await flushPromises();
   expect(wrapper.get('.scopes').text()).toContain('客户管理');
+  expect(wrapper.get('.scopes').text()).not.toContain('必须单独设置的动作不能恢复默认');
   const read = wrapper.get('.default-fields').findAllComponents(UiSelect)[0]!;
   read.vm.$emit('update:value', 'all');
   await flushPromises();
@@ -137,6 +138,25 @@ it('adds only server-declared shortcuts, keeps scope exceptions and preserves ed
   expect(dirty()).toBe(false);
   expect(checked()).toEqual([]);
 });
+it.each([0, undefined])('keeps sensitive warnings when the member count is %s', async (count) => {
+  const { wrapper, button } = await setup((req) => {
+    if (!req.path.endsWith('-members/count')) return;
+    if (count === undefined) throw new Error('member count unavailable');
+    return count;
+  });
+  wrapper
+    .get('[data-module="sales.m0"] [data-action="delete"]')
+    .getComponent(UiCheckbox)
+    .vm.$emit('change', true);
+  await flushPromises();
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  expect(wrapper.getComponent(RolePermissionReview).props('memberCount')).toBe(count);
+  expect(document.body.textContent).toContain('涉及敏感动作或可能扩大数据范围');
+  expect(document.body.textContent?.includes('请核对受影响的成员')).toBe(count !== 0);
+  expect(document.body.textContent).not.toContain('其他来源的授权仍可能生效');
+});
+
 it('keeps export independent and requires an explicit range for a custom action', async () => {
   const { wrapper, button } = await setup();
   const row = wrapper.get('[data-module="sales.m5"]');
@@ -285,6 +305,7 @@ it('renders large catalogues incrementally and applies shortcuts to all filtered
   await flushPromises();
   const summary = wrapper.getComponent(RolePermissionReview).props('summary');
   expect(summary.actions).toHaveLength(112);
+  expect(document.body.textContent).not.toContain('其他来源的授权仍可能生效');
   expect(summary.actions.every((action) => action.moduleAlias.startsWith('sales.extra'))).toBe(true);
   expect(summary.actions.at(-1)?.moduleAlias).toEqual('sales.extra111');
 });
@@ -372,6 +393,7 @@ it('distinguishes a cross-tenant grant from an inherited data range and restores
   await flushPromises();
   const exception = wrapper.findAll('.exception').find((row) => row.text().includes('客户管理'))!;
   expect(exception.text()).toContain('跨租户');
+  expect(wrapper.get('.scopes').text()).toContain('仅影响跟随默认范围的动作');
   await exception
     .findAll('button')
     .find((b) => b.text() === '恢复默认范围')!
@@ -493,6 +515,9 @@ it('separates deselection from a reviewed grant reset including custom actions i
   const { wrapper, dirty, button, requests } = await setup((req) =>
     req.path.endsWith('/permissions') ? data : undefined,
   );
+  await button('数据范围').trigger('click');
+  expect(wrapper.get('.scopes').text()).toContain('必须单独设置的动作不能恢复默认');
+  await button('功能权限').trigger('click');
   const select = (id: string) =>
     wrapper
       .get('[data-module="' + id + '"] th.module')
@@ -530,6 +555,7 @@ it('separates deselection from a reviewed grant reset including custom actions i
   await button('核对并保存').trigger('click');
   await flushPromises();
   expect(wrapper.getComponent(RolePermissionReview).props('summary').actions).toHaveLength(5);
+  expect(document.body.textContent).toContain('其他来源的授权仍可能生效');
 });
 
 it('keeps cross-tenant inheritance visible even for two grants with the same effective scope', async () => {

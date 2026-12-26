@@ -84,5 +84,17 @@ export function membershipLabels(language: LanguageContext) {
     if (!parts.length) parts.push(t('platform.role.direct', '直接分配'));
     return parts.join(' · ');
   }
-  return { person, job, source, roleNames };
+  function assignmentCounts(added: number, removed: number) {
+    if (!removed) return t('platform.role.only-additions', '新增 {count} 条', { count: added });
+    if (!added) return t('platform.role.only-removals', '移除 {count} 条', { count: removed });
+    return t('platform.role.members-draft', '新增 {added} · 移除 {removed}', { added, removed });
+  }
+  function assignmentImpact(changes: RoleAssignmentChange[]) {
+    const removed = changes.filter((change) => change.removeGrantId).length;
+    const counts = assignmentCounts(changes.length - removed, removed);
+    return removed
+      ? t('platform.role.removal-impact', '{counts}。其他来源仍可能提供相同权限。', { counts })
+      : counts;
+  }
+  return { person, job, source, roleNames, assignmentCounts, assignmentImpact };
 }

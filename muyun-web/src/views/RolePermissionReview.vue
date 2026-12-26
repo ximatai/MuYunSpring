@@ -50,7 +50,11 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
       }}
     </p>
     <p v-if="summary.sensitive" role="alert">
-      {{ t('platform.role.sensitive', '涉及敏感动作或可能扩大数据范围，请核对受影响的成员。') }}
+      {{
+        memberCount === 0
+          ? t('platform.role.sensitive-new', '涉及敏感动作或可能扩大数据范围。')
+          : t('platform.role.sensitive', '涉及敏感动作或可能扩大数据范围，请核对受影响的成员。')
+      }}
     </p>
     <div v-for="key in summary.defaults" :key="key" class="change">
       <strong>{{ defaultFields()[key] }}</strong
@@ -79,7 +83,7 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
         }}{{ scopeLabel(action, draft.defaults, draft.moduleCatalogs.get(action.moduleAlias)) }}
       </span>
     </div>
-    <p>
+    <p v-if="summary.removed || summary.modified || summary.inherited">
       {{ t('platform.role.only-role', '仅修改当前角色。其他来源的授权仍可能生效。') }}
     </p>
   </UiModal>

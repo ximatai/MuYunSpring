@@ -85,6 +85,20 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
   expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
 });
 
+it('describes only additions when saving a new member without any removals', async () => {
+  const { wrapper } = await roster();
+  await click(wrapper, '添加成员');
+  const picker = wrapper.getComponent(RoleMemberPicker);
+  picker.findAllComponents(UiCheckbox)[1]!.vm.$emit('change', true);
+  await flushPromises();
+  picker.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  expect(wrapper.get('footer').text()).toContain('新增 1 条');
+  expect(wrapper.get('footer').text()).not.toContain('移除');
+  await click(wrapper, '保存成员变更');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].content).toBe('新增 1 条');
+});
+
 it('groups each position once and keeps hidden assignment sources in the removal review', async () => {
   const { wrapper, requests } = await roster();
   expect(wrapper.findAll('.row')).toHaveLength(1);
@@ -100,6 +114,7 @@ it('groups each position once and keeps hidden assignment sources in the removal
   wrapper.getComponent(UiInput).vm.$emit('update:value', '李四');
   await flushPromises();
   await click(wrapper, '保存成员变更');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].content).toBe('移除 1 条。其他来源仍可能提供相同权限。');
   expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines).toEqual([
     '移除 · 张三 · zsan · 销售部 / 客户经理 · 保留来源 目录同步 / 来自角色组「华东销售组」',
   ]);

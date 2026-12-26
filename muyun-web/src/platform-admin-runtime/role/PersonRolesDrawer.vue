@@ -13,7 +13,7 @@ import { changesForPerson, direct, membershipLabels } from '../../views/roleMemb
 const props = defineProps<{ context: ModulePageDrawerContext }>();
 const language = useLanguageContext();
 const t = language.t;
-const { job, person, source, roleNames } = membershipLabels(language);
+const { job, person, source, roleNames, assignmentImpact } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
 const module = props.context.module;
 const client = createRoleGrantClient(module.http);
@@ -89,16 +89,11 @@ function update(id: string, items: unknown) {
 }
 async function save() {
   if (!value.value || busy.value || !dirty.value || module.can('manageRoles', personId) !== true) return;
-  const removed = changes.value.filter((r) => r.removeGrantId).length;
   if (
     !(await confirmAction(
       {
         title: t('platform.role.save-person', '保存角色分配'),
-        content: t(
-          'platform.role.members-impact',
-          '新增 {added} 条，移除 {removed} 条。移除当前分配后，其他来源仍可能提供相同权限。',
-          { added: changes.value.length - removed, removed },
-        ),
+        content: assignmentImpact(changes.value),
         details: {
           title: t('platform.role.assignment-review', '分配明细'),
           expanded: changes.value.length <= 3,

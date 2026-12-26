@@ -457,11 +457,7 @@ const countFor = (field: ScopeKey) =>
     </div>
     <div v-show="tab === 'scopes'" class="scopes">
       <h3>{{ t('platform.role.defaults', '角色默认范围') }}</h3>
-      <p>
-        {{
-          t('platform.role.default-hint', '仅影响已勾选且跟随默认范围的动作。修改默认值不会覆盖单独设置。')
-        }}
-      </p>
+      <p>{{ t('platform.role.default-hint', '仅影响跟随默认范围的动作。') }}</p>
       <div class="default-fields">
         <label v-for="field in scopeKeys" :key="field">
           <span>{{ defaultFields()[field] }}</span>
@@ -489,13 +485,8 @@ const countFor = (field: ScopeKey) =>
           {{ t('platform.role.add-exception', '添加例外') }}
         </UiButton>
       </div>
-      <p>
-        {{
-          t(
-            'platform.role.exception-help',
-            '可为个别动作设置不同范围。必须单独设置的动作不能恢复默认，请在功能权限中取消授权。',
-          )
-        }}
+      <p v-if="!disabled && exceptions.some(({ action }) => !defaultKey(action))">
+        {{ t('platform.role.exception-help', '必须单独设置的动作不能恢复默认，可在功能权限中取消授权。') }}
       </p>
       <div v-for="{ row, action } in exceptions" :key="permissionKey(action)" class="exception">
         <div>
