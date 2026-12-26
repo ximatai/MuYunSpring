@@ -361,10 +361,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             OrganizationService service = organizationService.orElseThrow(() ->
                     new PlatformException("organization management scope requires organization hierarchy support"));
             Criteria scope = Criteria.of();
-            List<String> organizationIds = service.selfAndDescendantIds(organizationId);
-            if (!organizationIds.isEmpty()) {
-                scope.orIn(field, organizationIds);
-            }
+            appendOrganizations(scope, fieldMapping, service.selfAndDescendantIds(organizationId));
             return GrantScope.restricted(scope, false);
         }
         return GrantScope.unavailable(ScopeIssue.MANAGEMENT_SCOPE_UNAVAILABLE);
@@ -488,10 +485,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             }
             case ORGANIZATION -> {
                 String organizationId = scopeOrganizationId(user, principal, roleGrant);
-                String field = fieldMapping.organizationField();
-                if (organizationId != null && field != null) {
-                    scope.orEq(field, organizationId);
-                }
+                if (organizationId != null) appendOrganizations(scope, fieldMapping, List.of(organizationId));
             }
             case ORGANIZATION_AND_CHILDREN -> appendOrganizationAndChildrenScope(scope, user, principal, roleGrant,
                     fieldMapping);
@@ -544,9 +538,19 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
         }
         OrganizationService service = organizationService.orElseThrow(() ->
                 new PlatformException("organization children data scope requires organization hierarchy support"));
-        List<String> organizationIds = service.selfAndDescendantIds(organizationId);
-        if (!organizationIds.isEmpty()) {
-            scope.orIn(field, organizationIds);
+        appendOrganizations(scope, fieldMapping, service.selfAndDescendantIds(organizationId));
+    }
+
+    private void appendOrganizations(Criteria scope, DataScopeFieldMapping mapping, List<String> ids) {
+        String field = mapping.organizationField();
+        if (field == null || ids.isEmpty()) return;
+        var qualifier = mapping.organizationQualifier();
+        if (qualifier != null) {
+            scope.orGroup(Criteria.of().eq(qualifier.field(), qualifier.value()).in(field, ids).getRoot());
+        } else if (ids.size() == 1) {
+            scope.orEq(field, ids.getFirst());
+        } else {
+            scope.orIn(field, ids);
         }
     }
 

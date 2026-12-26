@@ -519,7 +519,7 @@ class RoleDataScopeCriteriaServiceTest {
         assertThat(compiled.getSql())
                 .contains("\"status\" = :p0")
                 .contains("\"authOrganizationId\" IN (:p1_0, :p1_1)")
-                .contains("\"authOrganizationId\" IN (:p2_0)");
+                .contains("\"authOrganizationId\" = :p2");
         assertThat(compiled.getParams().values())
                 .contains("org-main", "org-main-child", "org-branch")
                 .doesNotContain("org-account");

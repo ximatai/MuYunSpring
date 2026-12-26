@@ -444,6 +444,7 @@ class RoleServiceContractTest {
         RoleDao roleDao = mock(RoleDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(systemManagedRole("managed-1")));
+        when(roleDao.count(any(Criteria.class))).thenReturn(1L);
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
@@ -1468,7 +1469,12 @@ class RoleServiceContractTest {
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
                 mock(TenantApplicationService.class),
-                referenceCatalog);
+                referenceCatalog) {
+            @Override
+            public net.ximatai.muyun.spring.common.platform.DataScopeCriteriaService getDataScopeCriteriaService() {
+                return new net.ximatai.muyun.spring.common.platform.AllowAllDataScopeCriteriaService();
+            }
+        };
     }
 
     private RoleDao writableRoleDao() {

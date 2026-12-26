@@ -921,6 +921,8 @@ class IamWebControllerTest {
         organizationRole.setOwnerScopeId("demo_org");
         organizationRole.setOwnerScopeKey("organization:demo_org");
         when(roleService.select("org-role")).thenReturn(organizationRole);
+        when(roleService.selectForAction(eq(PlatformAction.VIEW), any()))
+                .thenAnswer(call -> roleService.select(call.getArgument(1)));
         var securedMvc = securedRoleMvc(scopedTenantService, mock(OrganizationService.class));
 
         securedMvc.perform(get("/iam.role/view/{id}", "role-1")

@@ -103,22 +103,23 @@ class RolePermissionExplanationServiceTest {
 
     @Test
     void doesNotProbeUnmappedStaticActionsOrNonRecordOperations() {
-        String module = "iam.role";
+        String module = "iam.employee_account";
+        var unmapped = mock(net.ximatai.muyun.spring.iam.employee.EmployeeAccountService.class);
         when(dynamic.registry()).thenReturn(new DynamicModuleRegistry());
-        when(statics.abilities()).thenReturn(List.of(roles));
-        when(roles.getModuleAlias()).thenReturn(module);
-        when(catalog.requireExecutionPolicy(module, "rolePermissions")).thenReturn(
-                new ActionExecutionPolicy("rolePermissions", PlatformActionLevel.RECORD, null, true, true, null, null));
+        when(statics.abilities()).thenReturn(List.of(unmapped));
+        when(unmapped.getModuleAlias()).thenReturn(module);
+        when(catalog.requireExecutionPolicy(module, "inspect")).thenReturn(
+                new ActionExecutionPolicy("inspect", PlatformActionLevel.RECORD, null, true, true, null, null));
         when(catalog.requireExecutionPolicy(module, "create")).thenReturn(PlatformAction.CREATE.executionPolicy());
         try (var current = CurrentUserContext.use(operator); var tenant = TenantContext.use("tenant-a")) {
-            for (String code : List.of("rolePermissions", "create")) {
+            for (String code : List.of("inspect", "create")) {
                 when(roles.hasActionPermission("reader", module, code)).thenReturn(true);
                 var decision = service.explain("reader", module, code, "role-1");
                 assertThat(decision.actionAllowed()).isTrue();
                 assertThat(decision.recordResult()).isEqualTo(RolePermissionExplanation.RecordResult.UNSUPPORTED);
             }
         }
-        verify(roles, never()).count(any());
+        verify(unmapped, never()).count(any());
     }
 
     private void assertDenied() {

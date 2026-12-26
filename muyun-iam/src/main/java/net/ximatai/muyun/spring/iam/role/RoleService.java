@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.iam.role;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
+import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.EnableAbility;
 import net.ximatai.muyun.spring.ability.SoftDeleteAbility;
 import net.ximatai.muyun.spring.ability.SortAbility;
@@ -28,6 +29,7 @@ import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.model.EntityLifecycle;
 import net.ximatai.muyun.spring.common.model.contract.EntityContract;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.DataScopeFieldMapping;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.ReferenceDependencyScopeCandidate;
 import net.ximatai.muyun.spring.common.platform.ReferenceDependencyScopeCatalogResolver;
@@ -66,6 +68,7 @@ import java.util.function.Supplier;
 @Service
 public class RoleService extends TenantActiveScopedService<Role>
         implements ConfiguredRecordTextAbility<Role>,
+                DataScopeAbility<Role>,
                 SoftDeleteAbility<Role>,
                 EnableAbility<Role>,
                 SortAbility<Role>,
@@ -76,6 +79,15 @@ public class RoleService extends TenantActiveScopedService<Role>
     public static final String PLATFORM_SUPER_ADMIN_ROLE_ID = "platform.role.super_admin";
     public static final String PLATFORM_SUPER_ADMIN_ROLE_TITLE = "平台超级管理员";
     public static final String TENANT_ADMIN_ROLE_TITLE = "租户管理员";
+
+    private static final DataScopeFieldMapping ROLE_SCOPE = new DataScopeFieldMapping(
+            null, "ownerScopeId", null, null, null,
+            new DataScopeFieldMapping.OrganizationQualifier("ownerScopeType", RoleOwnerScopeType.ORGANIZATION.getCode()));
+
+    @Override
+    public DataScopeFieldMapping dataScopeFieldMapping() {
+        return ROLE_SCOPE;
+    }
 
     @Override public Map<String, TextReference> recordTextSources(Role role) {
         var result = new LinkedHashMap<>(ConfiguredRecordTextAbility.super.recordTextSources(role));
