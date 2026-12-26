@@ -598,18 +598,21 @@ public class StaticRecordReadProjectionService {
         for (ReferencePlan plan : PlatformStandardReferences.withStaticPlans(modelClass)) {
             boolean projectionRequested = plan.projections().stream()
                     .anyMatch(item -> output.contains(item.outputField()));
+            if (projectionRequested && !output.contains("tenantId")) internal.add("tenantId");
             if (projectionRequested && !output.contains(plan.sourceField())) {
                 internal.add(plan.sourceField());
             }
         }
         for (net.ximatai.muyun.spring.ability.reference.ReferenceLoadPath path
                 : StaticReferenceResolver.loadPaths(modelClass)) {
+            if (output.contains(path.outputField()) && !output.contains("tenantId")) internal.add("tenantId");
             if (output.contains(path.outputField()) && !output.contains(path.sourceField())) {
                 internal.add(path.sourceField());
             }
         }
         for (net.ximatai.muyun.spring.ability.reference.ReferenceSummaryPlan summary
                 : StaticReferenceResolver.summaryPlans(modelClass)) {
+            if (output.contains(summary.outputField()) && !output.contains("tenantId")) internal.add("tenantId");
             if (output.contains(summary.outputField()) && !output.contains(summary.sourceField())) {
                 internal.add(summary.sourceField());
             }

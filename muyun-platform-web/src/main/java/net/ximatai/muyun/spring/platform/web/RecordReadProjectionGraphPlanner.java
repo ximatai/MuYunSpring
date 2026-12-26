@@ -76,7 +76,8 @@ public final class RecordReadProjectionGraphPlanner {
                         joinNodeId,
                         join.tableAlias(),
                         join.cardinality(),
-                        join.conditions()
+                        join.conditions(),
+                        join.requireEnabled()
                 ));
             }
             previousNodeId = joinNodeId;

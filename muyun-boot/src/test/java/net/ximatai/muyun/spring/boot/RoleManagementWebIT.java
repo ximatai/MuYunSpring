@@ -563,6 +563,47 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
+    @Test
+    void anAuthorizedSourceDisplaysDeclaredTitlesWithoutGrantingAccessToTargetCandidates() {
+        var sales = salesWithTwoPositions();
+        post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", List.of(
+                Map.of("moduleAlias", "iam.employee", "actionCode", "view", "dataScopePolicy", "all"),
+                Map.of("moduleAlias", "iam.employee", "actionCode", "reference", "dataScopePolicy", "all"))), admin);
+        post("/iam.employee/" + sales.employee() + "/roles",
+                Map.of("changes", List.of(add(sales.standard(), sales.first()))), admin);
+        var user = sales.user();
+        var path = "/iam.employee/view/" + sales.employee();
+        user.set("X-MuYun-Page-Context", "{\"organization\":\"o_" + tenant + "\"}");
+        var details = get(path, user);
+        assertThat(details.path("organizationTitle").asText()).as("%s", details).isEqualTo("Sales");
+        assertThat(details.path("departmentTitle").asText()).isEqualTo("east_" + tenant);
+        var row = find(post("/iam.employee/query", Map.of("externalQueryValues",
+                Map.of("organizationId", "o_" + tenant)), user).path("records"), "id", sales.employee());
+        assertThat(row.path("organizationTitle").asText()).isEqualTo("Sales");
+        assertThat(row.path("id").asText()).isEqualTo(sales.employee());
+
+        var picker = "/platform.module/iam.employee/references/organizationId/resolve";
+        var translate = Map.of("mode", "TRANSLATE", "values", List.of("o_" + tenant));
+        forbidden(picker, translate, user);
+        forbidden(picker, Map.of("mode", "QUERY"), user);
+        post("/iam.role/grant/" + sales.standard(), Map.of("moduleAlias", "iam.organization",
+                "actionCode", "reference", "dataScopePolicy", "all"), admin);
+        assertThat(post(picker, translate, user).toString()).contains("Sales");
+        forbidden("/iam.organization/view/o_" + tenant, null, user);
+        jdbcTemplate.update("update iam_department set enabled = false where id = ?", "east_" + tenant);
+        assertThat(get(path, user).path("departmentTitle").asText(null)).isNull();
+        var other = insertActiveTenant("other_" + tenant);
+        var foreign = "foreign_" + tenant;
+        insertOrganization(other, foreign, "OUT", "Outside the tenant");
+        jdbcTemplate.update("update iam_employee set organization_id = ? where id = ?", foreign, sales.employee());
+        jdbcTemplate.update("update iam_department set enabled = true, deleted = true where id = ?", "east_" + tenant);
+        user.set("X-MuYun-Page-Context", "{\"organization\":\"" + foreign + "\"}");
+        var removed = get(path, user);
+        assertThat(removed.path("organizationTitle").asText(null)).isNull();
+        assertThat(removed.path("departmentTitle").asText(null)).isNull();
+        assertThat(removed.toString()).doesNotContain("Outside the tenant");
+    }
+
     private String organizationRole(String org, String title, String type) {
         var scope = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + org);
         return post("/iam.role/insert", Map.of("title", title, "roleKind", "standard", "assignmentType", type,

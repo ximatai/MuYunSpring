@@ -63,7 +63,7 @@ class DynamicEntityServiceReferenceReadTest {
         when(dao.getEntity()).thenReturn(entity);
         when(dao.query(any(Criteria.class), any(PageRequest.class), any(Sort[].class))).thenReturn(List.of(record));
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
-        when(target.projections(List.of("user-1"), List.of("title")))
+        when(target.declaredProjections(eq(List.of("user-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("user-1", Map.of("title", "管理员")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> ReferenceTarget.of("iam", "user").equals(key)
                 ? java.util.Optional.of(target) : java.util.Optional.empty());
@@ -74,7 +74,7 @@ class DynamicEntityServiceReferenceReadTest {
         assertThat(result.getValue("createdByTitle")).isEqualTo("管理员");
         assertThat(result.getValue("updatedByTitle")).isEqualTo("管理员");
         assertThat(result.getValue("createdBy")).isEqualTo("user-1");
-        verify(target, times(1)).projections(List.of("user-1"), List.of("title"));
+        verify(target, times(1)).declaredProjections(eq(List.of("user-1")), eq(List.of("title")), any());
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -101,7 +101,7 @@ class DynamicEntityServiceReferenceReadTest {
 
         @SuppressWarnings("unchecked")
         ReferenceAbility targetAbility = mock(ReferenceAbility.class);
-        when(targetAbility.projections(List.of("contract-1", "contract-2"), List.of("title")))
+        when(targetAbility.declaredProjections(eq(List.of("contract-1", "contract-2")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("contract-1", Map.of("title", "合同一"),
                         "contract-2", Map.of("title", "合同二")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(target ->
@@ -119,7 +119,7 @@ class DynamicEntityServiceReferenceReadTest {
 
         assertThat(records).extracting(record -> record.getValue("contractTitle"))
                 .containsExactly("合同一", "合同二");
-        verify(targetAbility, times(1)).projections(List.of("contract-1", "contract-2"), List.of("title"));
+        verify(targetAbility, times(1)).declaredProjections(eq(List.of("contract-1", "contract-2")), eq(List.of("title")), any());
     }
 
     @Test
@@ -140,7 +140,7 @@ class DynamicEntityServiceReferenceReadTest {
                 .thenReturn(List.of(first, second));
         @SuppressWarnings("unchecked") ReferenceAbility<?> student = mock(ReferenceAbility.class);
         doReturn(StandardTitledEntity.class).when(student).modelClass();
-        when(student.projections(eq(List.of("student-1", "student-2")), eq(List.of("displayName"))))
+        when(student.declaredProjections(eq(List.of("student-1", "student-2")), eq(List.of("displayName")), any()))
                 .thenReturn(Map.of("student-1", Map.of("displayName", "张三"),
                         "student-2", Map.of("displayName", "李四")));
         when(student.referenceFacts(eq(List.of("student-1")), any())).thenReturn(Map.of("student-1", Map.of()));
@@ -156,7 +156,7 @@ class DynamicEntityServiceReferenceReadTest {
         service.beforeInsert(new DynamicRecord(line).setValue("studentId", "student-1"));
 
         assertThat(records).extracting(record -> record.getValue("studentName")).containsExactly("张三", "李四");
-        verify(student).projections(eq(List.of("student-1", "student-2")), eq(List.of("displayName")));
+        verify(student).declaredProjections(eq(List.of("student-1", "student-2")), eq(List.of("displayName")), any());
         verify(student).referenceFacts(eq(List.of("student-1")), any());
     }
 
@@ -349,11 +349,11 @@ class DynamicEntityServiceReferenceReadTest {
         @SuppressWarnings("unchecked") ReferenceAbility classroom = mock(ReferenceAbility.class);
         @SuppressWarnings("unchecked") ReferenceAbility teacher = mock(ReferenceAbility.class);
         @SuppressWarnings("unchecked") ReferenceAbility student = mock(ReferenceAbility.class);
-        when(classroom.projections(List.of("classroom-1"), List.of("homeroomTeacherId")))
+        when(classroom.declaredProjections(eq(List.of("classroom-1")), eq(List.of("homeroomTeacherId")), any()))
                 .thenReturn(Map.of("classroom-1", Map.of("homeroomTeacherId", "teacher-1")));
-        when(teacher.projections(List.of("teacher-1"), List.of("studentAssistantId")))
+        when(teacher.declaredProjections(eq(List.of("teacher-1")), eq(List.of("studentAssistantId")), any()))
                 .thenReturn(Map.of("teacher-1", Map.of("studentAssistantId", "student-1")));
-        when(student.projections(List.of("student-1"), List.of("title")))
+        when(student.declaredProjections(eq(List.of("student-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("student-1", Map.of("title", "助理小李")));
         List<ReferenceReadObserver.ProjectionRequest> observations = new java.util.ArrayList<>();
         PlatformAbilityRuntime.configureReferenceReadObserver(observations::add);
@@ -456,9 +456,9 @@ class DynamicEntityServiceReferenceReadTest {
         when(memberService.list(any(Criteria.class))).thenReturn(List.of(memberRecord));
         @SuppressWarnings("unchecked") ReferenceAbility<?> teacherAbility = mock(ReferenceAbility.class);
         @SuppressWarnings("unchecked") ReferenceAbility<?> assistantAbility = mock(ReferenceAbility.class);
-        when(teacherAbility.projections(List.of("teacher-1"), List.of("assistantId")))
+        when(teacherAbility.declaredProjections(eq(List.of("teacher-1")), eq(List.of("assistantId")), any()))
                 .thenReturn(Map.of("teacher-1", Map.of("assistantId", "assistant-1")));
-        when(assistantAbility.projections(List.of("assistant-1"), List.of("title")))
+        when(assistantAbility.declaredProjections(eq(List.of("assistant-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("assistant-1", Map.of("title", "助理小李")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(target -> switch (target.qualifiedName()) {
             case "education.school.teacher" -> java.util.Optional.of(teacherAbility);

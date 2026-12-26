@@ -14,6 +14,7 @@ import net.ximatai.muyun.spring.web.WebQueryRequest;
 import net.ximatai.muyun.spring.web.WebSort;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecord;
@@ -24,6 +25,10 @@ import net.ximatai.muyun.spring.platform.metadata.MetadataField;
 import net.ximatai.muyun.spring.platform.metadata.MetadataFieldChangeSetDraft;
 import net.ximatai.muyun.spring.platform.metadata.MetadataFieldForm;
 import net.ximatai.muyun.spring.platform.metadata.MetadataFieldOwnership;
+import net.ximatai.muyun.spring.platform.metadata.MetadataFieldPropertyDraft;
+import net.ximatai.muyun.spring.platform.metadata.MetadataFieldPropertyKind;
+import net.ximatai.muyun.spring.platform.metadata.MetadataFieldReferenceConfigDraft;
+import net.ximatai.muyun.spring.platform.metadata.MetadataService;
 import net.ximatai.muyun.spring.platform.metadata.MetadataRelationChangeSetApplyCommand;
 import net.ximatai.muyun.spring.platform.metadata.MetadataRelationChangeSetPreviewCommand;
 import net.ximatai.muyun.spring.platform.metadata.ModuleMetadataRelation;
@@ -550,6 +555,109 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void dynamicSourceSeparatesDeclaredTitlesFromTargetCandidatesAndAccessToTheTargetRecord() {
+        String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+        String app = "orders" + suffix, module = app + ".order";
+        String directory = "directory" + suffix, target = directory + ".customer";
+        String tenant = insertActiveTenant("ref_" + suffix), operator = "user_" + suffix;
+        String other = insertActiveTenant("outside_" + suffix);
+        insertUser(tenant, operator, operator);
+        installDynamicReferenceTarget(directory, target, "customer",
+                Map.of(EntityCapability.ENABLE, true), PlatformAction.REFERENCE);
+        installDynamicReferenceTarget(app, module, "order", Map.of(), PlatformAction.REFERENCE);
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("source", "Source"));
+             var ignored = TenantContext.system("configure order customer projection")) {
+            var source = moduleMetadataRelationService.list(Criteria.of().eq("moduleAlias", module)
+                    .eq("relationRole", RelationRole.MAIN), ALL).getFirst();
+            var customer = moduleMetadataRelationService.list(Criteria.of().eq("moduleAlias", target)
+                    .eq("relationRole", RelationRole.MAIN), ALL).getFirst();
+            var schema = applicationContext.getBean(MetadataService.class).select(source.getMetadataId());
+            var field = new MetadataField();
+            field.setFieldName("customerId");
+            field.setColumnName("customer_id");
+            field.setTitle("Customer");
+            field.setFieldSpecAlias("string");
+            field.setFieldForm(MetadataFieldForm.PHYSICAL);
+            field.setFieldOwnership(MetadataFieldOwnership.BUSINESS);
+            field.setEnabled(true);
+            var reference = new MetadataFieldReferenceConfigDraft(target, customer.getMetadataId(), "id", "title",
+                    null, null, List.of("title:customerTitle"), true);
+            var draft = new MetadataFieldPropertyDraft(MetadataFieldPropertyKind.MODULE_REFERENCE, null, reference, null);
+            var proposal = new MetadataRelationChangeSetPreviewCommand(schema.getVersion(), Map.of(), List.of(
+                    new MetadataFieldChangeSetDraft(MetadataFieldChangeSetDraft.Operation.ADD, null, null, field, draft)));
+            var preview = metadataChangeSetPreviewService.preview(module, source.getId(), proposal);
+            assertThat(preview.valid()).as("%s", preview.errors()).isTrue();
+            metadataChangeSetApplyService.apply(module, source.getId(),
+                    new MetadataRelationChangeSetApplyCommand(proposal, preview.proposalFingerprint()));
+            var page = pageDefinitionService.list(Criteria.of().eq("moduleAlias", module), ALL).getFirst();
+            var variant = presentationVariantService.list(Criteria.of().eq("pageId", page.getId()), ALL).getFirst();
+            var published = presentationRevisionService.list(Criteria.of().eq("variantId", variant.getId()), ALL).getFirst();
+            var draftPage = new PlatformPresentationRevision();
+            draftPage.setVariantId(variant.getId());
+            draftPage.setRevisionNo(2);
+            draftPage.setTemplateAlias("management");
+            draftPage.setTemplateVersion(1);
+            draftPage.setUiTreeJson(published.getUiTreeJson().replace("[\"title\"]", "[\"title\",\"customerId\"]"));
+            presentationRevisionPublishService.publish(presentationRevisionService.insert(draftPage));
+        }
+        openTenantApplication(tenant, app);
+        openTenantApplication(tenant, directory);
+        String id = insertDynamicReferenceTarget(target, "customer", tenant, "another", "Existing customer");
+        String foreign = insertDynamicReferenceTarget(target, "customer", other, operator, "Foreign customer");
+        String order;
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("fixture", "Fixture"));
+             var ignored = TenantContext.use(tenant)) {
+            var record = dynamicRecordService.newRecord(module, "order").setValue("title", "Order").setValue("customerId", id);
+            record.setAuthUserId(operator);
+            order = dynamicRecordService.mainEntity(module).create(record);
+        }
+        grantTenantScopedEmploymentAction(tenant, operator, suffix, module, PlatformAction.VIEW);
+        String role = "rv_act_role_" + suffix;
+        try (var ignored = TenantContext.use(tenant)) {
+            roleService.grantAction(role, module, "reference", DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
+        }
+        var headers = bearerHeaders(issueActiveSessionToken(tenant, operator, operator));
+        var view = "/" + module + "/view/" + order;
+        var response = restTemplate.exchange(view, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+        assertThat(response.getStatusCode()).as("%s", response.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().path("values").path("customerTitle").asText())
+                .as("%s", response.getBody()).isEqualTo("Existing customer");
+        assertThat(dynamicOrderListRow(module, headers).path("customerTitle").asText()).isEqualTo("Existing customer");
+        var picker = "/" + module + "/references/customerId/resolve";
+        var translate = new HttpEntity<>(Map.of("mode", "TRANSLATE", "values", List.of(id, foreign)), headers);
+        var denied = restTemplate.exchange(picker, HttpMethod.POST, translate, JsonNode.class);
+        assertThat(denied.getStatusCode()).as("%s", denied.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+        try (var ignored = TenantContext.use(tenant)) {
+            roleService.grantAction(role, target, "reference", DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
+        }
+        var choices = restTemplate.exchange(picker, HttpMethod.POST, translate, JsonNode.class);
+        assertThat(choices.getStatusCode()).as("%s", choices.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(choices.getBody().toString()).contains("Existing customer").doesNotContain("Foreign customer");
+        assertThat(restTemplate.exchange("/" + target + "/view/" + id, HttpMethod.GET,
+                new HttpEntity<>(headers), JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        for (String change : List.of("enabled = false", "enabled = true, deleted = true")) {
+            jdbcTemplate.update("update " + directory + "_customer set " + change + " where id = ?", id);
+            var missing = restTemplate.exchange(view, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+            assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(missing.getBody().path("values").path("customerTitle").asText(null)).isNull();
+            assertThat(dynamicOrderListRow(module, headers).path("customerTitle").asText(null)).isNull();
+        }
+        jdbcTemplate.update("update " + app + "_order set customer_id = ? where id = ?", foreign, order);
+        var invalid = restTemplate.exchange(view, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+        assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(invalid.getBody().toString()).doesNotContain("Foreign customer");
+        assertThat(dynamicOrderListRow(module, headers).path("customerTitle").asText(null)).isNull();
+    }
+
+    private JsonNode dynamicOrderListRow(String module, HttpHeaders headers) {
+        var response = restTemplate.exchange("/" + module + "/query", HttpMethod.POST,
+                new HttpEntity<>(Map.of(), headers), JsonNode.class);
+        assertThat(response.getStatusCode()).as("%s", response.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().path("records")).hasSize(1);
+        return response.getBody().path("records").get(0).path("values");
+    }
+
+    @Test
     void shouldOpenDynamicReferenceDetailWithViewButWithoutMenuPermission() {
         String suffix = Long.toUnsignedString(System.nanoTime(), 36);
         String applicationAlias = "refdyn" + suffix;
@@ -961,14 +1069,10 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
         String token = issueSuperAdminSessionToken();
         HttpHeaders headers = bearerHeaders(token);
 
+        var request = new HttpEntity<>(Map.of("keyword", projectionUsername(tenantId, "alice"),
+                "page", Map.of("pageNum", 1, "pageSize", 20)), headers);
         ResponseEntity<JsonNode> response = restTemplate.exchange(
-                "/iam.user/selector/query",
-                HttpMethod.POST,
-                new HttpEntity<>(Map.of(
-                        "keyword", projectionUsername(tenantId, "alice"),
-                        "page", Map.of("pageNum", 1, "pageSize", 20)
-                ), headers),
-                JsonNode.class);
+                "/iam.user/selector/query", HttpMethod.POST, request, JsonNode.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isNotNull();
@@ -985,6 +1089,13 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
         assertThat(alice.path("organizationTitle").asText()).isEqualTo("Projection Organization");
         assertThat(alice.path("departmentId").asText()).isEqualTo(projectionDepartmentId(tenantId));
         assertThat(alice.path("departmentTitle").asText()).isEqualTo("Projection Department");
+
+        jdbcTemplate.update("update iam_department set enabled = false where id = ?", projectionDepartmentId(tenantId));
+        var afterDisable = restTemplate.exchange("/iam.user/selector/query", HttpMethod.POST, request, JsonNode.class);
+        assertThat(afterDisable.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var projected = afterDisable.getBody().path("records").get(0);
+        assertThat(projected.path("organizationTitle").asText()).isEqualTo("Projection Organization");
+        assertThat(projected.path("departmentTitle").asText(null)).isNull();
     }
 
     @Test

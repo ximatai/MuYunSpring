@@ -46,7 +46,7 @@ class ReferenceSummaryRecordOutputTransformerTest {
         PlatformAbilityRuntime.configureReferenceTargetResolver(target ->
                 ReferenceTarget.of("platform", "field_ui_control").equals(target)
                         ? Optional.of(controls) : Optional.empty());
-        when(controls.projections(List.of("text", "missing"), List.of("title", "alias")))
+        when(controls.declaredProjections(eq(List.of("text", "missing")), eq(List.of("title", "alias")), any()))
                 .thenReturn(Map.of("text", Map.of("title", "文本", "alias", "text")));
         var first = record("first", "text");
         var second = record("second", "text");
@@ -62,7 +62,7 @@ class ReferenceSummaryRecordOutputTransformerTest {
         assertThat(missing.getDefaultUiControlSummary()).isNull();
         assertThat(records).extracting(FieldSpec::getDefaultUiControlAlias).containsExactly("text", "text", "missing");
         assertThat(records).extracting(FieldSpec::getTitle).containsExactly("first", "second", "third");
-        verify(controls).projections(List.of("text", "missing"), List.of("title", "alias"));
+        verify(controls).declaredProjections(eq(List.of("text", "missing")), eq(List.of("title", "alias")), any());
         verifyNoMoreInteractions(controls);
     }
 

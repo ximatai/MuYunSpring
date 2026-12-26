@@ -4,6 +4,7 @@ import net.ximatai.muyun.spring.platform.module.StaticModuleReadProjectionDefini
 
 import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.spring.common.schema.PlatformDataScopeSchema;
+import net.ximatai.muyun.spring.common.schema.PlatformAbilityFields;
 import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
 import net.ximatai.muyun.spring.common.util.PlatformNameRules;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityDefinition;
@@ -443,6 +444,12 @@ public final class RelationProjectionQueryPlanner {
         predicates.add(qualified(join.edge().tableAlias(), StandardEntitySchema.DELETED_COLUMN, databaseType)
                 + " = :" + paramName);
         params.put(paramName, Boolean.FALSE);
+        if (join.edge().requireEnabled()) {
+            String enabled = "__join_" + join.edge().tableAlias() + "_enabled";
+            predicates.add(qualified(join.edge().tableAlias(), PlatformAbilityFields.ENABLED_COLUMN, databaseType)
+                    + " = :" + enabled);
+            params.put(enabled, Boolean.TRUE);
+        }
         sql.append(String.join(" and ", predicates));
     }
 
@@ -459,7 +466,7 @@ public final class RelationProjectionQueryPlanner {
 
     private static java.util.Set<String> sqlResponseFields(StaticModuleDefinition definition, java.util.Set<String> fields) {
         var sqlFields = new LinkedHashSet<>(fields);
-        // Structured summaries are produced after target authorization, never selected as physical SQL columns.
+        // Structured summaries are produced by the declared reference pipeline, never selected as physical SQL columns.
         net.ximatai.muyun.spring.ability.reference.StaticReferenceResolver.summaryPlans(definition.modelClass())
                 .forEach(summary -> sqlFields.remove(summary.outputField()));
         return sqlFields;
@@ -620,14 +627,14 @@ public final class RelationProjectionQueryPlanner {
             case StandardEntitySchema.CREATED_AT_FIELD -> StandardEntitySchema.CREATED_AT_COLUMN;
             case StandardEntitySchema.UPDATED_BY_FIELD -> StandardEntitySchema.UPDATED_BY_COLUMN;
             case StandardEntitySchema.UPDATED_AT_FIELD -> StandardEntitySchema.UPDATED_AT_COLUMN;
-            case net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.TITLE_FIELD ->
-                    net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.TITLE_COLUMN;
-            case net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.ENABLED_FIELD ->
-                    net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.ENABLED_COLUMN;
-            case net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.SORT_FIELD ->
-                    net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.SORT_COLUMN;
-            case net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.TREE_PARENT_FIELD ->
-                    net.ximatai.muyun.spring.common.schema.PlatformAbilityFields.TREE_PARENT_COLUMN;
+            case PlatformAbilityFields.TITLE_FIELD ->
+                    PlatformAbilityFields.TITLE_COLUMN;
+            case PlatformAbilityFields.ENABLED_FIELD ->
+                    PlatformAbilityFields.ENABLED_COLUMN;
+            case PlatformAbilityFields.SORT_FIELD ->
+                    PlatformAbilityFields.SORT_COLUMN;
+            case PlatformAbilityFields.TREE_PARENT_FIELD ->
+                    PlatformAbilityFields.TREE_PARENT_COLUMN;
             default -> entity.fields().stream()
                     .filter(field -> field.fieldName().equals(fieldName))
                     .map(FieldDefinition::columnName)

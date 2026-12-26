@@ -10,6 +10,7 @@ import net.ximatai.muyun.spring.ability.child.ChildRelation;
 import net.ximatai.muyun.spring.ability.child.ChildAbility;
 import net.ximatai.muyun.spring.ability.event.RuntimeMutationSource;
 import net.ximatai.muyun.spring.ability.reference.ReferenceAbility;
+import net.ximatai.muyun.spring.ability.reference.ReferenceProjectionScope;
 import net.ximatai.muyun.spring.ability.reference.ReferenceOption;
 import net.ximatai.muyun.spring.ability.reference.ReferencePlan;
 import net.ximatai.muyun.spring.ability.reference.ReferenceTarget;
@@ -208,6 +209,26 @@ public class DynamicRecordService {
                 @Override
                 public Map<String, String> titles(Collection<String> ids) {
                     return DynamicRecordService.this.titles(target.moduleAlias(), target.entityAlias(), ids);
+                }
+
+                private ReferenceAbility<?> definition() {
+                    return entityService(target.moduleAlias(), target.entityAlias()).referenceAbility();
+                }
+
+                @Override
+                public boolean supportsEnabledState() {
+                    return definition().supportsEnabledState();
+                }
+
+                @Override
+                public Map<String, Map<String, Object>> referenceFacts(Collection<String> ids, Collection<String> fields) {
+                    return definition().referenceFacts(ids, fields);
+                }
+
+                @Override
+                public Map<String, Map<String, Object>> declaredProjections(Collection<String> ids,
+                        Collection<String> fields, ReferenceProjectionScope scope) {
+                    return definition().declaredProjections(ids, fields, scope);
                 }
 
                 @Override

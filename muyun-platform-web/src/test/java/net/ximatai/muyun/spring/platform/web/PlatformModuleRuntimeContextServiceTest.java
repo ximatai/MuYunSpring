@@ -455,7 +455,8 @@ class PlatformModuleRuntimeContextServiceTest {
         var root = net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of("sales.contract", "contract");
         var target = net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of("crm.customer", "customer");
         var ability = mock(net.ximatai.muyun.spring.ability.reference.ReferenceAbility.class);
-        when(ability.projections(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        when(ability.declaredProjections(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()))
                 .thenReturn(Map.of("c1", Map.of("title", "客户甲")));
         net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTargetResolver(
                 new net.ximatai.muyun.spring.ability.reference.ReferenceTargetResolver() {

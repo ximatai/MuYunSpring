@@ -11,7 +11,16 @@ public record ProjectionGraphEdge(String sourceNodeId,
                                   String targetFieldName,
                                   boolean existsProjection,
                                   RelationProjectionCardinality cardinality,
-                                  List<RelationProjectionJoinCondition> joinConditions) {
+                                  List<RelationProjectionJoinCondition> joinConditions,
+                                  boolean requireEnabled) {
+    public ProjectionGraphEdge(String sourceNodeId, String targetNodeId, ProjectionGraphEdgeKind edgeKind,
+                               String path, String tableAlias, String outputFieldName, String targetFieldName,
+                               boolean existsProjection, RelationProjectionCardinality cardinality,
+                               List<RelationProjectionJoinCondition> joinConditions) {
+        this(sourceNodeId, targetNodeId, edgeKind, path, tableAlias, outputFieldName, targetFieldName,
+                existsProjection, cardinality, joinConditions, false);
+    }
+
     public ProjectionGraphEdge(String sourceNodeId,
                                String targetNodeId,
                                ProjectionGraphEdgeKind edgeKind,
@@ -24,8 +33,15 @@ public record ProjectionGraphEdge(String sourceNodeId,
                                                     String tableAlias,
                                                     RelationProjectionCardinality cardinality,
                                                     List<RelationProjectionJoinCondition> joinConditions) {
+        return referenceJoin(sourceNodeId, targetNodeId, tableAlias, cardinality, joinConditions, false);
+    }
+
+    static ProjectionGraphEdge referenceJoin(String sourceNodeId, String targetNodeId, String tableAlias,
+                                              RelationProjectionCardinality cardinality,
+                                              List<RelationProjectionJoinCondition> joinConditions,
+                                              boolean requireEnabled) {
         return new ProjectionGraphEdge(sourceNodeId, targetNodeId, ProjectionGraphEdgeKind.REFERENCE_JOIN,
-                tableAlias, tableAlias, null, null, false, cardinality, joinConditions);
+                tableAlias, tableAlias, null, null, false, cardinality, joinConditions, requireEnabled);
     }
 
     public static ProjectionGraphEdge referenceOutput(String sourceNodeId,

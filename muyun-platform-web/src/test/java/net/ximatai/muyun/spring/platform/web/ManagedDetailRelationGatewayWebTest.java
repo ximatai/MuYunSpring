@@ -250,7 +250,7 @@ class ManagedDetailRelationGatewayWebTest {
         var reference = StaticReferenceResolver.plans(FieldUiControlProperty.class).stream()
                 .filter(plan -> plan.sourceField().equals("valueFieldSpecAlias"))
                 .findFirst().orElseThrow().target();
-        when(target.projections(eq(List.of("text")), eq(List.of("title"))))
+        when(target.declaredProjections(eq(List.of("text")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("text", Map.of("title", "文本")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(candidate -> reference.equals(candidate)
                 ? Optional.of(target) : Optional.empty());

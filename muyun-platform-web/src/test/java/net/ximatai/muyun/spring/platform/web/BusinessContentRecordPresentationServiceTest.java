@@ -254,7 +254,7 @@ class BusinessContentRecordPresentationServiceTest {
     @Test @SuppressWarnings("unchecked") void standardDetailSummaryChainKeepsTheActualParentObjectBinding() {
         net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTextReadListener(service);
         var target = mock(net.ximatai.muyun.spring.ability.reference.ReferenceAbility.class);
-        when(target.projections(anyCollection(), anyCollection())).thenReturn(Map.of("a", Map.of("title", "设备原名")));
+        when(target.declaredProjections(anyCollection(), anyCollection(), any())).thenReturn(Map.of("a", Map.of("title", "设备原名")));
         net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTargetResolver(ignored -> Optional.of(target));
         CrudAbility<SummaryOwner> owner = mock(CrudAbility.class);
         doReturn(SummaryOwner.class).when(owner).modelClass();
@@ -266,7 +266,7 @@ class BusinessContentRecordPresentationServiceTest {
         assertThat(output.at("/category/id").asText()).isEqualTo("a");
         assertThat(output.at("/category/title").asText()).isEqualTo("设备原名");
         assertThat(output.at("/category/$contentTexts/title/readings/en").asText()).isEqualTo("Equipment a");
-        verify(target, times(1)).projections(List.of("a"), List.of("title"));
+        verify(target, times(1)).declaredProjections(eq(List.of("a")), eq(List.of("title")), any());
     }
 
     public static class SummaryOwner extends StandardTitledEntity {

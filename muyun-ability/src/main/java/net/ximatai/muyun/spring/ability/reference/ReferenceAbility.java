@@ -72,14 +72,39 @@ public interface ReferenceAbility<T extends EntityContract & TitledCapable> exte
             return Map.of();
         }
         LinkedHashSet<String> normalizedIds = new LinkedHashSet<>(ids);
-        LinkedHashSet<String> normalizedFields = new LinkedHashSet<>(fieldNames);
         List<T> entities = referenceOptionPage(Criteria.of().in(StandardEntitySchema.ID_FIELD,
                 List.copyOf(normalizedIds)), PageRequests.all()).getRecords();
+        return project(entities, normalizedIds, fieldNames);
+    }
+
+    /** Only for persisted IDs and fields supplied by a declared source projection.
+     * Candidate search, translation and selection continue to use the target's REFERENCE scope. */
+    default Map<String, Map<String, Object>> declaredProjections(Collection<String> ids, Collection<String> fieldNames,
+                                                                  ReferenceProjectionScope scope) {
+        if (ids == null || ids.isEmpty() || fieldNames == null || fieldNames.isEmpty()) return Map.of();
+        var normalized = new LinkedHashSet<>(ids);
+        var criteria = Criteria.of().in(StandardEntitySchema.ID_FIELD, List.copyOf(normalized));
+        if (scope.tenantScope() == ReferenceTenantScope.SAME_TENANT) {
+            if (scope.sourceTenant() == null) criteria.isNull(StandardEntitySchema.TENANT_ID_FIELD);
+            else criteria.eq(StandardEntitySchema.TENANT_ID_FIELD, scope.sourceTenant());
+        }
+        if (scope.requireEnabled()) {
+            if (!supportsEnabledState()) return Map.of();
+            criteria.eq(PlatformAbilityFields.ENABLED_FIELD, Boolean.TRUE);
+        }
+        var records = listRaw(criteria, PageRequests.all());
+        records.forEach(this::restoreReferenceProtectedFields);
+        return project(records, normalized, fieldNames);
+    }
+
+    private Map<String, Map<String, Object>> project(List<T> entities, Collection<String> normalizedIds,
+                                                      Collection<String> fieldNames) {
+        var normalizedFields = new LinkedHashSet<>(fieldNames);
         Map<String, Map<String, Object>> loaded = new LinkedHashMap<>();
         for (T entity : entities) {
             Map<String, Object> values = new LinkedHashMap<>();
             for (String fieldName : normalizedFields) {
-                values.put(fieldName, referenceProjectionValue(fieldName, ReferenceFieldResolver.read(entity, fieldName)));
+                values.put(fieldName, referenceProjectionValue(fieldName, readReferenceField(entity, fieldName)));
             }
             loaded.put(entity.getId(), Collections.unmodifiableMap(new LinkedHashMap<>(values)));
         }
@@ -264,7 +289,7 @@ public interface ReferenceAbility<T extends EntityContract & TitledCapable> exte
     }
 
     @SuppressWarnings("unchecked")
-    private Object referenceProjectionValue(String fieldName, Object value) {
+    default Object referenceProjectionValue(String fieldName, Object value) {
         if (this instanceof FieldProtectionAbility<?> fieldProtectionAbility) {
             return ((FieldProtectionAbility<T>) fieldProtectionAbility)
                     .maskProtectedValue(fieldName, value, FieldOutputContext.REFERENCE);

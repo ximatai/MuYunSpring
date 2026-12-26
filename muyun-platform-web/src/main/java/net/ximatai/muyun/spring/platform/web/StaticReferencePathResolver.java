@@ -132,6 +132,7 @@ final class StaticReferencePathResolver {
                     targetEntity,
                     tableAlias,
                     RelationProjectionCardinality.MANY_TO_ONE,
+                    reference.requireEnabled(),
                     List.of(
                             new RelationProjectionJoinCondition(currentAlias, StandardEntitySchema.TENANT_ID_COLUMN,
                                     tableAlias, StandardEntitySchema.TENANT_ID_COLUMN),
@@ -169,6 +170,7 @@ final class StaticReferencePathResolver {
                     targetEntity,
                     tableAlias,
                     RelationProjectionCardinality.MANY_TO_ONE,
+                    reference.requireEnabled(),
                     List.of(
                             new RelationProjectionJoinCondition(currentAlias, StandardEntitySchema.TENANT_ID_COLUMN,
                                     tableAlias, StandardEntitySchema.TENANT_ID_COLUMN),
@@ -206,6 +208,7 @@ final class StaticReferencePathResolver {
                         candidateEntity,
                         tableAlias,
                         RelationProjectionCardinality.ONE_TO_MANY,
+                        false,
                         List.of(
                                 new RelationProjectionJoinCondition(currentAlias, StandardEntitySchema.TENANT_ID_COLUMN,
                                         tableAlias, StandardEntitySchema.TENANT_ID_COLUMN),
@@ -245,6 +248,7 @@ final class StaticReferencePathResolver {
                         segment.safeForPageJoin()
                                 ? RelationProjectionCardinality.ONE_TO_ONE
                                 : RelationProjectionCardinality.ONE_TO_MANY,
+                        false,
                         List.of(
                                 new RelationProjectionJoinCondition(currentAlias, StandardEntitySchema.TENANT_ID_COLUMN,
                                         tableAlias, StandardEntitySchema.TENANT_ID_COLUMN),
@@ -294,6 +298,7 @@ final class StaticReferencePathResolver {
                     EntityDefinition entity,
                     String tableAlias,
                     RelationProjectionCardinality cardinality,
+                    boolean requireEnabled,
                     List<RelationProjectionJoinCondition> conditions) {
     }
 

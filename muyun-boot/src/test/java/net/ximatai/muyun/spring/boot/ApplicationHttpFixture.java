@@ -290,7 +290,7 @@ abstract class ApplicationHttpFixture {
     }
 
     void installDynamicReferenceTarget(String applicationAlias, String moduleAlias, String entityAlias,
-                                       Map<EntityCapability, Boolean> capabilities) {
+                                       Map<EntityCapability, Boolean> capabilities, PlatformAction... additionalActions) {
         try (CurrentUserContext.Scope user = CurrentUserContext.use(
                 CurrentUser.systemUser("dynamic-reference-fixture", "Dynamic reference fixture"));
              TenantContext.Scope ignored = TenantContext.system("install dynamic reference target fixture")) {
@@ -308,6 +308,7 @@ abstract class ApplicationHttpFixture {
                 moduleService.insert(module);
                 var actions = new java.util.ArrayList<>(List.of(PlatformAction.MENU, PlatformAction.CREATE,
                         PlatformAction.VIEW, PlatformAction.UPDATE));
+                actions.addAll(List.of(additionalActions));
                 if (capabilities.containsKey(EntityCapability.EXCHANGE)) {
                     actions.add(PlatformAction.QUERY);
                     actions.add(PlatformAction.EXPORT);

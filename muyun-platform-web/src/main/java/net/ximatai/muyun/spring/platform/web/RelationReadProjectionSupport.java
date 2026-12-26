@@ -35,12 +35,11 @@ final class RelationReadProjectionSupport {
         return List.copyOf(fields);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     static List<Map<String, Object>> project(CrudAbility<?> childService, String targetModuleAlias,
                                              String projectionCode, List<?> records, List<String> outputFields) {
         RecordReadProjection projection = new RecordReadProjection(targetModuleAlias, projectionCode,
-                outputFields.stream().map(ViewFieldRef::main).toList(), List.of(), List.of());
+                outputFields.stream().map(ViewFieldRef::main).toList(), List.of("tenantId"), List.of());
         return ReferenceReadProjectionPostProcessor.apply(childService.modelClass(),
-                RecordReadProjectionProjector.project((List) records, projection), outputFields);
+                RecordReadProjectionProjector.projectWithInternalFields(records, projection), outputFields);
     }
 }
