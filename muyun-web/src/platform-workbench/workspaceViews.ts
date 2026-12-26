@@ -14,12 +14,21 @@ export {
   type WorkspaceViewPresentation,
 } from './workspaceViewContract';
 
+// The admin host compares nonempty path segments. Match the same route before validating its input.
+function sameWorkspaceRoute(left: string, right: string) {
+  return (
+    left === right || left.split('/').filter(Boolean).join('/') === right.split('/').filter(Boolean).join('/')
+  );
+}
+
 /** Explicit view links must never fall through to an unrelated default page when parsing fails. */
 export function requestsWorkspaceView(descriptor: Pick<BusinessRoutePageDescriptor, 'target'>) {
   const query = descriptor.target.query;
   if (query?.workspaceView === undefined && query?.workspacePresentation === undefined) return false;
   return workspaceViewRegistry.definitions.some((view) =>
-    descriptor.target.route ? view.route === descriptor.target.route : view.type === query?.workspaceView,
+    descriptor.target.route
+      ? sameWorkspaceRoute(view.route, descriptor.target.route)
+      : view.type === query?.workspaceView,
   );
 }
 
@@ -68,7 +77,8 @@ export function createWorkspaceViewRegistry(
       const presentation = query.workspacePresentation;
       if (presentation !== 'drawer' && presentation !== 'tab') return undefined;
       const view = definitionsByType.get(type);
-      if (!view || (descriptor.target.route && descriptor.target.route !== view.route)) return undefined;
+      if (!view || (descriptor.target.route && !sameWorkspaceRoute(view.route, descriptor.target.route)))
+        return undefined;
       const input = view.parse(query);
       return view && input && view.presentations.includes(presentation)
         ? { view, input, presentation }

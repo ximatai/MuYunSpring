@@ -27,6 +27,8 @@ import { presentWorkbenchRealtimeStatus } from '@/platform-workbench/realtimeSta
 import {
   configureWorkspaceViewContributions,
   createWorkspaceViewDescriptor,
+  requestsWorkspaceView,
+  resolveWorkspaceView,
 } from '@/platform-workbench/workspaceViews.ts';
 
 it('workbench realtime status presents transport state without claiming platform health', () => {
@@ -1196,6 +1198,23 @@ it('restores a role detail workspace view whose route is also a standard module 
   assert.equal(descriptor.target.route, '/iam/role');
   assert.equal(descriptor.target.query?.workspaceView, 'iam.role.detail');
   assert.equal(descriptor.target.query?.workspacePresentation, 'drawer');
+  assert.equal(requestsWorkspaceView(descriptor), true);
+  assert.equal(resolveWorkspaceView(descriptor)?.presentation, 'drawer');
+  const tab = {
+    ...descriptor,
+    target: { ...descriptor.target, query: { ...descriptor.target.query, workspacePresentation: 'tab' } },
+  };
+  assert.equal(requestsWorkspaceView(tab), true);
+  assert.equal(resolveWorkspaceView(tab)?.presentation, 'tab');
+  assert.equal(
+    resolveWorkspaceView({ ...tab, target: { ...tab.target, route: '/iam/role/' } })?.presentation,
+    'tab',
+  );
+  assert.equal(
+    resolveWorkspaceView({ ...tab, target: { ...tab.target, route: '/iam/permissions' } }),
+    undefined,
+  );
+  assert.equal(requestsWorkspaceView({ target: { ...descriptor.target, query: undefined } }), false);
 });
 
 it('restoreWorkbenchStartupStateFromUrl creates direct tab when URL has no menu match', () => {
@@ -1588,14 +1607,28 @@ it('borrows only a unique visible list title for a direct record without inherit
   );
 });
 
-it('isolates incomplete registered member links from the normal role editor tab', () => {
+it.each([
+  '/iam/role?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
+  '/iam/role?roleId=sales&workspaceView=iam.role.members',
+  '/iam/role/?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
+])('isolates an incomplete member link from the role editor at %s', (url) => {
   const state = { session: { currentUser }, menus: [], tabs: [] };
-  const normal = restoreWorkbenchStartupStateFromUrl(state, '/iam/role');
-  const invalid = restoreWorkbenchStartupStateFromUrl(
-    normal,
-    '/iam/role?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
-  );
+  const options = {
+    businessRoutePrefixes: ['/iam/role'],
+    businessModuleRoutes: { 'iam.role': '/iam/role' },
+    businessRouteLayouts: { '/iam/role': 'workspace' as const },
+  };
+  const normal = restoreWorkbenchStartupStateFromUrl(state, '/iam/role', options);
+  const editor = normal.tabs?.[0]?.pageDescriptor;
+  if (editor?.pageType !== 'business-route') throw new Error('Expected the role editor route');
+  assert.equal(requestsWorkspaceView(editor), false);
+
+  const invalid = restoreWorkbenchStartupStateFromUrl(normal, url, options);
   assert.equal(invalid.tabs?.length, 2);
   assert.notEqual(invalid.activeTabKey, normal.activeTabKey);
   assert.equal(businessRouteTargetOf(invalid.tabs?.[1]).query?.workspaceView, 'iam.role.members');
+  const requested = invalid.tabs?.[1]?.pageDescriptor;
+  if (requested?.pageType !== 'business-route') throw new Error('Expected an invalid workspace route');
+  assert.equal(requestsWorkspaceView(requested), true);
+  assert.equal(resolveWorkspaceView(requested), undefined);
 });

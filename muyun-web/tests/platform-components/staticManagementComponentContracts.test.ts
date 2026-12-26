@@ -1019,7 +1019,7 @@ it('pages own their drawer containers and fixed drawer action regions', () => {
   assert.match(workspaceViewOutletSource, /setTitle\(title\)/);
   assert.match(
     readSource('src/platform-admin-runtime/PlatformAdminOutlet.vue'),
-    /workspaceViewPresentation === 'drawer'/,
+    /<WorkspaceViewOutlet\s+v-if="requestsWorkspaceView\(descriptor\)"\s+:descriptor="descriptor"/,
   );
   assert.match(roleSource, /<ModulePageHost[\s\S]*:record-only=/);
 });
