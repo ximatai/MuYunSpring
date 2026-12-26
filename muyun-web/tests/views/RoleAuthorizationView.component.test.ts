@@ -12,7 +12,7 @@ import RoleManagementView from '@/views/RoleManagementView.vue';
 import RolePermissionReview from '@/views/RolePermissionReview.vue';
 import RoleScopeEditor from '@/views/RoleScopeEditor.vue';
 import RoleMembersPanel from '@/views/RoleMembersPanel.vue';
-import { roleHttp, workspace } from './roleFixtures';
+import { roleHttp, roles, workspace } from './roleFixtures';
 
 vi.mock('@muyun/vue-ui-antdv', async (load) => ({
   ...(await load<typeof import('@muyun/vue-ui-antdv')>()),
@@ -229,9 +229,35 @@ it('uses the backend scope defaults when creating a role and hides technical inp
   });
 });
 
+it('finds a similar role on a later page and opens only the intended role for editing', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({
+    ...roles[0]!,
+    id: i === 0 ? 'sales' : 'regional-' + i,
+    title: i === 0 ? '销售主管（区域）' : '分区经理 ' + i,
+  }));
+  const { wrapper, requests } = await setup((req) => {
+    if (req.path !== '/iam.role/query') return;
+    const { pageNum, pageSize } = (req.body as { page: { pageNum: number; pageSize: number } }).page;
+    const records = pageNum === 1 ? first : [{ ...roles[1]!, title: '销售主管' }];
+    return { records, pageNum, pageSize, total: 101, pages: 2, totalKnown: true };
+  });
+  expect(wrapper.findAll('.role-row')).toHaveLength(101);
+  wrapper.get('aside').getComponent(UiInput).vm.$emit('update:value', '销售主管');
+  await flushPromises();
+  expect(wrapper.findAll('.role-row')).toHaveLength(2);
+  await wrapper.get('[data-role-id="consultant"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('article h2').text()).toBe('销售主管');
+  expect(wrapper.get('[aria-current="true"]').attributes('data-role-id')).toBe('consultant');
+  expect(requests.filter((r) => r.path.endsWith('/permissions')).map((r) => r.path)).toEqual([
+    '/iam.role/sales/permissions',
+    '/iam.role/consultant/permissions',
+  ]);
+});
+
 it('renders large catalogues incrementally and applies shortcuts to all filtered modules, including off-screen rows', async () => {
   const data = workspace();
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 112; i++) {
     const moduleAlias = 'sales.extra' + i;
     data.modules.push({
       moduleAlias,
@@ -246,19 +272,19 @@ it('renders large catalogues incrementally and applies shortcuts to all filtered
   }
   const { wrapper, button } = await setup((req) => (req.path.endsWith('/permissions') ? data : undefined));
   const matrix = wrapper.get('.matrix');
-  expect(matrix.findAll('[data-module]').length).toBeLessThan(52);
+  expect(matrix.findAll('[data-module]').length).toBeLessThan(124);
   matrix.getComponent(UiInput).vm.$emit('update:value', '项目');
   await flushPromises();
   matrix.get('thead').getComponent(UiCheckbox).vm.$emit('change', true);
   await flushPromises();
-  expect(matrix.text()).toContain('选中 40 个模块');
+  expect(matrix.text()).toContain('选中 112 个模块');
   await button('添加只读').trigger('click');
   await button('核对并保存').trigger('click');
   await flushPromises();
   const summary = wrapper.getComponent(RolePermissionReview).props('summary');
-  expect(summary.actions).toHaveLength(40);
+  expect(summary.actions).toHaveLength(112);
   expect(summary.actions.every((action) => action.moduleAlias.startsWith('sales.extra'))).toBe(true);
-  expect(summary.actions.at(-1)?.moduleAlias).toEqual('sales.extra39');
+  expect(summary.actions.at(-1)?.moduleAlias).toEqual('sales.extra111');
 });
 
 it('names the old and new reference dependencies in the review and sends only their identifiers', async () => {
