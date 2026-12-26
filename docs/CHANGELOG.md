@@ -2,6 +2,27 @@
 
 本文件记录面向 MuYunSpring 使用者的正式发布内容：新增能力、行为变化、兼容性影响和迁移要求。
 
+## 0.26.48 - 2026-12-26
+
+### Added
+
+- 管理员可以从角色成员、账号或职员任职查看和调整分配，设置截止时间和事由，续期或撤回指定授权。权限概览按来源展示仍然生效的角色。
+- 权限诊断支持粘贴标准详情链接或搜索可见记录。诊断分别解释动作授权和记录范围，导出时同时核对查看与导出权限。
+
+### Changed
+
+- 角色的功能权限与数据范围共用一份草稿。保存前可核对动作变化、跟随默认范围的模块和单独设置的例外。服务端校验角色版本并在同一事务中保存。
+- 账号授权与具体任职授权分别管理。停用任职后，该来源的授权失效，其他有效来源继续参与判断。恢复任职时，保留且未到期的分配可重新生效。
+
+### Fixed
+
+- 从工作区恢复诊断时重新核对记录可见性。修复窄屏下长标题挤占操作区、嵌套抽屉和权限操作提示难以定位的问题。
+
+### Compatibility
+
+- 前后端请同版升级。在 `iam_account_role_grant` 和 `iam_employment_role_grant` 两张表中确认已添加可空的 `expires_at` 和 `reason` 字段。旧分配默认长期有效。历史临时授权需单独核对，见[存量权限校准](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/PERMISSION_CALIBRATION.md)。
+- 自定义客户端调整、续期或移除分配时需提交原分配的 `grantVersion`。角色默认范围通过权限矩阵提交，常规角色编辑不再修改默认范围。详见[权限接口](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/WEB_API.md)。
+
 ## 0.26.47 - 2026-12-12
 
 ### Added
