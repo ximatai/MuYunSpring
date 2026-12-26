@@ -606,6 +606,42 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void staticReferenceCandidatesUseThePublishedTargetScopeInEveryDeliveryMode() {
+        var sales = salesWithTwoPositions();
+        String role = sales.standard();
+        String org = "o_" + tenant;
+        var other = insertActiveTenant("other_" + tenant);
+        insertOrganization(other, "foreign_" + tenant, "OUT", "Outside the tenant");
+        jdbcTemplate.update("update iam_organization set parent_id = 'root' where id in (?, ?)", org, "foreign_" + tenant);
+        String declaration = " where module_alias = 'iam.organization' and action_code = 'reference'";
+        var original = jdbcTemplate.queryForObject("select data_auth_override from platform_module_action" + declaration,
+                Boolean.class);
+        String override = "update platform_module_action set data_auth_override = ?" + declaration;
+        try {
+            assertThat(jdbcTemplate.update(override, false)).isOne();
+            post("/iam.role/grant/" + role + "/batch", Map.of("actions", List.of(
+                    Map.of("moduleAlias", "iam.employee", "actionCode", "reference", "dataScopePolicy", "all"),
+                    Map.of("moduleAlias", "iam.organization", "actionCode", "reference"))), admin);
+            post("/iam.employee/" + sales.employee() + "/roles",
+                    Map.of("changes", List.of(add(role, sales.first()))), admin);
+            var picker = "/platform.module/iam.employee/references/organizationId/resolve";
+            var modes = List.of(Map.of("mode", "QUERY"), Map.of("mode", "TRANSLATE", "values", List.of(org)),
+                    Map.of("mode", "TREE"), Map.of("mode", "TREE_CHILDREN"));
+            for (var request : modes) {
+                assertThat(post(picker, request, sales.user()).toString()).as("%s", request)
+                        .contains(org, "Sales").doesNotContain("Outside the tenant");
+            }
+            forbidden("/iam.organization/view/" + org, null, sales.user());
+            jdbcTemplate.update(override, true);
+            for (var request : modes) {
+                assertThat(post(picker, request, sales.user()).toString()).as("%s", request).doesNotContain("Sales");
+            }
+        } finally {
+            jdbcTemplate.update(override, original);
+        }
+    }
+
+    @Test
     void anAuthorizedSourceDisplaysDeclaredTitlesWithoutGrantingAccessToTargetCandidates() {
         var sales = salesWithTwoPositions();
         post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", List.of(

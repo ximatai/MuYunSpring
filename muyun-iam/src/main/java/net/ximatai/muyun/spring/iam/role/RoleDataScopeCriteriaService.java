@@ -74,11 +74,17 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
     }
 
     @Override
+    public ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action) {
+        // A source action cannot supply the policy of a different reference target.
+        return actionPolicies.declaredPolicy(moduleAlias, action).orElseGet(action::executionPolicy);
+    }
+
+    @Override
     public DataScopeCriteriaResult resolveReadScope(String moduleAlias,
                                                     String actionCode,
                                                     Criteria criteria,
                                                     Optional<CurrentUser> currentUser) {
-        return resolveReadScope(moduleAlias, policyOf(actionCode), criteria, currentUser);
+        return resolveReadScope(moduleAlias, policyOf(moduleAlias, actionCode), criteria, currentUser);
     }
 
     @Override
@@ -138,7 +144,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             return DataScopeCriteriaResult.unrestricted(base);
         }
         if (!policy.requiresDataScope()) {
-            // A scope-free dynamic read still needs its action grant. Keep the normal tenant filter.
+            // A scope-free read still needs its action grant. Keep the normal tenant filter.
             actionPolicies.requireAuthorized(ActionExecutionContext.ofPolicy(moduleAlias, policy, Set.of(), currentUser));
             return DataScopeCriteriaResult.unrestricted(base);
         }
@@ -201,10 +207,10 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
         return tenantAdminImplicitGrantPolicy.grants(user, moduleAlias, policy);
     }
 
-    private ActionExecutionPolicy policyOf(String actionCode) {
+    private ActionExecutionPolicy policyOf(String moduleAlias, String actionCode) {
         Optional<PlatformAction> platformAction = PlatformAction.fromCode(actionCode);
         if (platformAction.isPresent()) {
-            return platformAction.get().executionPolicy();
+            return standardPolicy(moduleAlias, platformAction.get());
         }
         return new ActionExecutionPolicy(
                 actionCode,

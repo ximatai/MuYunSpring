@@ -6,6 +6,11 @@ import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import java.util.Optional;
 
 public interface DataScopeCriteriaService {
+    /** Resolve an implicit standard action for this module. Explicit policies are already resolved. */
+    default ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action) {
+        return action.executionPolicy();
+    }
+
     DataScopeCriteriaResult resolveReadScope(String moduleAlias,
                                              String actionCode,
                                              Criteria criteria,

@@ -28,13 +28,7 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
     }
 
     default DataScopeCriteriaResult readScope(PlatformAction action, Criteria criteria) {
-        return getDataScopeCriteriaService().resolveReadScope(
-                getModuleAlias(),
-                action.executionPolicy(),
-                criteria == null ? Criteria.of() : criteria,
-                CurrentUserContext.currentUser(),
-                dataScopeFieldMapping()
-        );
+        return readScopeByPolicy(getDataScopeCriteriaService().standardPolicy(getModuleAlias(), action), criteria);
     }
 
     default PageResult<T> pageQueryForAction(PlatformAction action,
@@ -79,7 +73,7 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
     }
 
     default void requireRecordScope(PlatformAction action, Collection<String> ids) {
-        requireRecordScopeResult(action.executionPolicy(), ids);
+        requireRecordScopeResult(getDataScopeCriteriaService().standardPolicy(getModuleAlias(), action), ids);
     }
 
     default void requireRecordScope(ActionExecutionPolicy policy, Collection<String> ids) {

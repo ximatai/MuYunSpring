@@ -72,6 +72,10 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
         return result;
     }
 
+    Optional<ActionExecutionPolicy> declaredPolicy(String moduleAlias, PlatformAction action) {
+        return moduleActions.findDeclaredExecutionPolicy(moduleAlias, action.code());
+    }
+
     /** The export grant never substitutes for access to the underlying records. */
     ActionExecutionPolicy requireExportView(String moduleAlias, Optional<CurrentUser> currentUser) {
         ActingContext acting = ActingContextHolder.current().orElse(null);
