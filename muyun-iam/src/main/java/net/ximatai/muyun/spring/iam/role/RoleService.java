@@ -1077,6 +1077,15 @@ public class RoleService extends TenantActiveScopedService<Role>
     }
 
     @Override
+    public void beforeSoftDelete(Role role) {
+        // The existing group and every member must still be available for the same scope check.
+        // A failure in any group rolls back the whole deletion, including earlier group edits.
+        if (role.getRoleKind() == RoleKind.STANDARD && role.getAssignmentType() == RoleAssignmentType.EMPLOYMENT) {
+            removeRoleFromGroups(role.getId());
+        }
+    }
+
+    @Override
     public void afterDelete(String id, Role role, int deleted) {
         accountRoleGrantDao.query(activeCriteria(Criteria.of().eq("roleId", id)), ALL)
                 .forEach(binding -> accountRoleGrantDao.deleteById(binding.getId()));
@@ -1084,7 +1093,6 @@ public class RoleService extends TenantActiveScopedService<Role>
                 .forEach(binding -> employmentRoleGrantDao.deleteById(binding.getId()));
         roleActionDao.query(activeCriteria(Criteria.of().eq("roleId", id)), ALL)
                 .forEach(action -> roleActionDao.deleteById(action.getId()));
-        removeRoleFromGroups(id);
     }
 
     Role requireEnabledRole(String roleId) {

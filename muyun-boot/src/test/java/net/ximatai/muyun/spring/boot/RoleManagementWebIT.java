@@ -847,6 +847,39 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void deletingADelegatedRoleChecksAllAffectedGroupsBeforeRemovingTheMember() {
+        delegatedSales("view", "delete");
+        String home = "o_" + tenant;
+        var operator = roleScopeHeaders(issueActiveSessionToken(tenant, account, account), "organization:" + home);
+        var homeAdmin = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + home);
+        var retained = organizationRole(home, "Retained", "employment");
+        var removable = organizationRole(home, "Removable", "employment");
+        var locked = organizationRole(home, "Shared with another group", "employment");
+        var group = post("/iam.role/insert", Map.of("title", "Home team", "roleKind", "group",
+                "memberRoleIds", String.join(",", retained, removable, locked), "enabled", true), homeAdmin)
+                .path("data").path("id").asText();
+        var other = "elsewhere_" + tenant;
+        insertOrganization(tenant, other, other, "Outside");
+        var foreignGroup = post("/iam.role/insert", Map.of("title", "Outside team", "roleKind", "group",
+                "memberRoleIds", locked, "enabled", true), roleScopeHeaders(issueSuperAdminSessionToken(),
+                "organization:" + other)).path("data").path("id").asText();
+
+        var before = get("/iam.role/view/" + group, homeAdmin);
+        var delete = "/iam.role/delete/";
+        forbidden(delete + locked, Map.of("version", 0), operator);
+        assertThat(get("/iam.role/view/" + group, homeAdmin)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject("select member_role_ids from iam_role where id = ?", String.class, foreignGroup))
+                .isEqualTo(locked);
+        assertThat(get("/iam.role/view/" + locked, homeAdmin).path("version").asInt(-1)).isZero();
+
+        post(delete + removable, Map.of("version", 0), operator);
+        var updated = get("/iam.role/view/" + group, homeAdmin);
+        assertThat(updated.path("memberRoleIds").asText().split(",")).containsExactlyInAnyOrder(retained, locked);
+        assertThat(updated.path("version").asInt()).isEqualTo(before.path("version").asInt() + 1);
+        assertThat(jdbcTemplate.queryForObject("select deleted from iam_role where id = ?", Boolean.class, removable)).isTrue();
+    }
+
+    @Test
     void membershipDelegationFiltersPeoplePositionsAndBindingsBeforePagingOrWriting() {
         var sales = delegatedSales("accountRoleGrants", "employmentRoleGrants");
         var user = sales.user();
