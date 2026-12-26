@@ -34,6 +34,28 @@ class DynamicStandardActionsTest {
                         PlatformAction.RECYCLE_BIN_PURGE.code());
     }
     @Test
+    void titleOnlyOverridesInheritDataScopeWhilePublishedPoliciesCanChangeIt() {
+        var entity = new EntityDefinition("contract", "contract", "Contract", List.of(FieldDefinition.titleField()))
+                .withCapabilities(EntityCapability.DATA_SCOPE);
+        var titleOnly = net.ximatai.muyun.spring.dynamic.metadata.EntityActionDefinition.enabled(
+                "contract", "query", "Browse");
+        var explicit = new net.ximatai.muyun.spring.dynamic.metadata.EntityActionDefinition(
+                "contract", "view", "Open", true, null, null,
+                net.ximatai.muyun.spring.dynamic.metadata.EntityActionAccessMode.LOGIN_REQUIRED, false, false,
+                null, null, null, null, null);
+        var actions = DynamicStandardActions.from("test.contract", entity, List.of(titleOnly, explicit));
+        assertThat(actions).filteredOn(action -> action.code().equals("query")).singleElement().satisfies(action -> {
+            assertThat(action.authInheritActionCode()).isEqualTo("view");
+            assertThat(action.dataAuth()).isTrue();
+        });
+        assertThat(actions).filteredOn(action -> action.code().equals("view")).singleElement().satisfies(action -> {
+            assertThat(action.actionAuth()).isFalse();
+            assertThat(action.dataAuth()).isFalse();
+            assertThat(action.accessMode().name()).isEqualTo("LOGIN_REQUIRED");
+        });
+    }
+
+    @Test
     void distinguishesGeneratedCodeTitlesFromOnlineOverridesEvenWhenTheirTextIsIdentical() {
         var entity = new EntityDefinition("contract", "contract", "Contract",
                 List.of(FieldDefinition.string("code", "Code"))).withCapabilities(EntityCapability.CRUD);

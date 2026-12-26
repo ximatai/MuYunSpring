@@ -2,6 +2,7 @@ package net.ximatai.muyun.spring.dynamic.metadata;
 
 import net.ximatai.muyun.spring.common.platform.ActionDefaultGrantPolicy;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
+import net.ximatai.muyun.spring.common.platform.EntityCapability;
 
 public record EntityActionDefinition(
         String entityAlias,
@@ -26,7 +27,9 @@ public record EntityActionDefinition(
         level = level == null ? defaultLevel(actionCode, category) : level;
         accessMode = accessMode == null ? EntityActionAccessMode.AUTH_REQUIRED : accessMode;
         actionAuth = actionAuth == null ? accessMode == EntityActionAccessMode.AUTH_REQUIRED : actionAuth;
-        dataAuth = dataAuth != null && dataAuth;
+        // An omitted standard policy (for example a title-only declaration) inherits the entity default.
+        if (dataAuth == null && (category != EntityActionCategory.STANDARD
+                || accessMode != EntityActionAccessMode.AUTH_REQUIRED)) dataAuth = false;
         defaultGrantPolicy = defaultGrantPolicy == null ? ActionDefaultGrantPolicy.NONE : defaultGrantPolicy;
         executorType = executorType == null ? defaultExecutorType(category) : executorType;
     }
@@ -95,6 +98,13 @@ public record EntityActionDefinition(
         return new EntityActionDefinition(entityAlias, actionCode, title, enabled, level, category,
                 accessMode, actionAuth, dataAuth, defaultGrantPolicy, authInheritActionCode,
                 expression, message, executorType, executorKey, titleSource);
+    }
+
+    public boolean dataAuthFor(EntityDefinition entity) {
+        if (dataAuth != null) return dataAuth;
+        return PlatformAction.fromCode(actionCode)
+                .map(action -> action.dataAuthFor(entity.supports(EntityCapability.DATA_SCOPE)))
+                .orElse(false);
     }
 
     public boolean hasAvailabilityCondition() {

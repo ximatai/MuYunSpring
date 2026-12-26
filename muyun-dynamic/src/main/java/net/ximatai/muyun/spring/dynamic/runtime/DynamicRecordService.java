@@ -266,7 +266,7 @@ public class DynamicRecordService {
 
     public DynamicFormulaPreviewResult previewFormula(String moduleAlias, String entityAlias, DynamicRecord record) {
         if (record == null || record.getId() == null || record.getId().isBlank()) {
-            access.requireAction(moduleAlias, PlatformAction.CREATE);
+            access.authorizeAction(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.CREATE));
             return entityService(moduleAlias, entityAlias).previewFormula(record);
         }
         DataScopeCriteriaResult scope = access.requireBusinessRecordMutation(moduleAlias, entityAlias,
@@ -995,7 +995,7 @@ public class DynamicRecordService {
                 .filter(context -> moduleAlias.equals(context.moduleAlias())
                         && PlatformAction.REFERENCE.code().equals(context.actionCode()))
                 .map(ActionExecutionContext::actionPolicy)
-                .orElseGet(() -> access.readPolicy(moduleAlias, entityAlias, PlatformAction.REFERENCE));
+                .orElseGet(() -> access.standardPolicy(moduleAlias, entityAlias, PlatformAction.REFERENCE));
         access.authorize(moduleAlias, policy, Set.of());
         var criteria = Criteria.of().eq("id", id);
         var scope = policy.requiresDataScope() && access.supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)

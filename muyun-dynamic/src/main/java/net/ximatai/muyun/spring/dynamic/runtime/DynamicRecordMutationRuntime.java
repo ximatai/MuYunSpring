@@ -11,6 +11,7 @@ import net.ximatai.muyun.spring.ability.TreeAbility;
 import net.ximatai.muyun.spring.common.id.Ids;
 import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaResult;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.dynamic.descriptor.DynamicRelationDescriptor;
@@ -51,7 +52,7 @@ final class DynamicRecordMutationRuntime {
                   RuntimeMutationSource source, String traceId, Map<String, Object> metadata) {
         try (DynamicMutationContext context = DynamicMutationContext.open(clock, source, traceId, metadata)) {
             if (source == RuntimeMutationSource.BUSINESS) {
-                access.requireAction(moduleAlias, PlatformAction.CREATE);
+                access.authorizeAction(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.CREATE));
             }
             coordinator.beforeCreate(moduleAlias, entityAlias, record);
             List<ChildMutation> children = prepareChildrenForCreate(moduleAlias, entityAlias, record);
@@ -175,7 +176,7 @@ final class DynamicRecordMutationRuntime {
                 return 0;
             }
             DataScopeCriteriaResult scope = source == RuntimeMutationSource.BUSINESS
-                    ? access.requireBusinessRecordMutation(moduleAlias, entityAlias, PlatformAction.DELETE, ids)
+                    ? access.requireBusinessRecordMutation(moduleAlias, entityAlias, PlatformAction.BATCH_DELETE, ids)
                     : DataScopeCriteriaResult.unrestricted(Criteria.of());
             List<DynamicRecord> before = access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                     .list(Criteria.of().in("id", List.copyOf(ids)), PageRequest.of(1, ids.size())));
@@ -400,13 +401,13 @@ final class DynamicRecordMutationRuntime {
     private DataScopeCriteriaResult sortMutationScope(String module, String entity, Set<String> explicitIds,
                                                        Criteria sortScope,
                                                        Supplier<Set<String>> collector) {
-        access.requireRecordAction(module, PlatformAction.SORT, explicitIds);
-        DataScopeCriteriaResult explicitScope = access.requireRecordDataScope(module, entity, PlatformAction.SORT, explicitIds);
+        var policy = access.standardPolicy(module, entity, PlatformAction.SORT);
+        var explicitScope = access.requireRecordActionScope(module, entity, policy, explicitIds, CurrentUserContext.currentUser());
         Set<String> allIds = access.withTenantScope(explicitScope, () -> {
             requirePageSortScope(module, entity, sortScope, explicitIds);
             return collector.get();
         });
-        return access.requireRecordDataScope(module, entity, PlatformAction.SORT, allIds);
+        return access.requireActionRecordDataScope(module, entity, policy, allIds);
     }
 
     private void requirePageSortScope(String module, String entity, Criteria sortScope,

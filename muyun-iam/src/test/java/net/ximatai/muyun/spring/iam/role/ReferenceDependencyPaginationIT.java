@@ -180,6 +180,48 @@ class ReferenceDependencyPaginationIT {
     }
 
     @Test
+    void standardMutationsUseTheirPublishedPolicyIncludingTheBatchAlias() {
+        String module = "sales.review";
+        var entity = new EntityDefinition("review", "scope_review", "Review",
+                List.of(FieldDefinition.string("title", "Title"))).withCapabilities(EntityCapability.DATA_SCOPE);
+        var actions = List.of(PlatformAction.UPDATE, PlatformAction.DELETE, PlatformAction.BATCH_DELETE).stream()
+                .map(action -> new EntityActionDefinition("review", action.code(), action.title(), true, null, null,
+                        null, true, action == PlatformAction.DELETE, action.inheritActionCode(), null, null, null, null))
+                .toList();
+        var definition = ModuleDefinition.builder(module, "Reviews").entities(List.of(entity)).actions(actions).build();
+        new DynamicSchemaService(db).ensureModule(definition);
+        var roles = mock(RoleService.class);
+        var admin = mock(TenantAdminImplicitGrantPolicy.class);
+        var policies = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                admin, mock(PlatformModuleActionService.class));
+        var scopes = new RoleDataScopeCriteriaService(roles, policies, admin,
+                Optional.empty(), Optional.empty(), Optional.empty());
+        try (var runtime = DynamicRecordRuntime.builder(db).build().register(definition);
+             var tenant = TenantContext.use("tenant-a");
+             var user = CurrentUserContext.use(CurrentUser.tenantUser("editor", "Editor", "tenant-a"))) {
+            var service = runtime.entityService(module, "review");
+            var row = runtime.newRecord(module, "review");
+            row.setId("review-1");
+            row.setValue("title", "Initial");
+            service.insert(row);
+            var records = new DynamicRecordService(runtime, policies, scopes);
+            var change = service.selectActiveRaw(row.getId());
+            change.setValue("title", "Updated");
+            assertThatThrownBy(() -> records.update(module, "review", change))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+            assertThat(service.selectActiveRaw(row.getId()).getValue("title")).isEqualTo("Initial");
+            when(roles.hasActionPermission("editor", module, "update")).thenReturn(true);
+            assertThat(records.update(module, "review", change)).isOne();
+            when(roles.hasActionPermission("editor", module, "delete")).thenReturn(true);
+            assertThatThrownBy(() -> records.delete(module, "review", row.getId()))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+            assertThat(service.selectActiveRaw(row.getId()).getValue("title")).isEqualTo("Updated");
+            assertThat(records.deleteBatch(module, "review", List.of(row.getId()))).isOne();
+            assertThat(service.selectActiveRaw(row.getId())).isNull();
+        }
+    }
+
+    @Test
     void scopeFreeStandardReadsStillRequireActionAccessAndRetainTenantFiltering() {
         String module = "sales.category";
         var entity = new EntityDefinition("category", "scope_category", "Category",

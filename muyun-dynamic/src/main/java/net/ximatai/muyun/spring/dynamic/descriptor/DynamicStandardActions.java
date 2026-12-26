@@ -20,11 +20,11 @@ final class DynamicStandardActions {
         Map<String, DynamicActionDescriptor> actions = new LinkedHashMap<>();
         for (EntityActionDefinition standard : EntityStandardActionCatalog.from(entity)) {
             if (excludedFromRecordDescriptor(standard.actionCode())) continue;
-            put(actions, action(moduleAlias, entity.alias(), standard, null, false));
+            put(actions, action(moduleAlias, entity, standard, null, false));
         }
         for (EntityActionDefinition configured : configuredActions) {
             if (entity.alias().equals(configured.entityAlias()) && !excludedFromRecordDescriptor(configured.actionCode())) {
-                actions.put(configured.actionCode(), action(moduleAlias, entity.alias(), configured,
+                actions.put(configured.actionCode(), action(moduleAlias, entity, configured,
                         actions.get(configured.actionCode()), true));
             }
         }
@@ -32,7 +32,7 @@ final class DynamicStandardActions {
     }
 
     private static DynamicActionDescriptor action(String moduleAlias,
-                                                  String entityAlias,
+                                                  EntityDefinition entity,
                                                   EntityActionDefinition configured,
                                                   DynamicActionDescriptor standard, boolean onlineConfiguration) {
         EntityActionDefinition execution = standard == null ? configured : null;
@@ -42,9 +42,9 @@ final class DynamicStandardActions {
                 configured.enabled(),
                 standard == null ? configured.level() : standard.actionLevel(),
                 standard == null ? configured.category() : standard.category(),
-                standard == null ? configured.accessMode() : standard.accessMode(),
-                standard == null ? configured.actionAuth() : standard.actionAuth(),
-                standard == null ? configured.dataAuth() : standard.dataAuth(),
+                configured.accessMode(),
+                configured.actionAuth(),
+                configured.dataAuthFor(entity),
                 configured.defaultGrantPolicy(),
                 standard == null ? configured.authInheritActionCode() : standard.authInheritActionCode(),
                 configured.hasAvailabilityCondition(),
