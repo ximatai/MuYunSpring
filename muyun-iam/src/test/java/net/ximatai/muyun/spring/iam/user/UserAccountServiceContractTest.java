@@ -315,6 +315,31 @@ class UserAccountServiceContractTest {
     }
 
     @Test
+    void repairLeavesConflictingDurationForExplicitResolution() {
+        UserAccountDao dao = mock(UserAccountDao.class);
+        AccountRoleGrantDao accountRoleGrantDao = mock(AccountRoleGrantDao.class);
+        UserAccount user = activeUser();
+        AccountRoleGrant usernameGrant = accountRoleGrant("grant-username", "role-1", "alice");
+        AccountRoleGrant userIdGrant = accountRoleGrant("grant-user-id", "role-1", "user-1");
+        usernameGrant.setExpiresAt(java.time.Instant.EPOCH);
+        userIdGrant.setEnabled(Boolean.FALSE);
+        when(dao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(user));
+        when(accountRoleGrantDao.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(usernameGrant, userIdGrant));
+        UserAccountService service = userAccountServiceFixture(dao, tenantId -> {
+        }, passwordHashingService).roleGrants(accountRoleGrantDao).build();
+
+        UserAccountService.AccountRoleGrantUserIdRepairResult result = service.repairAccountRoleGrantUserIds();
+
+        assertThat(result.skipped()).isOne();
+        assertThat(result.deletedDuplicates()).isZero();
+        assertThat(result.updated()).isZero();
+        assertThat(userIdGrant.getEnabled()).isFalse();
+        verify(accountRoleGrantDao, never()).updateById(any(AccountRoleGrant.class));
+        verify(accountRoleGrantDao, never()).deleteById("grant-username");
+    }
+
+    @Test
     void shouldPreserveEnabledUsernameGrantWhenRepairingDuplicateUserIdGrant() {
         UserAccountDao dao = mock(UserAccountDao.class);
         AccountRoleGrantDao accountRoleGrantDao = mock(AccountRoleGrantDao.class);

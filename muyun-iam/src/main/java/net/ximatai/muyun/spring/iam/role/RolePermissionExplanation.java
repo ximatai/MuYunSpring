@@ -20,7 +20,7 @@ public record RolePermissionExplanation(
         NOT_REQUESTED, ACTION_DENIED, MATCHED, OUTSIDE_SCOPE_OR_MISSING, UNSUPPORTED
     }
 
-    public record Scope(String actionCode, String roleId, String groupRoleId, String sourceId,
+    public record Scope(String actionCode, String roleId, String groupRoleId, String sourceId, String grantId,
                         ActionDefaultGrantPolicy defaultGrant, DataScopePolicy configured,
                         DataScopePolicy effective, boolean contributes, RoleDataScopeCriteriaService.ScopeIssue issue,
                         Boolean matched) {}

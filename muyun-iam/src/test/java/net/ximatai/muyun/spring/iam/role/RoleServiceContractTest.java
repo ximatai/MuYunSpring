@@ -231,6 +231,11 @@ class RoleServiceContractTest {
                         RoleService.AccountRoleBindingScope::managementScopeType,
                         RoleService.AccountRoleBindingScope::managementScopeId)
                 .containsExactly("tenant_b", ManagementScopeType.TENANT, "tenant_b");
+        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
+            assertThatThrownBy(() -> service.grantAccountRoleResult("platform-account", "user-1", "tenant_b"))
+                    .hasFieldOrPropertyWithValue("code", "iam.role.account-grant-scope-mismatch");
+            verify(accountGrantDao, never()).insert(any());
+        }
         try (TenantContext.Scope ignored = TenantContext.use("tenant_b")) {
             assertThat(service.grantAccountRoleResult("platform-account", "user-1", "tenant_b").grantId())
                     .isEqualTo("grant-1");
@@ -879,16 +884,16 @@ class RoleServiceContractTest {
                 .thenReturn(List.of(systemManagedRole("managed-1")));
         RoleService service = service(roleDao, accountGrantDao, employmentGrantDao, mock(RoleActionDao.class));
 
-        assertThatThrownBy(() -> service.deleteAccountRoleGrant("managed-1", "grant-1"))
+        assertThatThrownBy(() -> service.deleteAccountRoleGrant("managed-1", "grant-1", "tenant_a", 0))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("系统托管角色不能在当前上下文中修改")
                 .hasFieldOrPropertyWithValue("code", "iam.role.system-managed-mutation-denied");
-        assertThatThrownBy(() -> service.deleteEmploymentRoleGrant("managed-1", "grant-1"))
+        assertThatThrownBy(() -> service.deleteEmploymentRoleGrant("managed-1", "grant-1", 0))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("系统托管角色不能在当前上下文中修改")
                 .hasFieldOrPropertyWithValue("code", "iam.role.system-managed-mutation-denied");
-        verify(accountGrantDao, never()).deleteById(any());
-        verify(employmentGrantDao, never()).deleteById(any());
+        verify(accountGrantDao, never()).deleteByIdAndVersion(any(), any());
+        verify(employmentGrantDao, never()).deleteByIdAndVersion(any(), any());
     }
 
     @Test
@@ -906,12 +911,12 @@ class RoleServiceContractTest {
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
         try (TenantContext.Scope ignored = TenantContext.use("tenant_b")) {
-            assertThatThrownBy(() -> service.deleteAccountRoleGrant("platform-account", "grant-1", "tenant_b"))
+            assertThatThrownBy(() -> service.deleteAccountRoleGrant("platform-account", "grant-1", "tenant_b", 0))
                     .isInstanceOf(BusinessException.class)
                     .hasMessage("该账号角色绑定不属于当前管理范围")
                     .hasFieldOrPropertyWithValue("code", "iam.role.account-grant-scope-mismatch");
         }
-        verify(accountGrantDao, never()).deleteById(any());
+        verify(accountGrantDao, never()).deleteByIdAndVersion(any(), any());
     }
 
     @Test
@@ -1071,8 +1076,9 @@ class RoleServiceContractTest {
         group.setMemberRoleIds("r1");
         Role member = employmentRole("r1", RoleKind.STANDARD);
         member.setDefaultReadScope(RoleDefaultScope.DEPARTMENT);
+        var binding = employmentGrant("group-1", "position-1");
         when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("group-1", "position-1")));
+                .thenReturn(List.of(binding));
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(group)).thenReturn(List.of(member))
                 .thenReturn(List.of(group)).thenReturn(List.of(member))
@@ -1106,6 +1112,9 @@ class RoleServiceContractTest {
         });
         assertThat(service.effectiveRoleIds(principal)).containsExactly("group-1", "r1");
         assertThat(service.hasActionPermission(principal, "sales.contract", PlatformAction.QUERY.permissionActionCode())).isTrue();
+        binding.setExpiresAt(java.time.Instant.EPOCH);
+        assertThat(service.effectiveRoleGrants(principal)).isEmpty();
+        assertThat(service.hasActionPermission(principal, "sales.contract", PlatformAction.QUERY.permissionActionCode())).isFalse();
         verify(employeePositionService, atLeastOnce()).selectActiveRaw("position-1");
         verify(employeePositionService, never()).select("position-1");
     }

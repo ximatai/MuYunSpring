@@ -324,7 +324,19 @@ public class RoleService extends TenantActiveScopedService<Role>
      * implicit platform-wide grant.
      */
     public AccountRoleBindingScope resolveAccountRoleBindingScope(String roleId, String targetTenantId) {
-        Role role = requireBindableRole(roleId);
+        return accountBindingScope(requireBindableRole(roleId), targetTenantId);
+    }
+
+    private AccountRoleBindingScope currentAccountBindingScope(Role role, String targetTenantId) {
+        var scope = accountBindingScope(role, targetTenantId);
+        if (!scope.tenantId().equals(requireActiveTenantMutationContext())) {
+            throw BusinessExceptions.warningText("iam.role.account-grant-scope-mismatch",
+                    TextReference.code("iam.role.account-grant-scope-mismatch", "该账号角色绑定不属于当前管理范围"));
+        }
+        return scope;
+    }
+
+    private AccountRoleBindingScope accountBindingScope(Role role, String targetTenantId) {
         requireAccountRole(role);
         if (role.getOwnerScopeType() == RoleOwnerScopeType.PLATFORM) {
             if (role.getSharePolicy() != RoleSharePolicy.PLATFORM) {
@@ -353,15 +365,23 @@ public class RoleService extends TenantActiveScopedService<Role>
                                                    String userId,
                                                    ManagementScopeType managementScopeType,
                                                    String managementScopeId) {
-        return grantAccountRoleIfAbsent(roleId, userId, managementScopeType, managementScopeId);
+        return grantAccountRoleIfAbsent(requireBindableRole(roleId), userId, managementScopeType, managementScopeId,
+                RoleGrantTerms.PERMANENT);
     }
 
     /** Creates an account-role grant from the role's authoritative binding scope. */
     public RoleGrantMutationResult grantAccountRoleResult(String roleId, String userId, String targetTenantId) {
-        AccountRoleBindingScope scope = resolveAccountRoleBindingScope(roleId, targetTenantId);
-        return grantAccountRoleIfAbsent(roleId, userId, scope.managementScopeType(), scope.managementScopeId());
+        return grantAccountRoleResult(roleId, userId, targetTenantId, RoleGrantTerms.PERMANENT);
     }
 
+    public RoleGrantMutationResult grantAccountRoleResult(String roleId, String userId, String targetTenantId,
+                                                          RoleGrantTerms terms) {
+        Role role = requireManualRole(roleId);
+        AccountRoleBindingScope scope = currentAccountBindingScope(role, targetTenantId);
+        return grantAccountRoleIfAbsent(role, userId, scope.managementScopeType(), scope.managementScopeId(), terms);
+    }
+
+    /** Lifecycle command by subject. Interactive edits use the grant ID and the version seen by the operator. */
     public int revokeAccountRole(String roleId,
                                  String userId,
                                  ManagementScopeType managementScopeType,
@@ -370,22 +390,17 @@ public class RoleService extends TenantActiveScopedService<Role>
         requireAccountRole(role);
         requireSystemManagedMutationAllowed(role, "revoke account role");
         AccountRoleGrant grant = findAccountRoleGrant(role.getId(), userId, managementScopeType, managementScopeId);
-        return grant == null ? 0 : accountRoleGrantDao.deleteById(grant.getId());
+        return grant == null ? 0 : requireChanged(accountRoleGrantDao.deleteByIdAndVersion(grant.getId(), grant.getVersion()));
     }
 
-    /** Deletes a grant from the role's authoritative binding scope. */
-    public int deleteAccountRoleGrant(String roleId, String grantId, String targetTenantId) {
-        AccountRoleBindingScope scope = resolveAccountRoleBindingScope(roleId, targetTenantId);
-        return deleteAccountRoleGrant(roleId, grantId, scope);
+    public int deleteAccountRoleGrant(String roleId, String grantId, String targetTenantId, Integer grantVersion) {
+        Role role = requireManualRole(roleId);
+        AccountRoleBindingScope scope = currentAccountBindingScope(role, targetTenantId);
+        var grant = accountGrantForMutation(role, grantId, scope);
+        return requireChanged(accountRoleGrantDao.deleteByIdAndVersion(grantId, expectedVersion(grant, grantVersion)));
     }
 
-    /** Internal lifecycle path for system provisioning that already owns the scope. */
-    int deleteAccountRoleGrant(String roleId, String grantId) {
-        return deleteAccountRoleGrant(roleId, grantId, (AccountRoleBindingScope) null);
-    }
-
-    private int deleteAccountRoleGrant(String roleId, String grantId, AccountRoleBindingScope scope) {
-        Role role = requireBindableRole(roleId);
+    private AccountRoleGrant accountGrantForMutation(Role role, String grantId, AccountRoleBindingScope scope) {
         requireSystemManagedMutationAllowed(role, "delete account role grant");
         AccountRoleGrant grant = accountRoleGrantDao.query(activeCriteria(Criteria.of()
                         .eq("id", Preconditions.requireText(grantId, "grantId"))),
@@ -394,12 +409,12 @@ public class RoleService extends TenantActiveScopedService<Role>
             throw BusinessExceptions.warningText("iam.role.account-grant-role-mismatch",
                 TextReference.code("iam.role.account-grant-role-mismatch", "该账号角色绑定不属于当前角色"));
         }
-        if (scope != null && (grant.getManagementScopeType() != scope.managementScopeType()
-                || !SortAbility.sameValue(grant.getManagementScopeId(), scope.managementScopeId()))) {
+        if (grant.getManagementScopeType() != scope.managementScopeType()
+                || !SortAbility.sameValue(grant.getManagementScopeId(), scope.managementScopeId())) {
             throw BusinessExceptions.warningText("iam.role.account-grant-scope-mismatch",
                 TextReference.code("iam.role.account-grant-scope-mismatch", "该账号角色绑定不属于当前管理范围"));
         }
-        return accountRoleGrantDao.deleteById(grant.getId());
+        return grant;
     }
 
     public List<AccountRoleGrant> accountRoleGrants(String roleId) {
@@ -421,7 +436,7 @@ public class RoleService extends TenantActiveScopedService<Role>
     private Criteria accountGrantCriteria(String roleId, String targetTenantId) {
         Role role = requireBindableRole(roleId);
         requireAccountRole(role);
-        AccountRoleBindingScope scope = resolveAccountRoleBindingScope(roleId, targetTenantId);
+        AccountRoleBindingScope scope = currentAccountBindingScope(role, targetTenantId);
         Criteria criteria = activeCriteria(Criteria.of()
                 .eq("roleId", role.getId())
                 .eq("enabled", Boolean.TRUE)
@@ -435,7 +450,8 @@ public class RoleService extends TenantActiveScopedService<Role>
     }
 
     public List<String> userIds(String roleId) {
-        return accountRoleGrants(roleId).stream()
+        Instant now = RoleGrantTime.now();
+        return accountRoleGrants(roleId).stream().filter(grant -> grant.effectiveAt(now))
                 .map(AccountRoleGrant::getUserId)
                 .distinct()
                 .toList();
@@ -444,10 +460,16 @@ public class RoleService extends TenantActiveScopedService<Role>
     /** A person is only a lookup key. The grant always belongs to a specific active employment. */
     @Transactional
     public RoleGrantMutationResult grantEmployeeRole(String roleId, String employeeId, String employeePositionId) {
+        return grantEmployeeRole(roleId, employeeId, employeePositionId, RoleGrantTerms.PERMANENT);
+    }
+
+    @Transactional
+    public RoleGrantMutationResult grantEmployeeRole(String roleId, String employeeId, String employeePositionId,
+                                                     RoleGrantTerms terms) {
         String id = Preconditions.requireText(employeeId, "employeeId");
         String requested = normalizeBlank(employeePositionId);
         List<EmployeePosition> positions = employeePositionService.activePositionsForRoleResolution(id).stream()
-                .filter(RoleService::sourcePositionActive)
+                .filter(EmployeePosition::activeForAuthorization)
                 .filter(position -> id.equals(position.getEmployeeId()))
                 .filter(position -> requested == null || requested.equals(position.getId()))
                 .toList();
@@ -455,7 +477,7 @@ public class RoleService extends TenantActiveScopedService<Role>
             throw BusinessExceptions.warningText("iam.role.employment-selection-required",
                     TextReference.code("iam.role.employment-selection-required", "请选择该职员的一条有效任职"));
         }
-        return grantEmploymentRoleResult(roleId, positions.getFirst().getId());
+        return grantEmploymentRoleResult(roleId, positions.getFirst().getId(), terms);
     }
 
     public String grantEmploymentRole(String roleId, String employeePositionId) {
@@ -464,13 +486,13 @@ public class RoleService extends TenantActiveScopedService<Role>
 
     /** Ensures a source-derived grant exists without reversing a local administrative disablement. */
     public RoleGrantMutationResult ensureEmploymentRole(String roleId, String employeePositionId) {
-        return grantEmploymentRoleIfAbsent(roleId, employeePositionId, false);
+        return grantEmploymentRoleIfAbsent(roleId, employeePositionId, false, "manual", "-", RoleGrantTerms.PERMANENT);
     }
 
     /** Directory and manual grants have independent ownership, even for the same role and position. */
     public RoleGrantMutationResult ensureDirectoryEmploymentRole(String roleId, String positionId, String providerId) {
         return grantEmploymentRoleIfAbsent(roleId, positionId, false, "directory",
-                Preconditions.requireText(providerId, "providerId"));
+                Preconditions.requireText(providerId, "providerId"), RoleGrantTerms.PERMANENT);
     }
 
     /** Retires only this provider's derived grants; local grants and local disablement are retained. */
@@ -492,20 +514,29 @@ public class RoleService extends TenantActiveScopedService<Role>
     }
 
     public RoleGrantMutationResult grantEmploymentRoleResult(String roleId, String employeePositionId) {
-        return grantEmploymentRoleIfAbsent(roleId, employeePositionId);
+        return grantEmploymentRoleResult(roleId, employeePositionId, RoleGrantTerms.PERMANENT);
     }
 
+    public RoleGrantMutationResult grantEmploymentRoleResult(String roleId, String employeePositionId, RoleGrantTerms terms) {
+        return grantEmploymentRoleIfAbsent(roleId, employeePositionId, true, "manual", "-", terms);
+    }
+
+    /** Lifecycle command by subject. Interactive edits use the grant ID and the version seen by the operator. */
     public int revokeEmploymentRole(String roleId, String employeePositionId) {
         Role role = requireBindableRole(roleId);
         requireEmploymentAssignableRole(role);
         requireSystemManagedMutationAllowed(role, "revoke employment role");
         EmploymentRoleGrant grant = findEmploymentRoleGrant(role.getId(), employeePositionId);
-        return grant == null ? 0 : employmentRoleGrantDao.deleteById(grant.getId());
+        return grant == null ? 0 : requireChanged(employmentRoleGrantDao.deleteByIdAndVersion(grant.getId(), grant.getVersion()));
     }
 
-    public int deleteEmploymentRoleGrant(String roleId, String grantId) {
-        Role role = requireBindableRole(roleId);
-        requireSystemManagedMutationAllowed(role, "delete employment role grant");
+    public int deleteEmploymentRoleGrant(String roleId, String grantId, Integer grantVersion) {
+        var grant = employmentGrantForMutation(requireManualRole(roleId), grantId);
+        return requireChanged(employmentRoleGrantDao.deleteByIdAndVersion(grantId, expectedVersion(grant, grantVersion)));
+    }
+
+    private EmploymentRoleGrant employmentGrantForMutation(Role role, String grantId) {
+        requireEmploymentAssignableRole(role);
         EmploymentRoleGrant grant = employmentRoleGrantDao.query(activeCriteria(Criteria.of()
                         .eq("id", Preconditions.requireText(grantId, "grantId"))),
                 new PageRequest(0, 1)).stream().findFirst().orElse(null);
@@ -513,15 +544,15 @@ public class RoleService extends TenantActiveScopedService<Role>
             throw BusinessExceptions.warningText("iam.role.employment-grant-role-mismatch",
                 TextReference.code("iam.role.employment-grant-role-mismatch", "该任职角色绑定不属于当前角色"));
         }
-        if (!"manual".equals(grant.getSource())) {
+        if (!"manual".equals(grant.getSource()) || !"-".equals(grant.getSourceProviderId())) {
             throw BusinessExceptions.warningText("iam.role.source-managed",
                     TextReference.code("iam.role.source-managed", "该授权由外部目录维护，请在来源处调整"));
         }
-        return employmentRoleGrantDao.deleteById(grant.getId());
+        return grant;
     }
 
     public List<EmploymentRoleGrant> employmentRoleGrants(String roleId) {
-        Role role = requireEnabledRole(roleId);
+        Role role = requireBindableRole(roleId);
         requireEmploymentAssignableRole(role);
         return employmentRoleGrantDao.query(activeCriteria(Criteria.of()
                         .eq("roleId", role.getId())
@@ -810,8 +841,9 @@ public class RoleService extends TenantActiveScopedService<Role>
 
     public List<EffectiveRoleGrant> effectiveRoleGrants(String userId) {
         String validUserId = Preconditions.requireText(userId, "userId");
+        Instant now = RoleGrantTime.now();
         ArrayList<EffectiveRoleGrant> effective = new ArrayList<>();
-        accountRoleGrantsForUser(validUserId).forEach(grant -> appendAccountRoleGrant(effective, grant));
+        accountRoleGrantsForUser(validUserId).forEach(grant -> appendAccountRoleGrant(effective, grant, now));
 
         String employeeId = employeeAccountService.employeeIdOfUser(validUserId);
         if (employeeId == null || employeeId.isBlank()) {
@@ -822,26 +854,27 @@ public class RoleService extends TenantActiveScopedService<Role>
             return List.copyOf(effective);
         }
         for (EmployeePosition position : employeePositionService.activePositionsForRoleResolution(employee.getId())) {
-            if (!sourcePositionActive(position)) {
+            if (!EmployeePosition.activeForAuthorization(position)) {
                 continue;
             }
             effectiveEmploymentRoleGrants(position.getId())
-                    .forEach(grant -> appendEmploymentRoleGrant(effective, grant, position));
+                    .forEach(grant -> appendEmploymentRoleGrant(effective, grant, position, now));
         }
         return List.copyOf(effective);
     }
 
     public List<EffectiveRoleGrant> effectiveRoleGrants(BusinessPrincipal principal) {
         Objects.requireNonNull(principal, "principal must not be null");
+        Instant now = RoleGrantTime.now();
         ArrayList<EffectiveRoleGrant> effective = new ArrayList<>();
         if (principal.userId() != null) {
-            accountRoleGrantsForUser(principal.userId()).forEach(grant -> appendAccountRoleGrant(effective, grant));
+            accountRoleGrantsForUser(principal.userId()).forEach(grant -> appendAccountRoleGrant(effective, grant, now));
         }
         if (principal.employeePositionId() != null) {
             EmployeePosition position = employeePositionService.selectActiveRaw(principal.employeePositionId());
             if (isActivePrincipalPosition(principal, position)) {
                 effectiveEmploymentRoleGrants(principal.employeePositionId())
-                        .forEach(grant -> appendEmploymentRoleGrant(effective, grant, position));
+                        .forEach(grant -> appendEmploymentRoleGrant(effective, grant, position, now));
             }
         }
         return List.copyOf(effective);
@@ -956,6 +989,21 @@ public class RoleService extends TenantActiveScopedService<Role>
         }
     }
 
+    /** Only shared role definitions cross the tenant boundary. Member assignments stay tenant-scoped. */
+    List<Role> employmentGroupsFor(Role member) {
+        var groups = new ArrayList<>(list(Criteria.of().eq("roleKind", RoleKind.GROUP).eq("enabled", true), ALL));
+        if (member.getOwnerScopeType() == RoleOwnerScopeType.PLATFORM && TenantContext.currentTenantId().isPresent()) {
+            try (var ignored = TenantContext.bypassTenantFilter("resolve shared employment groups")) {
+                groups.addAll(getDao().query(activeCriteria(Criteria.of().isNull("tenantId")
+                        .eq("ownerScopeType", RoleOwnerScopeType.PLATFORM)
+                        .eq("sharePolicy", RoleSharePolicy.PLATFORM)
+                        .eq("assignmentType", RoleAssignmentType.EMPLOYMENT)
+                        .eq("roleKind", RoleKind.GROUP).eq("enabled", true)), ALL));
+            }
+        }
+        return groups.stream().filter(group -> parseRoleIds(group.getMemberRoleIds()).contains(member.getId())).toList();
+    }
+
     boolean isPlatformRole(String roleId) {
         Role role = selectGrantedRole(roleId);
         return role != null && role.getOwnerScopeType() == RoleOwnerScopeType.PLATFORM
@@ -1022,6 +1070,15 @@ public class RoleService extends TenantActiveScopedService<Role>
             throw BusinessExceptions.warningText("iam.role.not-employment-role",
                 TextReference.code("iam.role.not-employment-role", "当前角色不是任职角色"));
         }
+    }
+
+    private Role requireManualRole(String roleId) {
+        Role role = requireBindableRole(roleId);
+        if (Boolean.TRUE.equals(role.getSystemManaged())) {
+            throw BusinessExceptions.warningText("iam.role.system-managed-mutation-denied",
+                    TextReference.code("iam.role.system-managed-mutation-denied", "系统托管角色不能在当前上下文中修改"));
+        }
+        return role;
     }
 
     private void requireSystemManagedMutationAllowed(Role role, String operation) {
@@ -1323,11 +1380,11 @@ public class RoleService extends TenantActiveScopedService<Role>
         }
     }
 
-    private RoleGrantMutationResult grantAccountRoleIfAbsent(String roleId,
+    private RoleGrantMutationResult grantAccountRoleIfAbsent(Role role,
                                                              String userId,
                                                              ManagementScopeType managementScopeType,
-                                                             String managementScopeId) {
-        Role role = requireBindableRole(roleId);
+                                                             String managementScopeId,
+                                                             RoleGrantTerms terms) {
         requireAccountRole(role);
         requireSystemManagedMutationAllowed(role, "grant account role");
         String validUserId = Preconditions.requireText(userId, "userId");
@@ -1337,16 +1394,9 @@ public class RoleService extends TenantActiveScopedService<Role>
         ManagementScopeType validScopeType = normalizeManagementScopeType(managementScopeType);
         String validScopeId = normalizeManagementScopeId(validScopeType, managementScopeId);
         AccountRoleGrant existing = findAccountRoleGrant(role.getId(), validUserId, validScopeType, validScopeId);
-        if (existing != null) {
-            if (!Boolean.TRUE.equals(existing.getEnabled())) {
-                existing.setEnabled(true);
-                prepareChildUpdate(existing);
-                accountRoleGrantDao.updateById(existing);
-                return new RoleGrantMutationResult(existing.getId(), true);
-            }
-            return new RoleGrantMutationResult(existing.getId(), false);
-        }
+        if (existing != null) return existingGrant(existing, true, terms);
         AccountRoleGrant grant = new AccountRoleGrant();
+        terms.applyTo(grant);
         grant.setRoleId(role.getId());
         grant.setUserId(validUserId);
         grant.setManagementScopeType(validScopeType);
@@ -1356,24 +1406,17 @@ public class RoleService extends TenantActiveScopedService<Role>
         return new RoleGrantMutationResult(accountRoleGrantDao.insert(grant), true);
     }
 
-    private RoleGrantMutationResult grantEmploymentRoleIfAbsent(String roleId, String employeePositionId) {
-        return grantEmploymentRoleIfAbsent(roleId, employeePositionId, true);
-    }
-
-    private RoleGrantMutationResult grantEmploymentRoleIfAbsent(String roleId, String employeePositionId, boolean reactivate) {
-        return grantEmploymentRoleIfAbsent(roleId, employeePositionId, reactivate, "manual", "-");
-    }
-
     private RoleGrantMutationResult grantEmploymentRoleIfAbsent(String roleId, String employeePositionId,
-                                                                boolean reactivate, String source, String providerId) {
-        Role role = requireBindableRole(roleId);
+                                                                boolean reactivate, String source, String providerId,
+                                                                RoleGrantTerms terms) {
+        Role role = reactivate ? requireManualRole(roleId) : requireBindableRole(roleId);
         requireEmploymentAssignableRole(role);
         requireSystemManagedMutationAllowed(role, "grant employment role");
         String validEmployeePositionId = Preconditions.requireText(employeePositionId, "employeePositionId");
         EmployeePosition employeePosition = employeePositionService.requireEnabledOrThrow(validEmployeePositionId, () -> PlatformErrors.badRequestText(TextReference.code(
                 "iam.rejection.role.employee-position-is-not-active",
                 "employee position is not active: {value1}"), Map.of("value1", String.valueOf(validEmployeePositionId))));
-        if (!sourcePositionActive(employeePosition)) {
+        if (!EmployeePosition.activeForAuthorization(employeePosition)) {
             throw BusinessExceptions.warningText("iam.role.employment-selection-required",
                     TextReference.code("iam.role.employment-selection-required", "请选择该职员的一条有效任职"));
         }
@@ -1384,16 +1427,9 @@ public class RoleService extends TenantActiveScopedService<Role>
                 .eq("roleId", role.getId()).eq("employeePositionId", validEmployeePositionId)
                 .eq("source", source).eq("sourceProviderId", providerId)), new PageRequest(0, 1))
                 .stream().findFirst().orElse(null);
-        if (existing != null) {
-            if (reactivate && !Boolean.TRUE.equals(existing.getEnabled())) {
-                existing.setEnabled(true);
-                prepareChildUpdate(existing);
-                employmentRoleGrantDao.updateById(existing);
-                return new RoleGrantMutationResult(existing.getId(), true);
-            }
-            return new RoleGrantMutationResult(existing.getId(), false);
-        }
+        if (existing != null) return existingGrant(existing, reactivate, terms);
         EmploymentRoleGrant grant = new EmploymentRoleGrant();
+        terms.applyTo(grant);
         grant.setRoleId(role.getId());
         grant.setEmployeePositionId(validEmployeePositionId);
         grant.setSource(source);
@@ -1401,6 +1437,68 @@ public class RoleService extends TenantActiveScopedService<Role>
         grant.setEnabled(true);
         prepareChildInsert(grant);
         return new RoleGrantMutationResult(employmentRoleGrantDao.insert(grant), true);
+    }
+
+    private RoleGrantMutationResult existingGrant(RoleGrant grant, boolean reactivate, RoleGrantTerms terms) {
+        if (!reactivate) return new RoleGrantMutationResult(grant.getId(), false);
+        if (Boolean.TRUE.equals(grant.getEnabled())) {
+            if (!terms.matches(grant) || grant.expiredAt(RoleGrantTime.now())) {
+                throw BusinessExceptions.warningText("iam.role.grant-already-assigned",
+                        TextReference.code("iam.role.grant-already-assigned", "已有这条分配，请刷新后调整授权期限"));
+            }
+            return new RoleGrantMutationResult(grant.getId(), false);
+        }
+        // A disabled grant must not silently lose a prior deadline when restored by an older caller.
+        if (grant.getExpiresAt() != null && terms.expiresAt() == null) throw staleGrant();
+        grant.setEnabled(true);
+        updateTerms(grant, grant.getVersion(), terms);
+        return new RoleGrantMutationResult(grant.getId(), true);
+    }
+
+    int reviseGrant(String roleId, RoleAssignmentType type, String subjectId, String grantId,
+                    Integer grantVersion, RoleGrantTerms terms) {
+        Role role = requireManualRole(roleId);
+        if (role.getAssignmentType() != type) throw staleGrant();
+        RoleGrant grant;
+        if (type == RoleAssignmentType.ACCOUNT) {
+            var scope = accountBindingScope(role, requireActiveTenantMutationContext());
+            var account = accountGrantForMutation(role, grantId, scope);
+            if (!subjectId.equals(account.getUserId())) throw staleGrant();
+            grant = account;
+        } else {
+            var employment = employmentGrantForMutation(role, grantId);
+            if (!subjectId.equals(employment.getEmployeePositionId())) throw staleGrant();
+            grant = employment;
+        }
+        expectedVersion(grant, grantVersion);
+        if (!Boolean.TRUE.equals(grant.getEnabled())) throw staleGrant();
+        if (terms.matches(grant)) {
+            terms.requireValidDeadline();
+            return 0;
+        }
+        return updateTerms(grant, grantVersion, terms);
+    }
+
+    private int updateTerms(RoleGrant grant, Integer version, RoleGrantTerms terms) {
+        terms.applyTo(grant);
+        prepareChildUpdate(grant);
+        return requireChanged(grant instanceof AccountRoleGrant account
+                ? accountRoleGrantDao.updateByIdAndVersion(account, version)
+                : employmentRoleGrantDao.updateByIdAndVersion((EmploymentRoleGrant) grant, version));
+    }
+
+    private static Integer expectedVersion(RoleGrant grant, Integer version) {
+        if (version == null || !version.equals(grant.getVersion())) throw staleGrant();
+        return grant.getVersion();
+    }
+
+    private static int requireChanged(int count) {
+        if (count != 1) throw staleGrant();
+        return count;
+    }
+
+    private static OptimisticLockException staleGrant() {
+        return new OptimisticLockException("授权已变更，请刷新后重试");
     }
 
     List<AccountRoleGrant> accountRoleGrantsForUser(String userId) {
@@ -1434,8 +1532,8 @@ public class RoleService extends TenantActiveScopedService<Role>
                         .eq("enabled", Boolean.TRUE)), ALL);
     }
 
-    private void appendAccountRoleGrant(List<EffectiveRoleGrant> effective, AccountRoleGrant grant) {
-        if (grant == null || !Boolean.TRUE.equals(grant.getEnabled())) {
+    private void appendAccountRoleGrant(List<EffectiveRoleGrant> effective, AccountRoleGrant grant, Instant now) {
+        if (grant == null || !grant.effectiveAt(now)) {
             return;
         }
         Role role = selectGrantedRole(grant.getRoleId());
@@ -1447,13 +1545,13 @@ public class RoleService extends TenantActiveScopedService<Role>
                 role,
                 grant.getUserId(),
                 grant.getManagementScopeType(),
-                grant.getManagementScopeId()));
+                grant.getManagementScopeId()).from(grant));
     }
 
     private void appendEmploymentRoleGrant(List<EffectiveRoleGrant> effective,
                                            EmploymentRoleGrant grant,
-                                           EmployeePosition position) {
-        if (grant == null || !Boolean.TRUE.equals(grant.getEnabled()) || position == null) {
+                                           EmployeePosition position, Instant now) {
+        if (grant == null || !grant.effectiveAt(now) || position == null) {
             return;
         }
         Role role = selectGrantedRole(grant.getRoleId());
@@ -1468,12 +1566,12 @@ public class RoleService extends TenantActiveScopedService<Role>
                         && member.getAssignmentType() == RoleAssignmentType.EMPLOYMENT
                         && Boolean.TRUE.equals(member.getEnabled())) {
                     effective.add(EffectiveRoleGrant.employment(member, role.getId(), position.getId(),
-                            position.getOrganizationId(), position.getDepartmentId()));
+                            position.getOrganizationId(), position.getDepartmentId()).from(grant));
                 }
             }
         } else if (role.getRoleKind() == RoleKind.STANDARD) {
             effective.add(EffectiveRoleGrant.employment(role, null, position.getId(),
-                    position.getOrganizationId(), position.getDepartmentId()));
+                    position.getOrganizationId(), position.getDepartmentId()).from(grant));
         }
     }
 
@@ -1515,14 +1613,9 @@ public class RoleService extends TenantActiveScopedService<Role>
         }
     }
 
-    static boolean sourcePositionActive(EmployeePosition position) {
-        return position != null && Boolean.TRUE.equals(position.getEnabled())
-                && (!"directory".equals(position.getSource()) || "active".equals(position.getSourceStatus()));
-    }
-
     private boolean isActivePrincipalPosition(BusinessPrincipal principal, EmployeePosition position) {
         return position != null
-                && sourcePositionActive(position)
+                && EmployeePosition.activeForAuthorization(position)
                 && (principal.employeeId() == null || Objects.equals(principal.employeeId(), position.getEmployeeId()));
     }
 

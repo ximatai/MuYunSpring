@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.common.time.PlatformTimeService;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
 import org.junit.jupiter.api.Test;
@@ -12,17 +13,24 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 
 class RoleManagementWebIT extends ApplicationHttpFixture {
     @Autowired
     private DefaultTenantRoleProvisioner provisioner;
+
+    @MockitoSpyBean
+    private PlatformTimeService grantTime;
 
     private HttpHeaders admin;
     private HttpHeaders selection;
@@ -124,6 +132,49 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
                 Map.of("userId", account, "moduleAlias", "iam.user", "actionCode", "view"), admin);
         assertThat(result.path("actionAllowed").asBoolean()).isTrue();
         assertThat(result.path("actionRoleIds").toString()).contains(id);
+    }
+
+    @Test
+    void sharedEmploymentGrantsAndInheritedTermsStayWithinTheSelectedTenant() {
+        var sales = salesWithTwoPositions();
+        String token = issueSuperAdminSessionToken();
+        var system = bearerHeaders(token);
+        var platform = roleScopeHeaders(token, "platform");
+        String standard = post("/iam.role/insert", Map.of("title", "Shared " + tenant, "roleKind", "standard",
+                "assignmentType", "employment", "sharePolicy", "platform", "enabled", true), platform)
+                .path("data").path("id").asText();
+        String group = post("/iam.role/insert", Map.of("title", "Group " + tenant, "roleKind", "group",
+                "assignmentType", "employment", "memberRoleIds", standard, "sharePolicy", "platform", "enabled", true),
+                platform).path("data").path("id").asText();
+        String base = "/iam.role/" + group + "/employment-grants";
+        String members = "/iam.role/" + standard + "/employment-members";
+        String local = "?targetTenantId=" + tenant;
+        String other = "?targetTenantId=" + insertActiveTenant("foreign_" + tenant);
+        var until = Instant.now().plusSeconds(300).truncatedTo(ChronoUnit.MILLIS);
+        var command = Map.of("employeePositionId", sales.first(), "expiresAt", until.toString(), "reason", "Branch A");
+        reject(base, command, system);
+        reject(base + other, command, system);
+        var created = restTemplate.exchange(base + local, HttpMethod.POST, new HttpEntity<>(command, system), String.class);
+        assertThat(created.getStatusCode().is2xxSuccessful()).as("%s", created.getBody()).isTrue();
+        var denied = restTemplate.exchange(base, HttpMethod.GET, new HttpEntity<>(system), JsonNode.class);
+        assertThat(denied.getStatusCode().is4xxClientError()).isTrue();
+        assertThat(get(base + other, system)).isEmpty();
+        assertThat(get(members + other, system)).isEmpty();
+        assertThat(get(members + "/count" + other, system).asInt()).isZero();
+        var grant = get(base + local, system).get(0);
+        assertThat(grant.path("reason").asText()).isEqualTo("Branch A");
+        String deletion = base + "/" + grant.path("id").asText() + "/delete";
+        String revision = "&grantVersion=" + grant.path("version").asInt();
+        reject(deletion + other + revision, Map.of(), system);
+        reject(deletion + "?grantVersion=" + grant.path("version").asInt(), Map.of(), system);
+        assertThat(get(members + "/count" + local, system).asInt()).isOne();
+        var inherited = find(get(members + local, system), "groupId", group);
+        assertThat(inherited.path("grantId")).isEqualTo(grant.path("id"));
+        assertThat(Instant.parse(inherited.path("expiresAt").asText())).isEqualTo(until);
+        doReturn(until).when(grantTime).now();
+        assertThat(find(get(members + local, system), "groupId", group).path("expired").asBoolean()).isTrue();
+        post(deletion + local + revision, Map.of(), system);
+        assertThat(get(members + local, system)).isEmpty();
     }
 
     @Test
@@ -316,7 +367,7 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
             reject(roster, Map.of("version", role.path("version").asInt(), "changes", List.of(remove)), admin);
             reject(reverse, Map.of("changes", List.of(remove)), admin);
         }
-        reject("/iam.role/" + id + "/employment-grants/" + directory.path("grantId").asText() + "/delete",
+        reject("/iam.role/" + id + "/employment-grants/" + directory.path("grantId").asText() + "/delete?grantVersion=" + directory.path("grantVersion").asInt(),
                 Map.of(), admin);
         var projected = get(reverse);
         assertThat(projected.path("tenantId").asText()).isEqualTo(tenant);
@@ -330,8 +381,10 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(get(roster).size()).isEqualTo(3);
     }
 
-    @Test
-    void mergingEquivalentRolesPreservesBothDepartmentsAndOwnerOnlyUpdates() {
+    private record Sales(String module, String employee, String first, String second, String own,
+                         String colleague, String outside, HttpHeaders user, String standard) {}
+
+    private Sales salesWithTwoPositions() {
         openTenant(this::insertActiveTenant);
         String app = "sales" + Long.toUnsignedString(System.nanoTime(), 36);
         String module = app + ".contract";
@@ -355,6 +408,16 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         var user = bearerHeaders(issueActiveSessionToken(tenant, account, account));
 
         String standard = contractRole(module, "Regional sales", "department", "roleDefault");
+        return new Sales(module, employee, first, second, own, colleague, outside, user, standard);
+    }
+
+    @Test
+    void mergingEquivalentRolesPreservesBothDepartmentsAndOwnerOnlyUpdates() {
+        var sales = salesWithTwoPositions();
+        String module = sales.module(), employee = sales.employee(), standard = sales.standard();
+        String first = sales.first(), second = sales.second(), own = sales.own();
+        String colleague = sales.colleague(), outside = sales.outside();
+        var user = sales.user();
         String duplicate = contractRole(module, "Legacy sales", "owner", "department");
         String path = "/iam.employee/" + employee + "/roles";
         post(path, Map.of("changes", List.of(add(standard, first), add(duplicate, first), add(duplicate, second))), admin);
@@ -385,6 +448,123 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(post("/" + module + "/query", Map.of(), user).path("records").findValuesAsText("id"))
                 .containsExactly(own);
         assertThat(recordResult(module, "view", colleague)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+    }
+
+    @Test
+    void expiryRemovesOnlyTheDepartmentsFromTheGroupWithoutChangingSession() {
+        var sales = salesWithTwoPositions();
+        String id = sales.standard();
+        String reverse = "/iam.employee/" + sales.employee() + "/roles";
+        String members = "/iam.role/" + id + "/employment-members";
+        var group = post("/iam.role/insert", Map.of("title", "Weekend team", "assignmentType", "employment",
+                "roleKind", "group", "memberRoleIds", id, "enabled", true), selection).path("data");
+        String groupId = group.path("id").asText();
+        var until = Instant.now().plusSeconds(300).truncatedTo(ChronoUnit.MILLIS);
+        post(reverse, Map.of("changes", List.of(add(id, sales.first()),
+                Map.of("roleId", groupId, "subjectId", sales.second(), "expectedUserId", account,
+                        "expiresAt", until.toString(), "reason", "Weekend cover"))), admin);
+        doReturn(until.minusMillis(1)).when(grantTime).now();
+        assertContractAccess(sales.module(), sales.user(), sales.own(), sales.colleague());
+        var inherited = find(get(members), "groupId", groupId);
+        assertThat(inherited.path("expired").asBoolean(true)).isFalse();
+        assertThat(Instant.parse(inherited.path("expiresAt").asText())).isEqualTo(until);
+        var source = find(get("/iam.permission_query/overview/" + account).path("sources"),
+                "grantId", inherited.path("grantId").asText());
+        assertThat(Instant.parse(source.path("expiresAt").asText())).isEqualTo(until);
+        assertThat(source.has("reason")).isFalse();
+
+        doReturn(until).when(grantTime).now();
+        assertThat(post("/" + sales.module() + "/query", Map.of(), sales.user()).path("records").findValuesAsText("id"))
+                .containsExactly(sales.own());
+        assertThat(recordResult(sales.module(), "view", sales.colleague())).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+        assertThat(get("/iam.permission_query/overview/" + account).path("sources").findValuesAsText("grantId"))
+                .doesNotContain(inherited.path("grantId").asText());
+        assertThat(get(members + "/count").asInt()).isEqualTo(2);
+        assertThat(find(get(members), "groupId", groupId).path("expired").asBoolean()).isTrue();
+        var renewal = Map.of("roleId", id, "subjectId", sales.second(), "expectedUserId", account,
+                "updateGrantId", inherited.path("grantId").asText(), "grantVersion", inherited.path("grantVersion").asInt(),
+                "expiresAt", until.plusSeconds(60).toString());
+        reject(reverse, Map.of("changes", List.of(renewal)), admin);
+        var direct = new java.util.HashMap<String, Object>(renewal);
+        direct.put("roleId", groupId);
+        post(reverse, Map.of("changes", List.of(direct)), admin);
+        assertContractAccess(sales.module(), sales.user(), sales.own(), sales.colleague());
+        reject(reverse, Map.of("changes", List.of(direct)), admin);
+
+        var permanent = get(members).valueStream().filter(row -> !row.hasNonNull("groupId")).findFirst().orElseThrow();
+        post(reverse, Map.of("changes", List.of(removeAssignment(permanent))), admin);
+        String query = "/" + sales.module() + "/query";
+        assertThat(post(query, Map.of(), sales.user()).path("records").findValuesAsText("id"))
+                .containsExactly(sales.colleague());
+        doReturn(until.plusSeconds(60)).when(grantTime).now();
+        assertThat(recordResult(sales.module(), "view", sales.colleague())).isEqualTo("ACTION_DENIED");
+        var denied = restTemplate.exchange(query, HttpMethod.POST, new HttpEntity<>(Map.of(), sales.user()), JsonNode.class);
+        assertThat(denied.getStatusCode()).as("%s", denied.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void accountDeadlineCanBeRenewedOrExplicitlyClearedAndStaleEditsRollBack() {
+        openTenant(this::insertActiveTenant);
+        var role = create("Holiday cover", "account", "standard");
+        String id = role.path("id").asText();
+        int version = role.path("version").asInt();
+        String members = "/iam.role/" + id + "/account-members";
+        String reverse = "/iam.user/" + account + "/roles";
+        String sources = "/iam.permission_query/overview/" + account;
+        var until = Instant.now().plusSeconds(300).truncatedTo(ChronoUnit.MILLIS);
+        for (var invalid : List.of(" ", "2026-01-01", "invalid", Instant.EPOCH.toString())) {
+            reject(reverse, Map.of("changes", List.of(Map.of("roleId", id, "subjectId", account,
+                    "expiresAt", invalid))), admin);
+        }
+        reject(reverse, Map.of("changes", List.of(Map.of("roleId", id, "subjectId", account,
+                "expiresAt", until.toString(), "permanent", true))), admin);
+        post(members, Map.of("version", version, "changes", List.of(Map.of(
+                "roleId", id, "subjectId", account, "expiresAt", until.toString(), "reason", "  Temporary  "))), admin);
+        doReturn(until.minusMillis(1)).when(grantTime).now();
+        var first = get(members).get(0);
+        assertThat(first.path("reason").asText()).isEqualTo("Temporary");
+        assertThat(first.path("grantVersion").isIntegralNumber()).isTrue();
+        String grant = first.path("grantId").asText();
+        String deletion = "/iam.role/" + id + "/account-grants/" + grant + "/delete";
+        assertThat(get(sources).path("sources").findValuesAsText("grantId")).contains(grant);
+        assertThat(get(sources).toString()).doesNotContain("Temporary");
+        doReturn(until).when(grantTime).now();
+        assertThat(get(sources).path("sources").findValuesAsText("grantId")).doesNotContain(grant);
+        assertThat(get(reverse).path("assignments").get(0).path("expired").asBoolean()).isTrue();
+        try (var ignored = TenantContext.use(tenant)) {
+            assertThat(roleService.userIds(id)).doesNotContain(account);
+        }
+        reject(reverse, Map.of("changes", List.of(add(id, account))), admin);
+        reject(reverse, Map.of("changes", List.of(Map.of("roleId", id, "subjectId", account,
+                "updateGrantId", grant, "grantVersion", first.path("grantVersion").asInt()))), admin);
+        reject(reverse, Map.of("changes", List.of(Map.of("roleId", id, "subjectId", account,
+                "updateGrantId", grant, "grantVersion", first.path("grantVersion").asInt(),
+                "expiresAt", until.toString(), "reason", "Temporary"))), admin);
+        var renewal = Map.of("roleId", id, "subjectId", account, "updateGrantId", grant,
+                "grantVersion", first.path("grantVersion").asInt(), "expiresAt", until.plusSeconds(660).toString(),
+                "reason", "Extended");
+        post(reverse, Map.of("changes", List.of(renewal)), admin);
+        assertThat(get(sources).path("sources").findValuesAsText("grantId")).contains(grant);
+        var renewed = get(members).get(0);
+        int next = renewed.path("grantVersion").asInt();
+        assertThat(next).isGreaterThan(first.path("grantVersion").asInt());
+        assertThat(renewed.path("reason").asText()).isEqualTo("Extended");
+        String another = "other_" + account;
+        insertUser(tenant, another, another);
+        reject(members, Map.of("version", version, "changes", List.of(add(id, another), removeAssignment(first))), admin);
+        reject(members, Map.of("version", version, "changes", List.of(renewal)), admin);
+        reject(deletion + "?grantVersion=" + first.path("grantVersion").asInt(), Map.of(), admin);
+        reject(deletion, Map.of(), admin);
+        assertThat(get(members)).hasSize(1);
+        post(members, Map.of("version", version, "changes", List.of(Map.of("roleId", id, "subjectId", account,
+                "updateGrantId", grant, "grantVersion", next, "permanent", true))), admin);
+        var permanent = get(reverse).path("assignments").get(0);
+        assertThat(permanent.path("expiresAt").asText(null)).isNull();
+        assertThat(permanent.path("reason").asText(null)).isNull();
+        doReturn(until.plusSeconds(700)).when(grantTime).now();
+        assertThat(get(sources).path("sources").findValuesAsText("grantId")).contains(grant);
+        post(deletion + "?grantVersion=" + permanent.path("grantVersion").asInt(), Map.of(), admin);
+        assertThat(get(members)).isEmpty();
     }
 
     private void insertPosition(String id, String employee, String org, String department, boolean primary) {
@@ -419,7 +599,7 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
 
     private Map<String, String> removeAssignment(JsonNode row) {
         return Map.of("roleId", row.path("roleId").asText(), "subjectId", row.path("subject").path("id").asText(),
-                "removeGrantId", row.path("grantId").asText());
+                "removeGrantId", row.path("grantId").asText(), "grantVersion", row.path("grantVersion").asText());
     }
 
     private void assertContractAccess(String module, HttpHeaders user, String own, String colleague) {

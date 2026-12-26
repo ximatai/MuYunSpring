@@ -56,6 +56,11 @@ public class RolePermissionExplanationService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RolePermissionExplanation explain(String userId, String moduleAlias, String actionCode, String recordId) {
+        return RoleGrantTime.explain(() -> explainAtCurrentTime(userId, moduleAlias, actionCode, recordId));
+    }
+
+    private RolePermissionExplanation explainAtCurrentTime(String userId, String moduleAlias,
+                                                            String actionCode, String recordId) {
         String tenant = access.requireAdministrator();
         CurrentUser user = access.requireTarget(tenant, userId);
         String module = Preconditions.requireText(moduleAlias, "moduleAlias");
@@ -141,7 +146,8 @@ public class RolePermissionExplanationService {
         Boolean matched = id == null || target == null ? null : contributes && matches(target, id, term.scope().criteria());
         return new RolePermissionExplanation.Scope(term.policy().actionCode(),
                 role == null ? null : role.roleId(), role == null ? null : role.groupRoleId(),
-                role == null ? null : role.sourceId(), grant == null ? term.policy().defaultGrantPolicy() : null,
+                role == null ? null : role.sourceId(), role == null ? null : role.grantId(),
+                grant == null ? term.policy().defaultGrantPolicy() : null,
                 grant == null ? null : grant.actionGrant().getDataScopePolicy(),
                 grant == null ? null : grant.effectiveScope(term.policy().permissionActionCode()),
                 contributes, term.scope().issue(), matched);

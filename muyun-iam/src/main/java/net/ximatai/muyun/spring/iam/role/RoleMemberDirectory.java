@@ -93,7 +93,7 @@ public class RoleMemberDirectory {
         var byId = byId(people.getRecords());
         if (byId.isEmpty()) return PageResult.of(List.of(), people.getTotal(), page);
         var active = positions.list(Criteria.of().in("employeeId", List.copyOf(byId.keySet())).eq("enabled", true)).stream()
-                .filter(RoleService::sourcePositionActive).toList();
+                .filter(EmployeePosition::activeForAuthorization).toList();
         var choices = employmentSubjects(active, byId).values().stream().collect(Collectors.groupingBy(Subject::employeeId));
         return PageResult.of(people.getRecords().stream().map(employee -> new Person(employee.getId(), employee.getTitle(),
                 employee.getEmployeeNo(), choices.getOrDefault(employee.getId(), List.of()))).toList(), people.getTotal(), page);
@@ -155,7 +155,7 @@ public class RoleMemberDirectory {
 
     private static Subject subject(String id, UserAccount user, Employee employee, EmployeePosition position) {
         boolean accountActive = user != null && Boolean.TRUE.equals(user.getEnabled());
-        boolean active = position == null ? accountActive : RoleService.sourcePositionActive(position)
+        boolean active = position == null ? accountActive : EmployeePosition.activeForAuthorization(position)
                 && employee != null && Boolean.TRUE.equals(employee.getEnabled());
         return new Subject(id, accountActive ? user.getId() : null, user == null ? null : user.getUsername(),
                 employee == null ? null : employee.getId(), employee == null ? null : employee.getEmployeeNo(),

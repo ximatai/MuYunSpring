@@ -12,7 +12,12 @@ export function direct(row: RoleAssignment) {
   return row.source === 'manual' && !row.systemManaged && !row.groupId;
 }
 export function removal(row: RoleAssignment): RoleAssignmentChange {
-  return { roleId: row.roleId, subjectId: row.subject.id, removeGrantId: row.grantId };
+  return {
+    roleId: row.roleId,
+    subjectId: row.subject.id,
+    removeGrantId: row.grantId,
+    grantVersion: row.grantVersion,
+  };
 }
 export function changesForPerson(
   rows: RoleAssignment[],

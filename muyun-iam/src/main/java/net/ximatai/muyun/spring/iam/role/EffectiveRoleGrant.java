@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import java.time.Instant;
+
 public record EffectiveRoleGrant(
         String roleId,
         RoleAssignmentType sourceType,
@@ -11,14 +13,23 @@ public record EffectiveRoleGrant(
         String managementScopeId,
         String groupRoleId,
         RoleScopeDefaults defaults,
-        String roleTenantId
+        String roleTenantId,
+        String grantId,
+        String source,
+        Instant expiresAt
 ) {
+    EffectiveRoleGrant from(RoleGrant grant) {
+        return new EffectiveRoleGrant(roleId, sourceType, sourceId, organizationId, departmentId,
+                employeePositionId, managementScopeType, managementScopeId, groupRoleId, defaults, roleTenantId,
+                grant.getId(), grant instanceof EmploymentRoleGrant job ? job.getSource() : "manual", grant.getExpiresAt());
+    }
+
     public static EffectiveRoleGrant account(Role role,
                                              String userId,
                                              ManagementScopeType managementScopeType,
                                              String managementScopeId) {
         return new EffectiveRoleGrant(role.getId(), RoleAssignmentType.ACCOUNT, userId, null, null, null,
-                managementScopeType, managementScopeId, null, RoleScopeDefaults.of(role), role.getTenantId());
+                managementScopeType, managementScopeId, null, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null);
     }
 
     public static EffectiveRoleGrant employment(Role role,
@@ -27,6 +38,6 @@ public record EffectiveRoleGrant(
                                                 String organizationId,
                                                 String departmentId) {
         return new EffectiveRoleGrant(role.getId(), RoleAssignmentType.EMPLOYMENT, employeePositionId,
-                organizationId, departmentId, employeePositionId, null, null, groupRoleId, RoleScopeDefaults.of(role), role.getTenantId());
+                organizationId, departmentId, employeePositionId, null, null, groupRoleId, RoleScopeDefaults.of(role), role.getTenantId(), null, null, null);
     }
 }

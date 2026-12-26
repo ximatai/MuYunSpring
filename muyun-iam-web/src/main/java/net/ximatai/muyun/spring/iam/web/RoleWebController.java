@@ -36,6 +36,7 @@ import net.ximatai.muyun.spring.iam.role.GrantableAction;
 import net.ximatai.muyun.spring.iam.role.RoleWorkspaceService;
 import net.ximatai.muyun.spring.iam.role.RoleGrantableActionResolver;
 import net.ximatai.muyun.spring.iam.role.AccountRoleGrant;
+import net.ximatai.muyun.spring.iam.role.RoleGrantTerms;
 import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
 import net.ximatai.muyun.spring.iam.role.EmploymentRoleGrant;
 import net.ximatai.muyun.spring.iam.role.ManagementScopeType;
@@ -366,7 +367,8 @@ public class RoleWebController extends WebSupport<RoleService> implements
                     roleId, request.targetTenantId());
             RoleService.RoleGrantMutationResult result = MutationTenantScopeExecutor.forAuthoritativeTenantScope(
                     scope.tenantId(), () -> service().grantAccountRoleResult(
-                            roleId, request.userId(), request.targetTenantId()));
+                            roleId, request.userId(), request.targetTenantId(),
+                            RoleGrantTerms.requested(request.expiresAt(), request.permanent(), request.reason())));
             reportAccountRoleGranted(result.changed());
             return result.grantId();
         });
@@ -378,12 +380,13 @@ public class RoleWebController extends WebSupport<RoleService> implements
     @BusinessMutation
     public int deleteAccountRoleGrant(@PathVariable String roleId,
                                       @PathVariable String grantId,
+                                      @RequestParam Integer grantVersion,
                                       @RequestParam(required = false) String targetTenantId) {
         return roleRecordScope(roleId, () -> {
             RoleService.AccountRoleBindingScope scope = service().resolveAccountRoleBindingScope(
                     roleId, targetTenantId);
             int count = MutationTenantScopeExecutor.forAuthoritativeTenantScope(scope.tenantId(),
-                    () -> service().deleteAccountRoleGrant(roleId, grantId, targetTenantId));
+                    () -> service().deleteAccountRoleGrant(roleId, grantId, targetTenantId, grantVersion));
             reportAccountRoleRevoked(count > 0);
             return count;
         });
@@ -392,17 +395,19 @@ public class RoleWebController extends WebSupport<RoleService> implements
     @GetMapping("/{roleId}/employment-grants")
     @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
-    public List<EmploymentRoleGrant> employmentRoleGrants(@PathVariable String roleId) {
-        return roleReadScope(roleId, () -> service().employmentRoleGrants(roleId));
+    public List<EmploymentRoleGrant> employmentRoleGrants(@PathVariable String roleId,
+            @RequestParam(required = false) String targetTenantId) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId,
+                () -> service().employmentRoleGrants(roleId)));
     }
 
     @PostMapping("/{roleId}/employment-selector/query")
     @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
-    public WebPageResponse<EmployeeEmploymentReadService.EmployeeEmploymentView> employmentSelector(@PathVariable String roleId,
-                                                                        @RequestBody(required = false)
-                                                                        EmploymentSelectorRequest request) {
-        return roleReadScope(roleId, () -> {
+    public WebPageResponse<EmployeeEmploymentReadService.EmployeeEmploymentView> employmentSelector(
+            @PathVariable String roleId, @RequestParam(required = false) String targetTenantId,
+            @RequestBody(required = false) EmploymentSelectorRequest request) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId, () -> {
             if (employeeEmploymentReadService == null) throw new IllegalStateException("employment selector is not available");
             EmploymentSelectorRequest normalized = request == null ? EmploymentSelectorRequest.EMPTY : request;
             WebPageRequest page = normalized.pageOrDefault();
@@ -412,7 +417,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
             return new WebPageResponse<>(result.getRecords(),
                     result.getTotal(), result.getPageNum(), result.getPageSize(), result.getPages(),
                     result.isTotalKnown(), null);
-        });
+        }));
     }
 
     @PostMapping("/{roleId}/employment-grants")
@@ -420,28 +425,28 @@ public class RoleWebController extends WebSupport<RoleService> implements
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
     @BusinessMutation
     public String grantEmploymentRole(@PathVariable String roleId,
-                                      @RequestBody EmploymentRoleGrantRequest request) {
-        return roleRecordScope(roleId, () -> {
-            RoleService.RoleGrantMutationResult result =
-                    request.employeeId() == null
-                            ? service().grantEmploymentRoleResult(roleId, request.employeePositionId())
-                            : service().grantEmployeeRole(roleId, request.employeeId(), request.employeePositionId());
+            @RequestParam(required = false) String targetTenantId, @RequestBody EmploymentRoleGrantRequest request) {
+        return roleRecordScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId, () -> {
+            var terms = RoleGrantTerms.requested(request.expiresAt(), request.permanent(), request.reason());
+            RoleService.RoleGrantMutationResult result = request.employeeId() == null
+                    ? service().grantEmploymentRoleResult(roleId, request.employeePositionId(), terms)
+                    : service().grantEmployeeRole(roleId, request.employeeId(), request.employeePositionId(), terms);
             reportEmploymentRoleGranted(result.changed());
             return result.grantId();
-        });
+        }));
     }
 
     @PostMapping("/{roleId}/employment-grants/{grantId}/delete")
     @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
     @BusinessMutation
-    public int deleteEmploymentRoleGrant(@PathVariable String roleId,
-                                                      @PathVariable String grantId) {
-        return roleRecordScope(roleId, () -> {
-            int count = service().deleteEmploymentRoleGrant(roleId, grantId);
+    public int deleteEmploymentRoleGrant(@PathVariable String roleId, @PathVariable String grantId,
+            @RequestParam Integer grantVersion, @RequestParam(required = false) String targetTenantId) {
+        return roleRecordScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId, () -> {
+            int count = service().deleteEmploymentRoleGrant(roleId, grantId, grantVersion);
             reportEmploymentRoleRevoked(count > 0);
             return count;
-        });
+        }));
     }
 
     private void reportAccountRoleGranted(boolean changed) {
@@ -648,8 +653,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
     }
 
     public record AccountRoleGrantRequest(
-            String userId,
-            String targetTenantId
+            String userId, String targetTenantId, String expiresAt, Boolean permanent, String reason
     ) {
     }
 
@@ -662,7 +666,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
     }
 
     public record EmploymentRoleGrantRequest(
-            String employeeId, String employeePositionId
+            String employeeId, String employeePositionId, String expiresAt, Boolean permanent, String reason
     ) {
     }
 

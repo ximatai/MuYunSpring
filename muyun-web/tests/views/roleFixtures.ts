@@ -217,6 +217,7 @@ export function assignment(extra: Partial<RoleAssignment> = {}): RoleAssignment 
     roleKind: 'standard',
     roleTitle: '销售负责人',
     grantId: 'grant1',
+    grantVersion: 0,
     type: 'employment',
     source: 'manual',
     systemManaged: false,

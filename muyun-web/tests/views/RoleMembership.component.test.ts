@@ -80,7 +80,13 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
     changes: [
       { roleId: 'sales', subjectId: 'pos2', expectedUserId: 'user1' },
       { roleId: 'sales', subjectId: 'pos3' },
-      { roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1', expectedUserId: 'user1' },
+      {
+        roleId: 'sales',
+        subjectId: 'pos1',
+        removeGrantId: 'grant1',
+        grantVersion: 0,
+        expectedUserId: 'user1',
+      },
     ],
   });
   expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
@@ -121,7 +127,15 @@ it('groups each position once and keeps hidden assignment sources in the removal
   ]);
   expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
     version: 4,
-    changes: [{ roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1', expectedUserId: 'user1' }],
+    changes: [
+      {
+        roleId: 'sales',
+        subjectId: 'pos1',
+        removeGrantId: 'grant1',
+        grantVersion: 0,
+        expectedUserId: 'user1',
+      },
+    ],
   });
 });
 
@@ -268,7 +282,7 @@ it.each(['account', 'employment'] as const)(
     expect(requests.filter((r) => r.method === 'POST').map((r) => r.body)).toEqual([
       {
         changes: [
-          { subjectId: subject.id, roleId: 'sales', removeGrantId: 'grant1', ...guard },
+          { subjectId: subject.id, roleId: 'sales', removeGrantId: 'grant1', grantVersion: 0, ...guard },
           { subjectId: subject.id, roleId: 'second', ...guard },
         ],
       },
@@ -401,7 +415,7 @@ it('keeps employee numbers in a mixed review for two namesakes without accounts'
   expect(
     requests.find((r) => r.method === 'POST' && r.path.endsWith('employment-members'))?.body,
   ).toMatchObject({
-    changes: [{ subjectId: 'job-B003' }, { subjectId: 'job-A011', removeGrantId: 'grant1' }],
+    changes: [{ subjectId: 'job-B003' }, { subjectId: 'job-A011', removeGrantId: 'grant1', grantVersion: 0 }],
   });
 });
 

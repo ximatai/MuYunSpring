@@ -331,10 +331,10 @@
 | `POST` | `/iam.role/{roleId}/account-role-candidates/query` | 查询该角色可绑定的启用账号；请求可含 `targetTenantId`、`keyword`、`page`，权限归来源角色记录动作，租户由领域解析。 |
 | `GET`  | `/iam.role/{roleId}/account-grants`                     | 查询账号角色授权实例。                                                                    |
 | `POST` | `/iam.role/{roleId}/account-grants`                     | 给用户账号授予账号角色，可携带管理作用域。                                                |
-| `POST` | `/iam.role/{roleId}/account-grants/{grantId}/delete`    | 删除账号角色授权实例。                                                                    |
+| `POST` | `/iam.role/{roleId}/account-grants/{grantId}/delete`    | 按查询参数 `grantVersion` 删除账号角色授权实例。                                                                    |
 | `GET`  | `/iam.role/{roleId}/employment-grants`                  | 查询任职角色授权实例。                                                                    |
 | `POST` | `/iam.role/{roleId}/employment-grants` | 给具体任职授予标准角色或角色组。支持按职员定位唯一有效任职。 |
-| `POST` | `/iam.role/{roleId}/employment-grants/{grantId}/delete` | 删除任职角色授权实例。                                                                    |
+| `POST` | `/iam.role/{roleId}/employment-grants/{grantId}/delete` | 按查询参数 `grantVersion` 删除任职角色授权实例。                                                                    |
 | `POST` | `/iam.role/{roleId}/employment-selector/query`          | 分页读取可授权任职，返回职员、机构、部门、岗位和主岗信息，供角色侧“绑定任职”选择器使用。  |
 | `POST` | `/iam.role/grant/{roleId}`                              | 授予角色某个 `moduleAlias + actionCode`，可携带数据权限策略、租户范围策略和引用依赖参数。 |
 | `POST` | `/iam.role/grant/{roleId}/batch`                        | 批量授予角色多个模块动作；每项请求体复用单动作授权字段。                                  |
@@ -363,7 +363,17 @@
 | `GET`、`POST` | `/iam.user/{id}/roles` | 读取账号的角色来源与候选，批量调整该账号的直接分配。 |
 | `GET`、`POST` | `/iam.employee/{id}/roles` | 读取职员的账号及任职角色来源，批量调整该职员各任职的直接分配，可选角色组。 |
 
-成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职，移除时再传原 `removeGrantId`。按任职提交时可附 `expectedUserId`，若职员已换绑或原账号已不可用，整批拒绝。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
+平台共享任职角色在单条授权查询、新增、删除和任职候选查询中均须提交查询参数 `targetTenantId`。角色定义可在平台共享，分配、事由和候选人始终限定到目标租户。
+
+成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职。按任职提交时可附 `expectedUserId`，若职员已换绑或原账号已不可用，整批拒绝。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
+
+| 操作 | 单条变更的其他字段 |
+| --- | --- |
+| 新增 | 可选 `expiresAt` 和 `reason`，省略期限即长期有效。单条授权接口接受相同字段。已有分配的期限不会被重复新增覆盖。 |
+| 调整或续期 | `updateGrantId` 和 `grantVersion` 取自原分配，传新的 `expiresAt` 或明确指定 `permanent: true`。提交完整事由，省略或留空会清除事由。 |
+| 移除 | 传 `removeGrantId` 和 `grantVersion`，不带期限或事由。 |
+
+`expiresAt` 使用带时区偏移的 ISO 8601 时刻，按毫秒向下取整，必须晚于服务端当前时间。`reason` 最多 240 个字符。成员和人员分配返回 `grantId`、`grantVersion`、`expiresAt`、`expired` 和 `reason`。单条授权列表以实体 `id` 和 `version` 提供同一标识和版本。版本过期时整批拒绝，重新读取后再提交。权限概览和诊断按 `grantId` 关联有效来源及其截止时刻。
 
 人员侧要求管理员身份、人员记录的 `manageRoles` 权限及写入目标角色的对应分配权限。角色组继承、其他身份和非手工来源只读。人员侧返回的 `tenantId` 用于在正确租户内打开权限查询。
 

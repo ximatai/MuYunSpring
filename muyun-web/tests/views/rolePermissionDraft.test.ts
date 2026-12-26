@@ -120,7 +120,7 @@ it('does not conflate manual, inherited, managed and directory assignments for o
       new Set(['sales', 'auditor', 'managed', 'account']),
     ),
   ).toEqual([
-    { roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1' },
+    { roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1', grantVersion: 0 },
     { roleId: 'auditor', subjectId: 'pos1' },
   ]);
 });

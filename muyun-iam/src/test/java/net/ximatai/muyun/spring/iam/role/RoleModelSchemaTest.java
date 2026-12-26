@@ -25,6 +25,19 @@ class RoleModelSchemaTest {
         assertThat(columnDefault(mapper.toTable(RoleAction.class), "enabled")).isEqualTo("TRUE");
     }
 
+    @Test
+    void existingGrantsRemainPermanentAfterSchemaUpgrade() {
+        for (var grant : java.util.List.of(AccountRoleGrant.class, EmploymentRoleGrant.class)) {
+            var table = mapper.toTable(grant);
+            for (String key : java.util.List.of("expires_at", "reason")) {
+                var field = table.getColumns().stream().filter(column -> key.equals(column.getName()))
+                        .findFirst().orElseThrow();
+                assertThat(field.isNullable()).isTrue();
+                assertThat(field.getDefaultValue()).isNullOrEmpty();
+            }
+        }
+    }
+
     private String columnDefault(TableWrapper table, String columnName) {
         return table.getColumns().stream()
                 .filter(column -> columnName.equals(column.getName()))

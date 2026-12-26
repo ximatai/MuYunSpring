@@ -333,6 +333,11 @@ public class UserAccountService extends TenantActiveScopedService<UserAccount> i
             }
             AccountRoleGrant duplicate = findDuplicateAccountRoleGrant(grants, grant, user.getId());
             if (duplicate != null) {
+                if (!Objects.equals(grant.getExpiresAt(), duplicate.getExpiresAt())
+                        || !Objects.equals(grant.getReason(), duplicate.getReason())) {
+                    skipped++;
+                    continue;
+                }
                 if (Boolean.TRUE.equals(grant.getEnabled()) && !Boolean.TRUE.equals(duplicate.getEnabled())) {
                     duplicate.setEnabled(Boolean.TRUE);
                     EntityLifecycle.prepareUpdate(duplicate, Instant.now());
@@ -824,6 +829,7 @@ public class UserAccountService extends TenantActiveScopedService<UserAccount> i
                                                            String normalizedUserId) {
         return grants.stream()
                 .filter(candidate -> !Objects.equals(candidate.getId(), source.getId()))
+                .filter(candidate -> Objects.equals(candidate.getTenantId(), source.getTenantId()))
                 .filter(candidate -> Objects.equals(candidate.getRoleId(), source.getRoleId()))
                 .filter(candidate -> Objects.equals(candidate.getUserId(), normalizedUserId))
                 .filter(candidate -> candidate.getManagementScopeType() == source.getManagementScopeType())

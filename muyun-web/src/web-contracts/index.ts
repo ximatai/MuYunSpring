@@ -2055,6 +2055,9 @@ export interface RolePermissionWorkspace {
 }
 
 export interface EffectiveRoleGrant {
+  grantId?: string;
+  source?: string;
+  expiresAt?: string | null;
   roleId: string;
   roleTenantId?: string;
   sourceType: RoleAssignmentType;
@@ -2100,6 +2103,7 @@ export interface RolePermissionExplanation {
   recordResult: 'NOT_REQUESTED' | 'ACTION_DENIED' | 'MATCHED' | 'OUTSIDE_SCOPE_OR_MISSING' | 'UNSUPPORTED';
   scopes: Array<{
     actionCode: string;
+    grantId?: string;
     roleId?: string;
     groupRoleId?: string;
     sourceId?: string;
@@ -2136,7 +2140,14 @@ export interface RoleMemberPerson {
   employeeNo?: string;
   positions: RoleMemberSubject[];
 }
-export interface RoleAssignment {
+export interface RoleGrantTerms {
+  expiresAt?: string | null;
+  reason?: string | null;
+}
+
+export interface RoleAssignment extends RoleGrantTerms {
+  grantVersion?: number;
+  expired?: boolean;
   roleId: string;
   roleTitle: string;
   type: RoleAssignmentType;
@@ -2152,6 +2163,11 @@ export interface RoleAssignmentChange {
   roleId: string;
   subjectId: string;
   removeGrantId?: string;
+  updateGrantId?: string;
+  grantVersion?: number;
+  expiresAt?: string;
+  permanent?: boolean;
+  reason?: string;
   expectedUserId?: string;
 }
 export interface PersonRoles {
@@ -2163,7 +2179,7 @@ export interface PersonRoles {
   assignments: RoleAssignment[];
 }
 
-export interface AccountRoleGrant extends StandardEntity {
+export interface AccountRoleGrant extends StandardEntity, RoleGrantTerms {
   roleId?: string;
   /** User account primary key, not username. */
   userId?: string;
@@ -2172,7 +2188,7 @@ export interface AccountRoleGrant extends StandardEntity {
   enabled?: boolean;
 }
 
-export interface EmploymentRoleGrant extends StandardEntity {
+export interface EmploymentRoleGrant extends StandardEntity, RoleGrantTerms {
   source?: string;
   sourceProviderId?: string;
   roleId?: string;

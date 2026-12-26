@@ -15,6 +15,7 @@ import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -25,7 +26,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** Membership is edited as explicit additions and removals, never by replacing a filtered list. */
+/** Membership is edited as explicit additions, term changes and removals, never by replacing a filtered list. */
 @Service
 public class RoleMembershipService {
     private final RoleService roles;
@@ -67,18 +68,19 @@ public class RoleMembershipService {
     @Transactional(readOnly = true)
     public List<Assignment> roster(String roleId, RoleAssignmentType type) {
         var role = scoped(roleId, type);
+        Instant now = RoleGrantTime.now();
         if (type == RoleAssignmentType.ACCOUNT) {
             var grants = roles.accountRoleGrants(roleId, currentTenant());
             var subjects = directory.accounts(grants.stream().map(AccountRoleGrant::getUserId).collect(Collectors.toSet()));
             return grants.stream().map(grant -> assignment(role, subject(subjects, grant.getUserId()),
-                    grant.getId(), "manual", null)).toList();
+                    grant, null, now)).toList();
         }
         var sources = employmentSources(role);
         var grants = roles.employmentGrantsForRoles(sources.keySet());
         var subjects = directory.positions(grants.stream().map(EmploymentRoleGrant::getEmployeePositionId)
                 .collect(Collectors.toSet()));
         return grants.stream().map(grant -> assignment(role, subject(subjects, grant.getEmployeePositionId()),
-                grant.getId(), grant.getSource(), roleId.equals(grant.getRoleId()) ? null : sources.get(grant.getRoleId()))).toList();
+                grant, roleId.equals(grant.getRoleId()) ? null : sources.get(grant.getRoleId()), now)).toList();
     }
 
     /** Count assignment records without reading linked identities or treating them as distinct people. */
@@ -94,9 +96,7 @@ public class RoleMembershipService {
         String roleId = role.getId();
         var groups = new LinkedHashMap<String, Role>();
         if (role.getRoleKind() != RoleKind.GROUP) {
-            for (var group : roles.list(Criteria.of().eq("roleKind", RoleKind.GROUP).eq("enabled", true))) {
-                if (roles.parseRoleIds(group.getMemberRoleIds()).contains(roleId)) groups.put(group.getId(), group);
-            }
+            for (var group : roles.employmentGroupsFor(role)) groups.put(group.getId(), group);
         }
         groups.put(roleId, role);
         return groups;
@@ -142,6 +142,7 @@ public class RoleMembershipService {
                         && !Boolean.TRUE.equals(role.getSystemManaged()))
                 .map(role -> new Choice(role.getId(), role.getTitle(), role.getRoleKind(), role.getOwnerScopeType()))
                 .toList();
+        Instant now = RoleGrantTime.now();
         var assignments = new ArrayList<Assignment>();
         var subjects = new ArrayList<Subject>();
         if (account != null) {
@@ -150,7 +151,7 @@ public class RoleMembershipService {
             for (var grant : roles.accountRoleGrantsForUser(userId)) {
                 var role = available.computeIfAbsent(grant.getRoleId(), roles::selectGrantedRole);
                 if (role != null && Boolean.TRUE.equals(role.getEnabled())) {
-                    assignments.add(assignment(role, target, grant.getId(), "manual", null));
+                    assignments.add(assignment(role, target, grant, null, now));
                 }
             }
         }
@@ -162,14 +163,14 @@ public class RoleMembershipService {
                 var role = available.computeIfAbsent(grant.getRoleId(), roles::selectGrantedRole);
                 if (role == null || !Boolean.TRUE.equals(role.getEnabled())) continue;
                 Subject target = byId.get(grant.getEmployeePositionId());
-                assignments.add(assignment(role, target, grant.getId(), grant.getSource(), null));
+                assignments.add(assignment(role, target, grant, null, now));
                 if (role.getRoleKind() == RoleKind.GROUP) {
                     for (String member : roles.parseRoleIds(role.getMemberRoleIds())) {
                         var included = available.computeIfAbsent(member, roles::selectGrantedRole);
                         if (included != null && included.getRoleKind() == RoleKind.STANDARD
                                 && included.getAssignmentType() == RoleAssignmentType.EMPLOYMENT
                                 && Boolean.TRUE.equals(included.getEnabled())) {
-                            assignments.add(assignment(included, target, grant.getId(), grant.getSource(), role));
+                            assignments.add(assignment(included, target, grant, role, now));
                         }
                     }
                 }
@@ -204,6 +205,13 @@ public class RoleMembershipService {
             if (change == null || change.subjectId() == null || change.subjectId().isBlank()
                     || change.roleId() == null || change.roleId().isBlank()
                     || !keys.add(new Binding(change.roleId(), change.subjectId()))) throw invalid();
+            if (change.removeGrantId() != null && (change.updateGrantId() != null || change.expiresAt() != null
+                    || change.reason() != null || change.permanent() != null)) throw invalid();
+            if (change.updateGrantId() != null && change.expiresAt() == null && !Boolean.TRUE.equals(change.permanent())) {
+                throw invalid(); // Removing the deadline must be explicit.
+            }
+            if ((change.grantId() == null) != (change.grantVersion() == null)
+                    || change.grantId() != null && (change.grantId().isBlank() || change.grantVersion() < 0)) throw invalid();
         }
         return request.changes();
     }
@@ -222,7 +230,7 @@ public class RoleMembershipService {
                 }
             }
         }
-        var removals = changes.stream().anyMatch(c -> c.removeGrantId() != null)
+        var originals = changes.stream().anyMatch(c -> c.grantId() != null)
                 ? existing.get().stream().filter(row -> "manual".equals(row.source()) && row.groupId() == null
                 && !row.systemManaged() && row.type() == type)
                 .collect(Collectors.toMap(Assignment::grantId, Function.identity()))
@@ -231,17 +239,26 @@ public class RoleMembershipService {
         for (var change : changes) {
             var role = scoped(change.roleId(), type);
             if (Boolean.TRUE.equals(role.getSystemManaged())) throw invalid();
-            if (change.removeGrantId() != null) {
-                var entry = removals.get(change.removeGrantId());
+            if (change.grantId() != null) {
+                var entry = originals.get(change.grantId());
                 if (entry == null || !entry.roleId().equals(change.roleId())
                         || !entry.subject().id().equals(change.subjectId())) throw invalid();
-                changed += type == RoleAssignmentType.ACCOUNT
-                        ? roles.deleteAccountRoleGrant(change.roleId(), change.removeGrantId(), currentTenant())
-                        : roles.deleteEmploymentRoleGrant(change.roleId(), change.removeGrantId());
+                if (!change.grantVersion().equals(entry.grantVersion())) {
+                    throw new OptimisticLockException("授权已变更，请刷新后重试");
+                }
+                if (change.updateGrantId() != null) {
+                    if (!entry.subject().active()) throw invalid();
+                    changed += roles.reviseGrant(change.roleId(), type, change.subjectId(), change.updateGrantId(),
+                            change.grantVersion(), change.terms());
+                } else {
+                    changed += type == RoleAssignmentType.ACCOUNT
+                            ? roles.deleteAccountRoleGrant(change.roleId(), change.removeGrantId(), currentTenant(), change.grantVersion())
+                            : roles.deleteEmploymentRoleGrant(change.roleId(), change.removeGrantId(), change.grantVersion());
+                }
             } else {
                 var result = type == RoleAssignmentType.ACCOUNT
-                        ? roles.grantAccountRoleResult(change.roleId(), change.subjectId(), currentTenant())
-                        : roles.grantEmploymentRoleResult(change.roleId(), change.subjectId());
+                        ? roles.grantAccountRoleResult(change.roleId(), change.subjectId(), currentTenant(), change.terms())
+                        : roles.grantEmploymentRoleResult(change.roleId(), change.subjectId(), change.terms());
                 if (result.changed()) changed++;
             }
         }
@@ -262,10 +279,12 @@ public class RoleMembershipService {
         return subjects.getOrDefault(id, Subject.unavailable(id));
     }
 
-    private static Assignment assignment(Role role, Subject subject, String grantId, String source, Role group) {
-        return new Assignment(role.getId(), role.getTitle(), role.getAssignmentType(), role.getRoleKind(), subject, grantId,
-                source, Boolean.TRUE.equals(role.getSystemManaged()), group == null ? null : group.getId(),
-                group == null ? null : group.getTitle());
+    private static Assignment assignment(Role role, Subject subject, RoleGrant grant, Role group, Instant now) {
+        String source = grant instanceof EmploymentRoleGrant job ? job.getSource() : "manual";
+        return new Assignment(role.getId(), role.getTitle(), role.getAssignmentType(), role.getRoleKind(), subject,
+                grant.getId(), source, Boolean.TRUE.equals(role.getSystemManaged()) || group != null && Boolean.TRUE.equals(group.getSystemManaged()),
+                group == null ? null : group.getId(), group == null ? null : group.getTitle(),
+                grant.getVersion(), grant.getExpiresAt(), grant.getReason(), grant.expiredAt(now));
     }
 
     private static RuntimeException invalid() {
@@ -275,10 +294,15 @@ public class RoleMembershipService {
 
     private record Binding(String roleId, String subjectId) {}
     public record Changes(Integer version, List<Change> changes) {}
-    public record Change(String roleId, String subjectId, String removeGrantId, String expectedUserId) {}
+    public record Change(String roleId, String subjectId, String removeGrantId, String expectedUserId,
+                         String updateGrantId, Integer grantVersion, String expiresAt, Boolean permanent, String reason) {
+        String grantId() { return removeGrantId == null ? updateGrantId : removeGrantId; }
+        RoleGrantTerms terms() { return RoleGrantTerms.requested(expiresAt, permanent, reason); }
+    }
     public record Assignment(String roleId, String roleTitle, RoleAssignmentType type, RoleKind roleKind,
                              Subject subject, String grantId, String source, boolean systemManaged,
-                             String groupId, String groupTitle) {}
+                             String groupId, String groupTitle, Integer grantVersion, Instant expiresAt,
+                             String reason, boolean expired) {}
     public record Choice(String id, String title, RoleKind roleKind, RoleOwnerScopeType ownerScopeType) {}
     public record PersonRoles(String tenantId, String userId, List<Subject> subjects, List<Choice> choices,
                               List<Assignment> assignments, Map<String, RoleMemberDirectory.RoleOrigin> roleOrigins) {}

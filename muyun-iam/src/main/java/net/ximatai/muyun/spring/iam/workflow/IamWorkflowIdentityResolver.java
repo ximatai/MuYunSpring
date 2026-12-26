@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.workflow;
 
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
@@ -65,16 +66,18 @@ public class IamWorkflowIdentityResolver implements WorkflowIdentityResolver {
     }
 
     private List<String> roleUsers(List<String> roleIds, String organizationId) {
+        var now = PlatformAbilityRuntime.timeService().now();
         Set<String> ids = new LinkedHashSet<>();
         Set<String> expanded = new LinkedHashSet<>();
         for (String id : roleIds) expandRole(id, expanded);
         for (String roleId : expanded) {
             var direct = accountGrants.query(tenantCriteria().eq("roleId", roleId).eq("enabled", true), ALL);
-            direct.stream().filter(grant -> matchesManagementScope(grant, organizationId))
+            direct.stream().filter(grant -> grant.effectiveAt(now) && matchesManagementScope(grant, organizationId))
                     .forEach(grant -> ids.add(grant.getUserId()));
             for (var grant : employmentGrants.query(tenantCriteria().eq("roleId", roleId).eq("enabled", true), ALL)) {
+                if (!grant.effectiveAt(now)) continue;
                 var position = tenantRecord(positions.select(grant.getEmployeePositionId()));
-                if (position != null && Boolean.TRUE.equals(position.getEnabled())
+                if (EmployeePosition.activeForAuthorization(position)
                         && (organizationId == null || organizationId.equals(position.getOrganizationId())))
                     ids.addAll(userIds(List.of(position.getEmployeeId())));
             }

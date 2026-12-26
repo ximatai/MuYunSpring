@@ -199,7 +199,10 @@ class IamWorkflowIdentityResolverTest {
         assertThat(resolver.resolve(rule, "origin", "org")).containsExactly("origin", "second");
         grantRows.getFirst().setManagementScopeId("tenant-b");
         assertThat(resolver.resolve(rule, "origin", null)).containsExactly("second");
+        platformGrant.setExpiresAt(java.time.Instant.EPOCH);
+        assertThat(resolver.resolve(rule, "origin", null)).isEmpty();
     }
+
     @Test void employmentRoleGrantsRejectDisabledOrForeignPositionsAndEmployees() {
         var role = new Role(); role.setId("role"); role.setTenantId("tenant-a"); role.setEnabled(true); roleRows.put("role", role);
         var position = new EmployeePosition(); position.setId("position"); position.setEmployeeId("first-employee");
@@ -208,7 +211,15 @@ class IamWorkflowIdentityResolverTest {
         grant.setEmployeePositionId("position"); grant.setEnabled(true); employmentGrantRows.add(grant);
         var rule = new WorkflowParticipantRule("ROLE", List.of("role"), null, null, 0, false);
         assertThat(resolver.resolve(rule, "origin", "org")).containsExactly("first");
+        grant.setExpiresAt(java.time.Instant.EPOCH);
+        assertThat(resolver.resolve(rule, "origin", "org")).isEmpty();
+        grant.setExpiresAt(null);
         assertThat(resolver.resolve(rule, "origin", "other-org")).isEmpty();
+        position.setSource("directory");
+        position.setSourceStatus("retired");
+        assertThat(resolver.resolve(rule, "origin", "org")).isEmpty();
+        position.setSourceStatus("active");
+        assertThat(resolver.resolve(rule, "origin", "org")).containsExactly("first");
         position.setEnabled(false); assertThat(resolver.resolve(rule, "origin", "org")).isEmpty();
         position.setEnabled(true); position.setTenantId("tenant-b"); assertThat(resolver.resolve(rule, "origin", "org")).isEmpty();
         position.setTenantId("tenant-a"); employeeRows.get("first-employee").setTenantId("tenant-b");

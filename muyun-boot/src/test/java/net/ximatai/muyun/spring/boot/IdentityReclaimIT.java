@@ -214,11 +214,9 @@ class IdentityReclaimIT extends FederationHttpFixture {
         assertThat(reclaimReview(reviewed, token).path("jobRunId").asText()).isEqualTo(job);
         assertThat(directoryJobReceipt(RECLAIM_PATH + "/" + reviewed + "/confirmWithAbandonment", body, token,
                 MediaType.TEXT_PLAIN, TENANT)).isEqualTo(job);
-        String grantId = jdbcTemplate.queryForObject("select id from iam_account_role_grant where user_id=? and role_id=?",
-                String.class, userId, roleId);
         try (var actor = CurrentUserContext.use(CurrentUser.systemUser("reclaim-fixture", "Test"));
              var tenant = TenantContext.use(TENANT)) {
-            assertThat(roles.deleteAccountRoleGrant(roleId, grantId, TENANT)).isEqualTo(1);
+            assertThat(roles.revokeAccountRole(roleId, userId, ManagementScopeType.TENANT, TENANT)).isEqualTo(1);
         }
         runQueuedJob(job, DirectorySyncJob.CHANNEL, "reclaim-revoked", "PARTIAL");
         assertThat(count("iam_external_identity", "id", item.id())).isEqualTo(1);
