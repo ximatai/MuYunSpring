@@ -5,7 +5,21 @@ import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserC
 import { createWorkbenchRecordNavigation, provideWorkbenchNavigation } from '@muyun/platform-workbench';
 import type { ModulePageDrawerContext, ModulePageRecordActionContext } from '@muyun/dynamic-page-runtime';
 import type { PersonRoles, Role, RoleAssignmentType } from '@muyun/web-contracts';
-import { confirmAction, UiCheckbox, UiInput, UiModal, UiSelect } from '@muyun/vue-ui-antdv';
+import {
+  confirmAction,
+  showWarningMessage,
+  UiCheckbox,
+  UiInput,
+  UiModal,
+  UiSelect,
+  UiDatePicker,
+  UiRadioGroup,
+  UiTextArea,
+} from '@muyun/vue-ui-antdv';
+import RoleGrantEditor from '@/views/RoleGrantEditor.vue';
+import RoleGrantValidity from '@/views/RoleGrantValidity.vue';
+import { calendarToInstant } from '@/platform-components/useZonedDateTimeField';
+import { resolveBrowserTimeZone } from '@muyun/web-core';
 import RoleMembersPanel from '@/views/RoleMembersPanel.vue';
 import RoleTenantPicker from '@/views/RoleTenantPicker.vue';
 import RoleMemberPicker from '@/views/RoleMemberPicker.vue';
@@ -18,6 +32,7 @@ import { roleHttp, assignment, workspace } from './roleFixtures';
 vi.mock('@muyun/vue-ui-antdv', async (load) => ({
   ...(await load<typeof import('@muyun/vue-ui-antdv')>()),
   confirmAction: vi.fn(async () => true),
+  showWarningMessage: vi.fn(),
 }));
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -409,7 +424,7 @@ it('keeps employee numbers in a mixed review for two namesakes without accounts'
   expect(wrapper.text()).toContain('张三 · B003');
   await click(wrapper, '保存成员变更');
   expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines).toEqual([
-    '添加 · 张三 · B003 · 销售部 / 客户经理',
+    '添加 · 张三 · B003 · 销售部 / 客户经理 · 长期有效',
     '移除 · 张三 · A011 · 销售部 / 客户经理',
   ]);
   expect(
@@ -583,4 +598,229 @@ it('opens the selected role through its route menu, protects pending edits and d
   expect(queries).toBe(4);
   expect(wrapper.text()).not.toContain('销售负责人');
   expect(wrapper.text()).toContain('重新加载');
+});
+
+const futureCalendar = '2099-07-01T14:30:00';
+async function editPeriod(wrapper: VueWrapper, index = 0) {
+  const button = wrapper.findAllComponents(RoleGrantValidity).filter((item) => item.props('editable'))[
+    index
+  ]!;
+  await button.trigger('click');
+  await flushPromises();
+  return wrapper.getComponent(RoleGrantEditor);
+}
+async function setDeadline(editor: Awaited<ReturnType<typeof editPeriod>>, calendar: string, reason: string) {
+  editor.getComponent(UiRadioGroup).vm.$emit('update:value', 'until');
+  await flushPromises();
+  editor.getComponent(UiDatePicker).vm.$emit('update:value', calendar);
+  editor.getComponent(UiTextArea).vm.$emit('update:value', reason);
+  await flushPromises();
+  editor.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+}
+it('renews only the expired manual job grant, checks its revision and keeps the draft until saved', async () => {
+  const old = { expiresAt: '2020-03-10T02:00:00Z', expired: true };
+  const { wrapper, requests } = await roster({}, (req) =>
+    req.path.endsWith('-members') && req.method !== 'POST'
+      ? [
+          assignment({ ...old, grantVersion: 8 }),
+          assignment({ ...old, grantId: 'fromGroup', groupId: 'region', groupTitle: '地区' }),
+        ]
+      : undefined,
+  );
+  expect(wrapper.text()).toContain('已到期 · 续期');
+  expect(wrapper.findAll('.validity')).toHaveLength(1);
+  const editor = await editPeriod(wrapper);
+  await setDeadline(editor, '2001-10-04T12:00:00', '');
+  expect(editor.getComponent(UiModal).props('confirmDisabled')).toBe(true);
+  expect(document.body.textContent).toContain('晚于当前时间');
+  expect(document.body.textContent).not.toContain('加载失败');
+  await setDeadline(editor, futureCalendar, '  代班  ');
+  expect(wrapper.text()).toContain('调整 1 条');
+  expect(requests).toHaveLength(1);
+  await click(wrapper, '保存成员变更');
+  const review = vi.mocked(confirmAction).mock.lastCall![0];
+  expect(review.content).toContain('调整 1 条');
+  expect(review.details?.lines[0]).toContain('续期');
+  expect(review.details?.lines[0]).toContain('→');
+  expect(review.details?.lines[0]).toContain('代班');
+  expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
+    version: 4,
+    changes: [
+      {
+        roleId: 'sales',
+        subjectId: 'pos1',
+        expectedUserId: 'user1',
+        updateGrantId: 'grant1',
+        grantVersion: 8,
+        expiresAt: calendarToInstant(futureCalendar, resolveBrowserTimeZone()),
+        reason: '代班',
+      },
+    ],
+  });
+  expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
+});
+
+it('does not keep expired inherited authority or apply abandoned dates after removal and undo', async () => {
+  const { wrapper } = await roster({}, (req) =>
+    req.path.endsWith('-members') && req.method !== 'POST'
+      ? [
+          assignment(),
+          assignment({
+            grantId: 'fromGroup',
+            groupId: 'region',
+            groupTitle: '地区',
+            expired: true,
+            expiresAt: '2020-03-10T02:00:00Z',
+          }),
+        ]
+      : undefined,
+  );
+  await setDeadline(await editPeriod(wrapper), futureCalendar, '临时');
+  await click(wrapper, '移除');
+  expect(wrapper.find('.row.removed').exists()).toBe(true);
+  await click(wrapper, '撤销');
+  expect(wrapper.text()).toContain('长期有效');
+  expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
+  await click(wrapper, '移除');
+  await click(wrapper, '保存成员变更');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines[0]).not.toContain('保留来源');
+});
+
+it('applies the deadline to just the selected new position and clears it when discarded', async () => {
+  const { wrapper, requests } = await roster();
+  await click(wrapper, '添加成员');
+  const picker = wrapper.getComponent(RoleMemberPicker);
+  picker.findAllComponents(UiCheckbox)[1]!.vm.$emit('change', true);
+  await flushPromises();
+  picker.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  await setDeadline(await editPeriod(wrapper), futureCalendar, '临时');
+  expect(wrapper.text()).toContain('新增 1 条');
+  await click(wrapper, '保存成员变更');
+  expect(requests.find((r) => r.method === 'POST' && r.path.endsWith('-members'))?.body).toEqual({
+    version: 4,
+    changes: [
+      {
+        roleId: 'sales',
+        subjectId: 'pos2',
+        expectedUserId: 'user1',
+        expiresAt: calendarToInstant(futureCalendar, resolveBrowserTimeZone()),
+        reason: '临时',
+      },
+    ],
+  });
+  expect(wrapper.text()).not.toContain('2099');
+});
+it('requires an explicit permanent choice on the person side and sends the old grant version', async () => {
+  const subject = { ...assignment().subject, id: 'user1' };
+  const person: PersonRoles = {
+    tenantId: 't',
+    userId: 'user1',
+    subjects: [subject],
+    choices: [{ id: 'sales', title: '临时合同导出', roleKind: 'standard', ownerScopeType: 'tenant' }],
+    assignments: [
+      assignment({
+        type: 'account',
+        subject,
+        roleTitle: '临时合同导出',
+        grantVersion: 6,
+        expiresAt: '2099-01-01T12:00:00Z',
+        reason: '临时',
+      }),
+    ],
+  };
+  const { http, requests } = roleHttp((req) => (req.method === 'POST' ? 1 : person));
+  const operation = vi.fn<ModulePageDrawerContext['setOperation']>();
+  const context = {
+    record: { id: 'user1', tenantId: 't' },
+    module: { moduleAlias: 'iam.user', http, can: () => true },
+    setOperation: operation,
+    setBeforeClose: vi.fn(),
+    refreshDetailExtensions: vi.fn(),
+    setCloseBlocked: vi.fn(),
+  } as unknown as ModulePageDrawerContext;
+  const wrapper = mount(PersonRolesDrawer, { props: { context }, attachTo: document.body });
+  cleanup.push(() => wrapper.unmount());
+  await flushPromises();
+  const editor = await editPeriod(wrapper);
+  editor.getComponent(UiDatePicker).vm.$emit('update:value', '');
+  await flushPromises();
+  expect(editor.getComponent(UiModal).props('confirmDisabled')).toBe(true);
+  editor.getComponent(UiRadioGroup).vm.$emit('update:value', 'permanent');
+  editor.getComponent(UiTextArea).vm.$emit('update:value', '');
+  await flushPromises();
+  editor.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  expect(operation.mock.lastCall?.[0]?.summary).toContain('1');
+  await operation.mock.lastCall![0]!.actions.find((a) => a.key === 'save')!.run();
+  expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
+    changes: [
+      {
+        roleId: 'sales',
+        subjectId: 'user1',
+        updateGrantId: 'grant1',
+        grantVersion: 6,
+        permanent: true,
+      },
+    ],
+  });
+  const review = vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines[0];
+  expect(review).toContain('→ 长期有效');
+  expect(review).toContain('清除事由');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].content).toContain('其中 1 条改为长期有效');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.title).toContain(resolveBrowserTimeZone());
+});
+
+it('rejects an expired draft both before review and when it expires while confirming', async () => {
+  const { wrapper, requests } = await roster();
+  await setDeadline(await editPeriod(wrapper), futureCalendar, '临时');
+  const now = vi.spyOn(Date, 'now');
+  try {
+    vi.mocked(confirmAction).mockImplementationOnce(async () => {
+      now.mockReturnValue(Date.parse('2100-01-01T00:00:00Z'));
+      return true;
+    });
+    await click(wrapper, '保存成员变更');
+    await click(wrapper, '保存成员变更');
+    expect(confirmAction).toHaveBeenCalledTimes(1);
+    expect(showWarningMessage).toHaveBeenCalledTimes(2);
+    expect(requests.some((r) => r.method === 'POST')).toBe(false);
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([true]);
+    expect(wrapper.text()).toContain('已到期');
+  } finally {
+    now.mockRestore();
+  }
+});
+it('lets an inactive account shed its existing direct assignment but never add or renew', async () => {
+  const subject = { ...assignment().subject, id: 'user1', active: false };
+  const person: PersonRoles = {
+    tenantId: 't',
+    subjects: [subject],
+    choices: [{ id: 'sales', title: '销售', roleKind: 'standard', ownerScopeType: 'tenant' }],
+    assignments: [assignment({ type: 'account', subject, grantVersion: 4 })],
+  };
+  const { http, requests } = roleHttp((req) => (req.method === 'POST' ? 1 : person));
+  const operation = vi.fn<ModulePageDrawerContext['setOperation']>();
+  const context = {
+    record: { id: 'user1', tenantId: 't' },
+    module: { moduleAlias: 'iam.user', http, can: () => true },
+    setOperation: operation,
+    setBeforeClose: vi.fn(),
+    refreshDetailExtensions: vi.fn(),
+    setCloseBlocked: vi.fn(),
+  } as unknown as ModulePageDrawerContext;
+  const wrapper = mount(PersonRolesDrawer, { props: { context }, attachTo: document.body });
+  cleanup.push(() => wrapper.unmount());
+  await flushPromises();
+  expect(wrapper.findComponent(UiSelect).exists()).toBe(false);
+  expect(wrapper.find('.validity').exists()).toBe(false);
+  await click(wrapper, '移除');
+  await click(wrapper, '撤销');
+  expect(operation.mock.lastCall?.[0]?.summary).toBeUndefined();
+  await click(wrapper, '移除');
+  await operation.mock.lastCall![0]!.actions.find((a) => a.key === 'save')!.run();
+  expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
+    changes: [{ roleId: 'sales', subjectId: 'user1', removeGrantId: 'grant1', grantVersion: 4 }],
+  });
 });

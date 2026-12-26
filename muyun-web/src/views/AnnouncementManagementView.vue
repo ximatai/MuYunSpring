@@ -2,8 +2,6 @@
 import {
   normalizeError,
   platformErrorCodes,
-  resolveBrowserTimeZone,
-  usePlatformTimeZoneContext,
   useLanguageContext,
   useModuleHttpClient,
   userFacingErrorMessage,
@@ -24,11 +22,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AnnouncementAudienceEditor from './announcement/AnnouncementAudienceEditor.vue';
 import {
   DateTimeText,
+  useZonedDateTimeField,
   RecordDetailDrawer,
   RecordFieldLabel,
   RecordQueryListSurface,
 } from '@muyun/platform-components';
-import { expiryCalendarValue, expiryInstant } from './announcement/announcementExpiry';
 import {
   createAnnouncementClient,
   type AnnouncementContent,
@@ -87,7 +85,16 @@ const withdrawalReason = ref('');
 let editorRequest: AbortController | undefined;
 let disposed = false;
 
-const invalidExpiry = ref('');
+const {
+  calendar: expiresAt,
+  zone,
+  invalidCalendar: invalidExpiry,
+} = useZonedDateTimeField(
+  () => draft.value?.expiresAt,
+  (instant) => {
+    if (draft.value) draft.value.expiresAt = instant;
+  },
+);
 const dirty = computed(
   () =>
     Boolean(invalidExpiry.value) || (draft.value != null && JSON.stringify(draft.value) !== cleanDraft.value),
@@ -112,24 +119,6 @@ useWorkspaceViewUnsavedState(
 const currentVersion = computed(() =>
   detail.value?.versions.find(({ id }) => id === detail.value?.item.currentVersionId),
 );
-const accountTimeZone = usePlatformTimeZoneContext();
-const zone = computed(() => accountTimeZone?.value || resolveBrowserTimeZone());
-const expiresAt = computed({
-  get: () =>
-    invalidExpiry.value ||
-    (draft.value?.expiresAt ? expiryCalendarValue(draft.value.expiresAt, zone.value) : ''),
-  set: (value: string) => {
-    if (!draft.value) return;
-    if (value && draft.value.expiresAt && expiryCalendarValue(draft.value.expiresAt, zone.value) === value) {
-      invalidExpiry.value = '';
-      return;
-    }
-    const instant = value ? expiryInstant(value, zone.value) : null;
-    invalidExpiry.value = instant === undefined ? value : '';
-    if (instant !== undefined) draft.value.expiresAt = instant;
-  },
-});
-
 function errorText(cause: unknown) {
   return userFacingErrorMessage(normalizeError(cause), language);
 }
@@ -540,6 +529,7 @@ function viewVersion(id: string) {
               <UiDatePicker
                 v-model:value="expiresAt"
                 mode="datetime"
+                :show-now="false"
                 precision="second"
                 :invalid="Boolean(invalidExpiry)"
                 :disabled="editorFieldsDisabled"
@@ -547,6 +537,7 @@ function viewVersion(id: string) {
             </label>
             <UiError
               v-if="invalidExpiry"
+              inline
               :message="t('invalid-expiry', '所选时间在当前时区不存在，请重新选择。')"
             />
             <AnnouncementAudienceEditor

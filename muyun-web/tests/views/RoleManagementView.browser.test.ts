@@ -1,9 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
   providePageLayout,
+  providePlatformTimeZoneContext,
   provideLanguageContext,
   createLanguageContext,
   provideModuleContextConfig,
@@ -30,6 +31,7 @@ async function mountPage(query = false, respond?: Parameters<typeof roleHttp>[0]
         provideModuleContextConfig({ http });
         provideLanguageContext(language);
         providePageLayout('workspace');
+        providePlatformTimeZoneContext(ref('Asia/Shanghai'));
         return () => (query ? h(PermissionQueryView, { userId: 'user1' }) : h(RoleManagementView));
       },
     }),
@@ -353,3 +355,54 @@ it.each([false, true])(
     }
   },
 );
+
+it('edits a job deadline on a phone, keeps the zone visible and sends one explicit UTC instant', async () => {
+  let body: unknown;
+  const { app, host, checkWidth } = await mountPage(false, (req) => {
+    if (req.path.endsWith('/employment-members') && req.method === 'POST') {
+      body = req.body;
+      return 1;
+    }
+  });
+  try {
+    await page.getByRole('tab', { name: '角色成员', exact: true }).click();
+    const edit = page.getByRole('button', { name: /设置「张三.*授权期限/ });
+    await expect.element(edit).toBeVisible();
+    await page.viewport(390, 790);
+    await userEvent.click(app.get('[data-role-id="sales"]').element);
+    await edit.click();
+    await page.getByText('指定截止时间', { exact: true }).click();
+    await expect.element(page.getByText(/截止时间 .*Asia\/Shanghai/)).toBeVisible();
+    const input = page.getByRole('textbox', { name: '截止时间', exact: true });
+    await input.click();
+    await expect.element(page.getByText('此刻', { exact: true })).not.toBeInTheDocument();
+    await input.fill('2099-07-01 14:30:00');
+    await userEvent.keyboard('{Enter}');
+    const apply = page.getByRole('button', { name: '应用到草稿' });
+    await expect.element(apply).toBeEnabled();
+    await apply.click();
+    await expect.element(page.getByText('待调整', { exact: true })).toBeVisible();
+    checkWidth('.members');
+    checkWidth('.members .list');
+    await page.getByRole('button', { name: '保存成员变更', exact: true }).click();
+    await expect.element(page.getByText(/长期有效 → 至 2099-07-01/)).toBeVisible();
+    await page.getByRole('button', { name: /^保\s*存$/ }).click();
+    await expect
+      .poll(() => body)
+      .toMatchObject({
+        changes: [
+          {
+            roleId: 'sales',
+            subjectId: 'pos1',
+            expectedUserId: 'user1',
+            updateGrantId: 'grant1',
+            grantVersion: 0,
+            expiresAt: '2099-07-01T06:30:00.000Z',
+          },
+        ],
+      });
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});

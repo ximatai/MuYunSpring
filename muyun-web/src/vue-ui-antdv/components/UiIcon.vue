@@ -23,6 +23,7 @@ import {
   BellOutlined,
   MailOutlined,
   NotificationOutlined,
+  ClockCircleOutlined,
   CheckOutlined,
   CloseOutlined,
   DeleteOutlined,
@@ -99,6 +100,7 @@ export type UiIconName =
   | 'reload'
   | 'right'
   | 'save'
+  | 'clock'
   | 'search'
   | 'skin'
   | 'settings'
@@ -160,6 +162,7 @@ const icons = {
   reload: ReloadOutlined,
   right: RightOutlined,
   save: SaveOutlined,
+  clock: ClockCircleOutlined,
   search: SearchOutlined,
   skin: SkinOutlined,
   settings: SettingOutlined,

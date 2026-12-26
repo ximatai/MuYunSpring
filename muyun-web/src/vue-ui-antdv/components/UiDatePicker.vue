@@ -20,12 +20,25 @@ const props = withDefaults(
     disabled?: boolean;
     invalid?: boolean;
     allowClear?: boolean;
+    /** Hide the browser's wall-time shortcut for an account time zone or future-only field. */
+    showNow?: boolean;
     autofocus?: boolean;
     required?: boolean;
     id?: string;
     ariaLabel?: string;
   }>(),
-  { mode: 'date', precision: 'second', disabled: false, invalid: false, allowClear: true },
+  {
+    mode: 'date',
+    precision: 'second',
+    disabled: false,
+    invalid: false,
+    allowClear: true,
+    showNow: true,
+    value: undefined,
+    placeholder: undefined,
+    id: undefined,
+    ariaLabel: undefined,
+  },
 );
 const emit = defineEmits<{
   'update:value': [value: string];
@@ -68,13 +81,14 @@ function keydown(event: KeyboardEvent) {
 </script>
 <template>
   <ADatePicker
+    :id="id"
     class="ui-date-picker"
     :class="$attrs.class"
     :style="$attrs.style"
-    :id="id"
     :value="parsed"
     :input-render="renderInput"
     :format="displayFormat"
+    :show-now="showNow"
     :show-time="mode === 'datetime' ? { format: precision === 'second' ? 'HH:mm:ss' : 'HH:mm' } : false"
     :locale="locale"
     popup-class-name="ui-date-picker-popup"

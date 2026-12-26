@@ -19,6 +19,7 @@ export { default as CrudRecordListExplorer } from './CrudRecordListExplorer.vue'
 export { default as DrawerOperationBar } from './DrawerOperationBar.vue';
 export { default as DrawerTitleActions } from './DrawerTitleActions.vue';
 export type { DrawerTitleAction } from './drawerTitleActions';
+export { useZonedDateTimeField } from './useZonedDateTimeField';
 export { default as DateTimeText } from './DateTimeText.vue';
 export { default as DurationSecondsInput } from './DurationSecondsInput.vue';
 export type { DurationSecondsInputProps } from './durationSeconds';

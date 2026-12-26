@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { RolePermissionExplanation, RolePermissionOverview } from '@muyun/web-contracts';
 import { useLanguageContext } from '@muyun/web-core';
 import RoleSourceLink from './RoleSourceLink.vue';
+import RoleGrantValidity from './RoleGrantValidity.vue';
 import { membershipLabels } from './roleMembership';
 import { rolePresentation } from './rolePresentation';
 const props = defineProps<{
@@ -14,6 +15,30 @@ const props = defineProps<{
 const language = useLanguageContext();
 const t = language.t;
 const { job } = membershipLabels(language);
+const sources = computed(
+  () =>
+    new Map(
+      props.result.roles.filter((row) => row.grantId && row.expiresAt).map((row) => [row.grantId!, row]),
+    ),
+);
+// Some actions only check eligibility. When they have no data rules, attach the period to the action source.
+function periods(roleId: string) {
+  const grants = props.result.roles.filter((row) => row.roleId === roleId);
+  if (
+    !grants.some(
+      (row) =>
+        row.expiresAt &&
+        !props.result.scopes.some(
+          (item) =>
+            item.grantId === row.grantId &&
+            item.roleId === roleId &&
+            item.actionCode === props.result.actionCode,
+        ),
+    )
+  )
+    return [];
+  return grants;
+}
 const { scopeTitle, actionTitle } = rolePresentation(language);
 const actionReasons = computed<Record<string, string>>(() => ({
   SYSTEM_USER: t('platform.role.decision.system', '平台管理员身份允许执行'),
@@ -119,6 +144,15 @@ function actionName(code: string) {
               :tenant-id="tenantId"
               :title="roleTitle(id)"
             />
+            <template v-for="(grant, index) in periods(id)" :key="grant.grantId ?? index">
+              <small
+                v-if="grant.sourceType === 'employment' && overview.positions[grant.sourceId]"
+                class="period"
+              >
+                {{ job(overview.positions[grant.sourceId]!) }}
+              </small>
+              <RoleGrantValidity class="period" :terms="grant" show-permanent />
+            </template>
           </template>
         </template>
       </div>
@@ -162,6 +196,11 @@ function actionName(code: string) {
               "
             />
           </span>
+          <RoleGrantValidity
+            v-if="s.grantId && sources.has(s.grantId)"
+            class="period"
+            :terms="sources.get(s.grantId)"
+          />
           <div v-if="s.sourceId && overview.positions[s.sourceId]">
             {{ job(overview.positions[s.sourceId]!) }}
           </div>
@@ -197,6 +236,9 @@ section {
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.period {
+  margin-inline-start: 8px;
 }
 .diagnosis {
   display: grid;

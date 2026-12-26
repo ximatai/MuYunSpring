@@ -3,17 +3,14 @@ import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, shallowRef,
 import { useLanguageContext } from '@muyun/web-core';
 import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
 import { confirmAction, UiButton, UiInput, UiEmpty, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
-import type {
-  Role,
-  RolePermissionWorkspace,
-  RoleAssignment,
-  RoleMemberSubject,
-  RoleAssignmentChange,
-} from '@muyun/web-contracts';
+import type { Role, RolePermissionWorkspace, RoleAssignment, RoleMemberSubject } from '@muyun/web-contracts';
 import type { createRoleGrantClient } from './roleGrantClient';
 import { rolePresentation } from './rolePresentation';
 import { useMembershipNavigation } from './roleMembersWorkspaceView';
-import { direct, membershipLabels, removal, verificationAction } from './roleMembership';
+import RoleGrantEditor from './RoleGrantEditor.vue';
+import RoleGrantValidity from './RoleGrantValidity.vue';
+import { useRoleGrantDraft } from './useRoleGrantDraft';
+import { direct, membershipLabels, removal, selectedAssignment, verificationAction } from './roleMembership';
 import { usePermissionInspection } from './permissionQueryWorkspaceView';
 import RoleTenantPicker from './RoleTenantPicker.vue';
 import RoleMemberPicker from './RoleMemberPicker.vue';
@@ -29,7 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>();
 const language = useLanguageContext();
 const t = language.t;
-const { job, person, source, assignmentCounts, assignmentImpact } = membershipLabels(language);
+const { job, person, source, assignmentCounts } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
 const { personPage } = useMembershipNavigation();
 const { actionTitle } = rolePresentation(language);
@@ -67,7 +64,26 @@ const additions = computed<RoleAssignment[]>(() =>
 const assigned = computed(
   () => new Set([...items.value.filter(direct), ...additions.value].map((item) => item.subject.id)),
 );
-const dirty = computed(() => !!(pending.value.length || removed.value.size));
+const grants = useRoleGrantDraft(
+  () => items.value,
+  () => type.value,
+);
+const { editing } = grants;
+const submission = computed(() =>
+  [...additions.value, ...items.value.filter(direct)].flatMap((row) => {
+    const change = removed.value.has(row.grantId)
+      ? removal(row)
+      : selectedAssignment(row.roleId, row.subject.id, row, grants.draft(row.roleId, row.subject.id));
+    if (!change) return [];
+    if (type.value === 'employment' && row.subject.userId) change.expectedUserId = row.subject.userId;
+    return [{ row, change }];
+  }),
+);
+const updated = computed(() => submission.value.filter((item) => item.change.updateGrantId).length);
+const dirty = computed(() => submission.value.length > 0);
+function subjectName(row: RoleAssignment) {
+  return [person(row.subject), row.type === 'employment' ? job(row.subject) : ''].filter(Boolean).join(' · ');
+}
 const busy = computed(() => loading.value || saving.value);
 const filters = computed(() => [
   { label: t('platform.role.all-members', '所有来源'), value: 'all' },
@@ -92,7 +108,7 @@ const retained = computed(() => {
   if (!removed.value.size) return sources;
   for (const { subject, rows } of groups.value) {
     if (!rows.some((r) => removed.value.has(r.grantId))) continue;
-    const remaining = rows.filter((r) => !removed.value.has(r.grantId));
+    const remaining = rows.filter((r) => !removed.value.has(r.grantId) && !grants.expired(r));
     if (remaining.length)
       sources.set(
         subject.id,
@@ -139,10 +155,12 @@ const count = computed(() => {
     : t('platform.role.job-count', '{count} 个任职 · {grants} 条分配', totals);
 });
 function reset() {
+  grants.reset();
   pending.value = [];
   removed.value.clear();
 }
 function remove(row: RoleAssignment) {
+  grants.forget(row.roleId, row.subject.id);
   if (!row.grantId) pending.value = pending.value.filter((s) => s.id !== row.subject.id);
   else if (removed.value.has(row.grantId)) removed.value.delete(row.grantId);
   else removed.value.add(row.grantId);
@@ -176,41 +194,29 @@ async function save() {
   const request = revision;
   const version = props.role.version;
   const accounts = new Map<string, string>();
-  const subjects = [
-    ...pending.value,
-    ...items.value.filter((r) => removed.value.has(r.grantId)).map((r) => r.subject),
-  ];
-  const expectedUsers = new Map<string, string>();
-  for (const subject of subjects) {
-    if (subject.userId) {
-      accounts.set(subject.userId, person(subject));
-      if (type.value === 'employment') expectedUsers.set(subject.id, subject.userId);
-    }
+  const edits = submission.value;
+  for (const {
+    row: { subject },
+  } of edits) {
+    if (subject.userId) accounts.set(subject.userId, person(subject));
   }
-  const changes: RoleAssignmentChange[] = [
-    ...pending.value.map((s) => ({ roleId: props.role.id, subjectId: s.id })),
-    ...items.value.filter((r) => removed.value.has(r.grantId)).map(removal),
-  ];
-  for (const change of changes) {
-    const userId = expectedUsers.get(change.subjectId);
-    if (userId) change.expectedUserId = userId;
-  }
+  const changes = edits.map((entry) => entry.change);
+  if (!grants.validate(changes)) return;
+  const review = grants.review(changes, props.role.title ?? '');
   if (
     !(await confirmAction(
       {
         title: t('platform.role.save-members', '保存成员变更'),
-        content: assignmentImpact(changes),
+        content: review.content,
         details: {
-          title: props.role.title ?? '',
-          expanded: changes.length <= 3,
-          lines: [...additions.value, ...items.value.filter((r) => removed.value.has(r.grantId))].map((r) =>
+          title: review.title,
+          expanded: review.expanded,
+          lines: edits.map(({ row, change }) =>
             [
-              r.grantId
-                ? t('platform.role.remove-assignment', '移除')
-                : t('platform.role.add-assignment', '添加'),
-              person(r.subject),
-              type.value === 'employment' ? job(r.subject) : '',
-              r.grantId ? retained.value.get(r.subject.id) : '',
+              grants.verb(change),
+              subjectName(row),
+              grants.details(change),
+              change.removeGrantId ? retained.value.get(row.subject.id) : '',
             ]
               .filter(Boolean)
               .join(' · '),
@@ -222,7 +228,15 @@ async function save() {
     ))
   )
     return;
-  if (request !== revision || props.readonly || busy.value || version !== props.role.version) return;
+  if (
+    request !== revision ||
+    props.readonly ||
+    busy.value ||
+    version !== props.role.version ||
+    edits !== submission.value ||
+    !grants.validate(changes)
+  )
+    return;
   saving.value = true;
   try {
     const receipt = await props.client.saveMembers(
@@ -370,8 +384,19 @@ onBeforeUnmount(() => {
                   ? t('platform.role.pending-add', '待添加')
                   : removed.has(row.grantId)
                     ? t('platform.role.pending-remove', '待移除')
-                    : source(row)
+                    : direct(row) && grants.draft(row.roleId, row.subject.id)
+                      ? t('platform.role.pending-update', '待调整')
+                      : source(row)
               }}</span>
+              <RoleGrantValidity
+                v-if="direct(row) && !removed.has(row.grantId) && !readonly && subject.active"
+                :terms="grants.period(row.roleId, subject.id)"
+                :changed="!!grants.draft(row.roleId, subject.id)"
+                :editable="subjectName(row)"
+                :disabled="busy"
+                @edit="grants.edit(row.roleId, subject.id, [role.title, subjectName(row)].join(' · '))"
+              />
+              <RoleGrantValidity v-else :terms="row" :expired="grants.expired(row)" />
               <UiButton
                 v-if="direct(row) && !readonly"
                 type="text"
@@ -412,7 +437,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <footer v-if="!failed && !loading">
-        <span>{{ dirty ? assignmentCounts(pending.length, removed.size) : count }}</span>
+        <span>{{ dirty ? assignmentCounts(pending.length, removed.size, updated) : count }}</span>
         <UiButton v-if="!readonly" :disabled="!dirty || busy" @click="reset">
           {{ t('platform.role.reset', '撤销修改') }}
         </UiButton>
@@ -424,6 +449,7 @@ onBeforeUnmount(() => {
     <div v-else-if="shared" class="empty">
       <UiEmpty :description="t('platform.role.choose-target', '请选择要管理成员的租户。')" />
     </div>
+    <RoleGrantEditor v-if="editing" :edit="editing" @apply="grants.apply" @cancel="editing = undefined" />
     <RoleMemberPicker
       v-if="picking"
       :client="client"
@@ -525,7 +551,7 @@ footer {
   padding-inline-start: 12px;
   border-inline-start: 1px solid var(--muyun-border);
 }
-.sources small {
+.sources > small {
   flex-basis: 100%;
 }
 .sources,

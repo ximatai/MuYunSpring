@@ -2,6 +2,7 @@ import type {
   RoleAssignment,
   RoleAssignmentChange,
   RoleAssignmentType,
+  RoleGrantTerms,
   RoleMemberSubject,
   RoleOrigin,
   RolePermissionWorkspace,
@@ -19,12 +20,31 @@ export function removal(row: RoleAssignment): RoleAssignmentChange {
     grantVersion: row.grantVersion,
   };
 }
+export function selectedAssignment(
+  roleId: string,
+  subjectId: string,
+  row?: RoleAssignment,
+  terms?: RoleGrantTerms,
+): RoleAssignmentChange | undefined {
+  const change: RoleAssignmentChange = { roleId, subjectId };
+  if (row?.grantId) {
+    if (!terms || !direct(row) || !row.subject.active) return;
+    change.updateGrantId = row.grantId;
+    change.grantVersion = row.grantVersion;
+    if (!terms.expiresAt) change.permanent = true;
+  }
+  if (terms?.expiresAt) change.expiresAt = terms.expiresAt;
+  if (terms?.reason) change.reason = terms.reason;
+  return change;
+}
+
 export function changesForPerson(
   rows: RoleAssignment[],
   type: RoleAssignmentType,
   chosen: Map<string, string[]>,
   editableIds: Set<string>,
   expectedUserId?: string,
+  termsFor?: (roleId: string, subjectId: string) => RoleGrantTerms | undefined,
 ) {
   const changes: RoleAssignmentChange[] = [];
   for (const [subjectId, ids] of chosen) {
@@ -33,9 +53,12 @@ export function changesForPerson(
         row.subject.id === subjectId && row.type === type && direct(row) && editableIds.has(row.roleId),
     );
     for (const row of current) if (!ids.includes(row.roleId)) changes.push(removal(row));
-    for (const roleId of new Set(ids))
-      if (editableIds.has(roleId) && !current.some((row) => row.roleId === roleId))
-        changes.push({ subjectId, roleId });
+    for (const roleId of new Set(ids)) {
+      if (!editableIds.has(roleId)) continue;
+      const row = current.find((entry) => entry.roleId === roleId);
+      const change = selectedAssignment(roleId, subjectId, row, termsFor?.(roleId, subjectId));
+      if (change) changes.push(change);
+    }
   }
   if (type === 'employment' && expectedUserId)
     for (const change of changes) change.expectedUserId = expectedUserId;
@@ -93,14 +116,19 @@ export function membershipLabels(language: LanguageContext) {
     if (!parts.length) parts.push(t('platform.role.direct', '直接分配'));
     return parts.join(' · ');
   }
-  function assignmentCounts(added: number, removed: number) {
+  function assignmentCounts(added: number, removed: number, updated = 0): string {
+    if (updated) {
+      const summary = t('platform.role.updated-assignments', '调整 {count} 条', { count: updated });
+      return added || removed ? [assignmentCounts(added, removed), summary].join(' · ') : summary;
+    }
     if (!removed) return t('platform.role.only-additions', '新增 {count} 条', { count: added });
     if (!added) return t('platform.role.only-removals', '移除 {count} 条', { count: removed });
     return t('platform.role.members-draft', '新增 {added} · 移除 {removed}', { added, removed });
   }
   function assignmentImpact(changes: RoleAssignmentChange[]) {
     const removed = changes.filter((change) => change.removeGrantId).length;
-    const counts = assignmentCounts(changes.length - removed, removed);
+    const updated = changes.filter((change) => change.updateGrantId).length;
+    const counts = assignmentCounts(changes.length - removed - updated, removed, updated);
     return removed
       ? t('platform.role.removal-impact', '{counts}。其他来源仍可能提供相同权限。', { counts })
       : counts;

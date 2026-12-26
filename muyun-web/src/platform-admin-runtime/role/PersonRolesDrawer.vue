@@ -15,6 +15,9 @@ import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { UiButton, UiEmpty, UiSelect, UiSpin, confirmAction } from '@muyun/vue-ui-antdv';
 import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
 import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
+import RoleGrantEditor from '../../views/RoleGrantEditor.vue';
+import RoleGrantValidity from '../../views/RoleGrantValidity.vue';
+import { useRoleGrantDraft } from '../../views/useRoleGrantDraft';
 import RoleSourceLink from '../../views/RoleSourceLink.vue';
 import { usePermissionInspection } from '../../views/permissionQueryWorkspaceView';
 import { createRoleGrantClient } from '../../views/roleGrantClient';
@@ -23,7 +26,7 @@ import { changesForPerson, direct, membershipLabels } from '../../views/roleMemb
 const props = defineProps<{ context: ModulePageDrawerContext }>();
 const language = useLanguageContext();
 const t = language.t;
-const { job, person, source, roleNames, assignmentImpact } = membershipLabels(language);
+const { job, person, source, roleNames } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
 const module = props.context.module;
 const client = createRoleGrantClient(module.http);
@@ -54,6 +57,11 @@ const choices = computed(() =>
   })),
 );
 const editableIds = computed(() => new Set(choices.value.map((c) => c.value)));
+const grants = useRoleGrantDraft(
+  () => value.value?.assignments ?? [],
+  () => type,
+);
+const { editing } = grants;
 const changes = computed(() =>
   changesForPerson(
     value.value?.assignments ?? [],
@@ -61,6 +69,7 @@ const changes = computed(() =>
     chosen.value,
     editableIds.value,
     value.value?.userId,
+    grants.draft,
   ),
 );
 const dirty = computed(() => changes.value.length > 0);
@@ -72,6 +81,7 @@ const assignedElsewhere = computed(() =>
 const busy = computed(() => loading.value || saving.value);
 let active = true;
 function reset() {
+  grants.reset();
   const selections = new Map<string, string[]>();
   if (value.value)
     for (const item of value.value.subjects) {
@@ -108,28 +118,45 @@ async function load() {
     loading.value = false;
   }
 }
+function inactiveAssignments(subjectId: string) {
+  return (value.value?.assignments ?? []).filter(
+    (row) =>
+      row.subject.id === subjectId && row.type === type && direct(row) && editableIds.value.has(row.roleId),
+  );
+}
+function toggleRemoval(subjectId: string, roleId: string) {
+  const activeIds = chosen.value.get(subjectId) ?? [];
+  update(
+    subjectId,
+    activeIds.includes(roleId) ? activeIds.filter((id) => id !== roleId) : [...activeIds, roleId],
+  );
+}
 function update(id: string, items: unknown) {
-  chosen.value.set(id, Array.isArray(items) ? items.map(String) : []);
+  const selected = Array.isArray(items) ? items.map(String) : [];
+  for (const key of chosen.value.get(id) ?? []) if (!selected.includes(key)) grants.forget(key, id);
+  chosen.value.set(id, selected);
 }
 async function save() {
   if (!value.value || busy.value || !dirty.value || module.can('manageRoles', personId) !== true) return;
+  const submitted = changes.value;
+  if (!grants.validate(submitted)) return;
+  const review = grants.review(submitted, t('platform.role.assignment-review', '分配明细'));
   if (
     !(await confirmAction(
       {
         title: t('platform.role.save-person', '保存角色分配'),
-        content: assignmentImpact(changes.value),
+        content: review.content,
         details: {
-          title: t('platform.role.assignment-review', '分配明细'),
-          expanded: changes.value.length <= 3,
-          lines: changes.value.map((row) => {
+          title: review.title,
+          expanded: review.expanded,
+          lines: submitted.map((row) => {
             const target = value.value!.subjects.find((s) => s.id === row.subjectId)!;
             return [
-              row.removeGrantId
-                ? t('platform.role.remove-assignment', '移除')
-                : t('platform.role.add-assignment', '添加'),
+              grants.verb(row),
               person(target),
               type === 'employment' ? job(target) : '',
               choices.value.find((o) => o.value === row.roleId)?.label,
+              grants.details(row),
             ]
               .filter(Boolean)
               .join(' · ');
@@ -141,11 +168,13 @@ async function save() {
     ))
   )
     return;
+  if (!active || submitted !== changes.value || busy.value || module.can('manageRoles', personId) !== true)
+    return;
+  if (!grants.validate(submitted)) return;
   saving.value = true;
   props.context.setCloseBlocked(true);
   try {
     const { userId, tenantId } = value.value;
-    const submitted = changes.value;
     const receipt = await client.savePersonRoles(personId, type, submitted);
     await handlePlatformActionSuccess(receipt, {
       language,
@@ -248,13 +277,14 @@ onBeforeUnmount(() => {
       <strong>{{ type === 'account' ? person(s) : job(s) }}</strong>
       <small v-if="!s.active">{{ t('platform.role.inactive-member', '该账号或任职已不可用') }}</small>
       <UiSelect
+        v-if="s.active"
         class="role-select"
         mode="multiple"
         show-search
         :options="choices"
         :value="chosen.get(s.id)"
         :aria-label="type === 'account' ? person(s) : job(s)"
-        :disabled="busy || !s.active"
+        :disabled="busy"
         :placeholder="t('platform.role.choose-roles', '选择角色')"
         @update:value="update(s.id, $event)"
       >
@@ -267,8 +297,37 @@ onBeforeUnmount(() => {
             :origin="value.roleOrigins?.[String(id)]"
             :title="String(label)"
           />
+          <RoleGrantValidity
+            :terms="grants.period(String(id), s.id)"
+            :changed="!!grants.draft(String(id), s.id)"
+            :editable="disabled ? undefined : String(label)"
+            @edit="
+              grants.edit(String(id), s.id, [label, type === 'account' ? person(s) : job(s)].join(' · '))
+            "
+          />
         </template>
       </UiSelect>
+      <template v-else>
+        <div v-for="row in inactiveAssignments(s.id)" :key="row.grantId" class="origin">
+          <span :class="{ removing: !chosen.get(s.id)?.includes(row.roleId) }">
+            {{ displayName(row.roleId, row.roleTitle, row.roleKind) }}
+          </span>
+          <RoleGrantValidity :terms="row" :expired="grants.expired(row)" />
+          <UiButton
+            type="text"
+            size="small"
+            :disabled="busy"
+            :danger="chosen.get(s.id)?.includes(row.roleId)"
+            @click="toggleRemoval(s.id, row.roleId)"
+          >
+            {{
+              chosen.get(s.id)?.includes(row.roleId)
+                ? t('platform.role.detach', '移除')
+                : t('platform.role.undo', '撤销')
+            }}
+          </UiButton>
+        </div>
+      </template>
     </div>
     <section v-if="assignedElsewhere.length">
       <h3>{{ t('platform.role.other-sources', '其他来源（只读）') }}</h3>
@@ -284,9 +343,11 @@ onBeforeUnmount(() => {
           :title="displayName(row.roleId, row.roleTitle, row.roleKind)"
         />
         <span>{{ source(row, names) }}</span>
+        <RoleGrantValidity :terms="row" :expired="grants.expired(row)" />
         <small>{{ row.type === 'account' ? person(row.subject) : job(row.subject) }}</small>
       </div>
     </section>
+    <RoleGrantEditor v-if="editing" :edit="editing" @apply="grants.apply" @cancel="editing = undefined" />
   </div>
 </template>
 <style scoped>
@@ -330,7 +391,10 @@ section {
   padding: 12px 0;
   border-top: 1px solid var(--muyun-border);
 }
-.origin small {
+.origin .removing {
+  text-decoration: line-through;
+}
+.origin > small:last-child {
   flex-basis: 100%;
 }
 </style>

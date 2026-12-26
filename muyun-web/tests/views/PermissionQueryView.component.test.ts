@@ -681,3 +681,145 @@ it('never uses an unlisted action from a URL to request a diagnosis', async () =
     '/iam.permission_query/overview/user1',
   ]);
 });
+
+it('rechecks the same record once at expiration and removes stale passing evidence', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const until = Date.now() + 10000;
+    const source = {
+      ...overview().sources[0]!,
+      grantId: 'holiday',
+      expiresAt: new Date(until).toISOString(),
+    };
+    const { wrapper, requests } = await setup(
+      false,
+      { userId: 'user1', tenantId: 'tenant1', moduleAlias: 'sales.m0', actionCode: 'view' },
+      (req) => {
+        const expired = Date.now() >= until;
+        if (req.path.endsWith('/overview/user1')) return { ...overview(), sources: expired ? [] : [source] };
+        if (req.path.endsWith('/explain')) {
+          const result = explanation(req.body as Parameters<typeof explanation>[0]);
+          return expired
+            ? {
+                ...result,
+                roles: [],
+                actionRoleIds: [],
+                scopes: [],
+                recordResult: 'ACTION_DENIED',
+                decision: 'ACTION_DENIED',
+                actionAllowed: false,
+              }
+            : {
+                ...result,
+                roles: [source],
+                scopes: result.scopes.map((scope) => ({ ...scope, grantId: 'holiday' })),
+              };
+        }
+      },
+    );
+    expect(wrapper.get('.evidence').text()).toContain('至 ');
+    wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+    await flushPromises();
+    wrapper.getComponent(UiInput).vm.$emit('update:value', 'only-record');
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find((item) => item.text() === '诊断')!
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('命中记录');
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(requests.filter((r) => r.path.endsWith('/explain'))).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await flushPromises();
+    expect(requests.filter((r) => r.path.endsWith('/overview/user1'))).toHaveLength(2);
+    expect(requests.filter((r) => r.path.endsWith('/explain'))).toHaveLength(3);
+    expect(requests.at(-1)?.body).toEqual({
+      userId: 'user1',
+      moduleAlias: 'sales.m0',
+      actionCode: 'view',
+      recordId: 'only-record',
+    });
+    expect(wrapper.text()).toContain('未获得「查看」权限');
+    expect(wrapper.text()).not.toContain('命中记录');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('immediately rechecks a response that arrived across a deadline and rate limits a fast browser clock', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const until = Date.now() + 1000;
+    const data = overview();
+    data.sources[0] = { ...data.sources[0]!, grantId: 'stale', expiresAt: new Date(until).toISOString() };
+    let reads = 0;
+    const { wrapper } = await setup(false, { userId: 'user1' }, (req) => {
+      if (!req.path.endsWith('/overview/user1')) return;
+      if (++reads === 1) vi.setSystemTime(until + 1);
+      return reads < 3 ? data : { ...data, sources: [] };
+    });
+    await vi.advanceTimersByTimeAsync(2);
+    await flushPromises();
+    expect(reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(10000);
+    await flushPromises();
+    expect(reads).toBe(3);
+    expect(wrapper.find('.source').exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(reads).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows separate temporary and permanent sources when a role grants an action without data rules', async () => {
+  const { wrapper } = await setup(
+    false,
+    { userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' },
+    (req) => {
+      if (!req.path.endsWith('/explain')) return;
+      const data = explanation(req.body as Parameters<typeof explanation>[0]);
+      return {
+        ...data,
+        scopes: [],
+        roles: [
+          { ...data.roles[0], grantId: 'permanent' },
+          { ...data.roles[0], grantId: 'temporary', expiresAt: '2099-03-03T00:00:00Z' },
+        ],
+      };
+    },
+  );
+  expect(wrapper.text()).toContain('长期有效');
+  expect(wrapper.text()).toContain('至 2099');
+});
+
+it('never shares the expired-response cooldown between accounts in the same tab', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const counts = new Map<string, number>();
+    const { props } = await setup(false, { userId: 'user1' }, (req) => {
+      if (!req.path.includes('/overview/')) return;
+      const id = req.path.split('/').at(-1)!;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+      const data = overview();
+      return {
+        ...data,
+        userId: id,
+        sources: [{ ...data.sources[0], grantId: id, expiresAt: '2001-01-01T00:00:00Z' }],
+      };
+    });
+    await vi.advanceTimersByTimeAsync(2);
+    await flushPromises();
+    expect(counts.get('user1')).toBe(2);
+    props.value = { userId: 'user2' };
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(2);
+    await flushPromises();
+    expect(counts.get('user2')).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

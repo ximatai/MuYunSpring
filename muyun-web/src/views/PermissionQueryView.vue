@@ -26,6 +26,8 @@ import RoleTenantPicker from './RoleTenantPicker.vue';
 
 import type { InspectionTarget } from './permissionQueryWorkspaceView';
 import RoleSourceLink from './RoleSourceLink.vue';
+import RoleGrantValidity from './RoleGrantValidity.vue';
+import { watchGrantDeadlines } from './useRoleGrantDraft';
 const props = defineProps<Partial<InspectionTarget>>();
 const user = useCurrentUserContext();
 const authentication = useAuthenticationScope();
@@ -183,22 +185,34 @@ function recordKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.isComposing) void inspect();
 }
 watch([moduleAlias, actionCode, recordId, recordMode, invalidRecordLink], clearResult, { flush: 'sync' });
-async function chooseAccount(value: unknown, verify = false) {
+async function chooseAccount(value: unknown, verify = false, refresh = false) {
+  const replay = refresh && mode.value === 'diagnose' && !!(result.value || inspecting.value);
   const userId = String(value ?? '');
   const request = ++accountRevision;
   selected.value = userId;
-  snapshot.value = undefined;
+  if (!refresh) snapshot.value = undefined;
   overviewError.value = false;
   clearResult();
-  chooseModule('');
-  mode.value = 'overview';
+  const inspection = inspectionRevision;
+  if (!refresh) {
+    chooseModule('');
+    mode.value = 'overview';
+  }
   loading.value = !!userId;
   if (!userId) return;
   try {
     const account = await client.overview(userId);
-    if (accountRevision !== request || userId !== account.userId) return;
+    if (accountRevision !== request) return;
+    if (userId !== account.userId) {
+      snapshot.value = undefined;
+      return;
+    }
     snapshot.value = account;
-    if (verify && props.moduleAlias && props.actionCode) {
+    if (refresh && moduleAlias.value) {
+      if (!account.modules.some((m) => m.moduleAlias === moduleAlias.value)) chooseModule('');
+      else if (!actions.value.some((a) => a.value === actionCode.value)) actionCode.value = '';
+      else if (replay && inspection === inspectionRevision) void inspect();
+    } else if (verify && props.moduleAlias && props.actionCode) {
       // URL state may only select an action in this account's authorized catalogue.
       const action = account.actions.find(
         (item) => item.moduleAlias === props.moduleAlias && item.actionCode === props.actionCode,
@@ -207,6 +221,7 @@ async function chooseAccount(value: unknown, verify = false) {
     }
   } catch (cause) {
     if (accountRevision !== request) return;
+    snapshot.value = undefined;
     overviewError.value = true;
     report(cause);
   } finally {
@@ -254,6 +269,13 @@ async function inspect() {
 }
 // A cached person tab belongs to its original account. A menu lookup belongs to the user's selection.
 const visible = ref(true);
+watchGrantDeadlines(
+  () => [...(snapshot.value?.sources ?? []), ...(result.value?.roles ?? [])],
+  () => {
+    if (visible.value && selected.value && canBrowse.value && !loading.value)
+      void chooseAccount(selected.value, false, true);
+  },
+);
 onDeactivated(() => {
   visible.value = false;
 });
@@ -329,12 +351,14 @@ onBeforeUnmount(() => {
       <UiButton
         :disabled="loading || inspecting || !canBrowse"
         icon-name="reload"
-        @click="selected ? chooseAccount(selected) : accountReload++"
+        @click="selected ? chooseAccount(selected, false, true) : accountReload++"
       >
         {{ t('platform.role.refresh', '刷新') }}
       </UiButton>
     </header>
-    <div v-if="loading" class="center"><UiSpin :tip="t('platform.role.checking', '正在查询权限')" /></div>
+    <div v-if="loading && !overview" class="center">
+      <UiSpin :tip="t('platform.role.checking', '正在查询权限')" />
+    </div>
     <div v-else-if="!overview" class="center">
       <UiEmpty
         :description="
@@ -387,6 +411,7 @@ onBeforeUnmount(() => {
                   ? t('platform.role.by-job', '按任职分配')
                   : t('platform.role.by-account', '按账号分配')
               }}</small>
+              <RoleGrantValidity v-if="source.expiresAt" :terms="source" />
               <small v-if="source.sourceType === 'employment' && overview.positions[source.sourceId]">
                 {{ job(overview.positions[source.sourceId]!) }}
               </small>
