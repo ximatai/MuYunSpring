@@ -413,7 +413,8 @@ public class RoleWebController extends WebSupport<RoleService> implements
             WebPageRequest page = normalized.pageOrDefault();
             PageResult<EmployeeEmploymentReadService.EmployeeEmploymentView> result = employeeEmploymentReadService.page(
                     new EmployeeEmploymentReadService.Query(null, normalized.organizationId(), normalized.departmentId(),
-                            normalized.enabledOnly(), PageRequest.of(page.pageNum(), page.pageSize())));
+                            normalized.enabledOnly(), PageRequest.of(page.pageNum(), page.pageSize())),
+                    service().memberScope().positions(Criteria.of(), "id"));
             return new WebPageResponse<>(result.getRecords(),
                     result.getTotal(), result.getPageNum(), result.getPageSize(), result.getPages(),
                     result.isTotalKnown(), null);

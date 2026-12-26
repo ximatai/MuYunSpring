@@ -32,7 +32,11 @@ public class EmployeeEmploymentReadService {
     }
 
     public PageResult<EmployeeEmploymentView> page(Query query) {
-        return page(query, Map.of());
+        return page(query, Criteria.of());
+    }
+
+    public PageResult<EmployeeEmploymentView> page(Query query, Criteria authorizedPositions) {
+        return page(query, Map.of(), Criteria.copyOf(authorizedPositions));
     }
 
     /** Reads employment rows while retaining the already-authorized employee root projection. */
@@ -46,12 +50,11 @@ public class EmployeeEmploymentReadService {
             throw new IllegalArgumentException("employee query does not match the retained root");
         }
         return page(new Query(employee.getId(), normalized.organizationId(), normalized.departmentId(),
-                normalized.enabledOnly(), normalized.pageRequest()), Map.of(employee.getId(), employee));
+                normalized.enabledOnly(), normalized.pageRequest()), Map.of(employee.getId(), employee), Criteria.of());
     }
 
-    private PageResult<EmployeeEmploymentView> page(Query query, Map<String, Employee> employeeOverrides) {
+    private PageResult<EmployeeEmploymentView> page(Query query, Map<String, Employee> employeeOverrides, Criteria criteria) {
         Query normalized = query == null ? Query.defaults() : query;
-        Criteria criteria = Criteria.of();
         if (!Boolean.FALSE.equals(normalized.enabledOnly())) criteria.eq("enabled", Boolean.TRUE);
         if (normalized.employeeId() != null && !normalized.employeeId().isBlank()) criteria.eq("employeeId", normalized.employeeId().trim());
         if (normalized.organizationId() != null && !normalized.organizationId().isBlank()) criteria.eq("organizationId", normalized.organizationId().trim());

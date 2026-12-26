@@ -83,7 +83,8 @@ public class RoleMemberDirectory {
 
     /** Page people, never positions. A page boundary must not hide a second eligible position. */
     public PageResult<Person> people(String keyword, PageRequest page) {
-        Criteria criteria = Criteria.of().eq("enabled", true);
+        var scope = RoleMemberScope.current(organizations);
+        Criteria criteria = scope.people(Criteria.of().eq("enabled", true));
         if (keyword != null && !keyword.isBlank()) {
             String search = QueryLikePattern.containsLiteral(keyword.trim());
             criteria.andGroup(Criteria.of().orGroup(Criteria.of().like("title", search).getRoot())
@@ -92,7 +93,8 @@ public class RoleMemberDirectory {
         var people = employees.pageQuery(criteria, page, Sort.asc("title"), Sort.asc("id"));
         var byId = byId(people.getRecords());
         if (byId.isEmpty()) return PageResult.of(List.of(), people.getTotal(), page);
-        var active = positions.list(Criteria.of().in("employeeId", List.copyOf(byId.keySet())).eq("enabled", true)).stream()
+        var active = positions.list(scope.people(Criteria.of().in("employeeId", List.copyOf(byId.keySet()))
+                        .eq("enabled", true))).stream()
                 .filter(EmployeePosition::activeForAuthorization).toList();
         var choices = employmentSubjects(active, byId).values().stream().collect(Collectors.groupingBy(Subject::employeeId));
         return PageResult.of(people.getRecords().stream().map(employee -> new Person(employee.getId(), employee.getTitle(),

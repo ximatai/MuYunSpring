@@ -10,6 +10,7 @@ import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.ActionAuthorizationResult;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaResult;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.organization.Organization;
@@ -60,6 +61,8 @@ class RoleScopeSelectionFacadeTest {
     @Test
     void targetedSelectionMustBeResolvedForTheCurrentAdministrator() {
         var user = CurrentUser.tenantUser("admin", "Admin", "tenant-a");
+        when(organizationService.readScopeByPolicy(any(), any(), any()))
+                .thenReturn(DataScopeCriteriaResult.unrestricted(Criteria.of()));
         var organization = new Organization();
         organization.setTenantId("tenant-a");
         organization.setTitle("Sales");

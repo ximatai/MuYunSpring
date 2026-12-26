@@ -163,9 +163,14 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             if (scopes.isEmpty()) {
                 return DataScopeCriteriaResult.restricted(combine(base, denied()));
             }
-            return combineGrantedScopes(base, user, scopes, grants.stream()
+            boolean managesRoles = RoleService.ROLE_SCOPE.equals(fieldMapping)
+                    && RoleAdministrationPolicy.managesRoles(moduleAlias, policy.permissionActionCode());
+            var granted = combineGrantedScopes(managesRoles ? Criteria.of() : base, user, scopes, grants.stream()
                     .map(EffectiveRoleActionGrant::actionGrant)
                     .anyMatch(this::allowsCrossTenant));
+            if (!managesRoles) return granted;
+            var manageable = roleService.administration().manageableDefinitions(granted);
+            return new DataScopeCriteriaResult(combine(base, manageable.criteria()), manageable.restricted());
         } finally {
             visiting.remove(visitKey);
         }

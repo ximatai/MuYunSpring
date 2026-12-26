@@ -583,7 +583,6 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         for (var code : List.of("rolePermissions", "accountRoleGrants", "employmentRoleGrants"))
             grants.add(Map.of("moduleAlias", "iam.role", "actionCode", code, "dataScopePolicy", "organization"));
         grants.add(Map.of("moduleAlias", "iam.role", "actionCode", "create"));
-        grants.add(Map.of("moduleAlias", "iam.user", "actionCode", "view", "dataScopePolicy", "all"));
         post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", grants), admin);
         post("/iam.employee/" + sales.employee() + "/roles",
                 Map.of("changes", List.of(add(sales.standard(), sales.first()))), admin);
@@ -679,6 +678,195 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         var denied = restTemplate.exchange("/iam.role/" + wholeTenant + "/permissions", HttpMethod.GET,
                 new HttpEntity<>(localHeaders), JsonNode.class);
         assertThat(denied.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private Sales delegatedSales(String... actions) {
+        var sales = salesWithTwoPositions();
+        var grants = new ArrayList<Map<String, String>>();
+        for (var code : actions) {
+            grants.add("create".equals(code) ? Map.of("moduleAlias", "iam.role", "actionCode", code)
+                    : Map.of("moduleAlias", "iam.role", "actionCode", code, "dataScopePolicy", "organization"));
+        }
+        post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", grants), admin);
+        post("/iam.employee/" + sales.employee() + "/roles",
+                Map.of("changes", List.of(add(sales.standard(), sales.first()))), admin);
+        return sales;
+    }
+
+    private void forbidden(String endpoint, Object body, HttpHeaders headers) {
+        var result = restTemplate.exchange(endpoint, body == null ? HttpMethod.GET : HttpMethod.POST,
+                new HttpEntity<>(body, headers), JsonNode.class);
+        assertThat(result.getStatusCode()).as("%s %s", endpoint, result.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void delegatedAdministratorsCanConfigureBusinessRolesButCannotDelegateRoleManagement() {
+        var sales = delegatedSales("view", "create", "update", "enable", "rolePermissions",
+                "accountRoleGrants", "employmentRoleGrants");
+        var home = "o_" + tenant;
+        var user = sales.user();
+        var local = organizationRole(home, "Team member", "employment");
+        var audit = Map.of("moduleAlias", "iam.user", "actionCode", "view", "dataScopePolicy", "all");
+        var management = Map.of("moduleAlias", "iam.role", "actionCode", "employmentRoleGrants", "dataScopePolicy", "all");
+        var configured = "/iam.role/" + local + "/permissions";
+        var workspace = get(configured, user);
+        var catalogue = find(workspace.path("matrix").path("modules"), "moduleAlias", "iam.role").path("actions");
+        assertThat(catalogue.findValuesAsText("actionCode")).contains("view")
+                .doesNotContain("rolePermissions", "employmentRoleGrants", "accountRoleGrants", "create", "update", "enable");
+        var version = workspace.path("version").asInt();
+        forbidden("/iam.role/grant/" + local, management, user);
+        forbidden("/iam.role/grant/" + local + "/batch", Map.of("actions", List.of(audit, management)), user);
+        forbidden("/iam.role/permissionMatrix/" + local + "/replace", Map.of("version", version, "actions",
+                List.of(Map.of("moduleAlias", "iam.role", "actionCode", "disable", "granted", true,
+                        "dataScopePolicy", "all"))), user);
+        assertThat(get(configured).path("version").asInt()).isEqualTo(version);
+        assertThat(userViewGranted(get(configured))).isFalse();
+
+        post("/iam.role/grant/" + local, audit, user);
+        assertThat(userViewGranted(get(configured, user))).isTrue();
+        var copy = post("/iam.role/" + local + "/copy", Map.of("title", "Local copy"), user).path("data").asText();
+        assertThat(userViewGranted(get("/iam.role/" + copy + "/permissions", user))).isTrue();
+        var members = "/iam.role/" + local + "/employment-grants";
+        var assignment = Map.of("employeePositionId", sales.second());
+        post(members, assignment, user);
+        var binding = get(members, user).get(0);
+        post(members + "/" + binding.path("id").asText() + "/delete?grantVersion=" + binding.path("version").asInt(),
+                Map.of(), user);
+        assertThat(get(members)).isEmpty();
+
+        var localHeaders = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + home);
+        var groupBody = Map.of("title", "Group", "roleKind", "group", "memberRoleIds", local, "enabled", true);
+        var group = post("/iam.role/insert", groupBody, localHeaders).path("data").path("id").asText();
+        post("/iam.role/grant/" + local, management, admin);
+        forbidden("/iam.role/" + local + "/copy", Map.of("title", "Unauthorized"), user);
+        forbidden("/iam.role/revoke/" + local, audit, user);
+        forbidden(members, assignment, user);
+        forbidden("/iam.role/" + group + "/employment-members",
+                Map.of("version", 0, "changes", List.of(add(group, sales.second()))), user);
+        assertThat(recordResult("iam.role", "employmentRoleGrants", group)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+        assertThat(get(members)).isEmpty();
+        assertThat(get("/iam.role/" + group + "/employment-members")).isEmpty();
+
+        var operator = roleScopeHeaders(issueActiveSessionToken(tenant, account, account), "organization:" + home);
+        forbidden("/iam.role/insert", Map.of("title", "Unauthorized", "roleKind", "group", "memberRoleIds", local,
+                "enabled", true), operator);
+        post("/iam.role/disable/" + local, Map.of("version", get(configured).path("version").asInt()), localHeaders);
+        var disabled = get("/iam.role/view/" + local, localHeaders);
+        var enable = Map.of("version", disabled.path("version").asInt());
+        forbidden("/iam.role/enable/" + local, enable, operator);
+        assertThat(get("/iam.role/view/" + local, localHeaders).path("enabled").asBoolean()).isFalse();
+        post("/iam.role/enable/" + local, enable, localHeaders);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from iam_role where tenant_id = ? and title = ?",
+                Integer.class, tenant, "Unauthorized")).isZero();
+        post("/iam.role/revoke/" + local, management, admin);
+        post(members, assignment, user);
+    }
+
+    @Test
+    void roleCreationAndGroupsRespectTheOperatorsAuthorizedOrganizations() {
+        var sales = delegatedSales("view", "create", "update", "rolePermissions", "employmentRoleGrants");
+        var home = "o_" + tenant;
+        var other = "elsewhere_" + tenant;
+        insertOrganization(tenant, other, other, "Outside");
+        var foreign = organizationRole(other, "Outside", "employment");
+        var token = issueActiveSessionToken(tenant, account, account);
+        var operator = roleScopeHeaders(token, "organization:" + home);
+        var body = Map.of("title", "New role", "roleKind", "standard", "assignmentType", "employment", "enabled", true);
+        forbidden("/iam.role/insert", body, roleScopeHeaders(token, "tenant:" + tenant));
+        forbidden("/iam.role/insert", body, roleScopeHeaders(token, "organization:" + other));
+        var created = post("/iam.role/insert", body, operator).path("data").path("id").asText();
+        assertThat(get("/iam.role/scope-selection/descriptor", sales.user()).path("directSelections")
+                .findValuesAsText("selectionKey")).containsExactly("organization:" + home);
+        var choices = post("/iam.role/scope-selection/candidates",
+                Map.of("level", "organization", "navigationKey", "tenant:" + tenant), sales.user());
+        assertThat(choices.path("records").findValuesAsText("selectionKey")).containsExactly("organization:" + home);
+        var groupBody = Map.of("title", "Unauthorized group", "roleKind", "group", "assignmentType", "employment",
+                "memberRoleIds", foreign, "enabled", true);
+        forbidden("/iam.role/insert", groupBody, operator);
+        var group = post("/iam.role/insert", groupBody, roleScopeHeaders(issueSuperAdminSessionToken(),
+                "organization:" + home)).path("data").path("id").asText();
+        forbidden("/iam.role/" + group + "/permissions", null, operator);
+        forbidden("/iam.role/" + group + "/employment-grants", Map.of("employeePositionId", sales.second()), operator);
+        post("/iam.role/insert", Map.of("title", "Local team", "roleKind", "group", "assignmentType", "employment",
+                "memberRoleIds", created, "enabled", true), operator);
+        assertThat(jdbcTemplate.queryForList("select owner_scope_key from iam_role where tenant_id = ? and title = ?",
+                String.class, tenant, "New role")).containsExactly("organization:" + home);
+    }
+
+    @Test
+    void membershipDelegationFiltersPeoplePositionsAndBindingsBeforePagingOrWriting() {
+        var sales = delegatedSales("accountRoleGrants", "employmentRoleGrants");
+        var user = sales.user();
+        var home = "o_" + tenant;
+        var outside = "outside_" + tenant;
+        var person = "foreign_" + tenant;
+        var remoteAccount = "remote_" + tenant;
+        var unlinked = "unlinked_" + tenant;
+        var remoteJob = "foreignJob_" + tenant;
+        insertOrganization(tenant, outside, outside, "Separate business");
+        insertDepartment(tenant, outside, outside, outside, "Outside department");
+        insertUser(tenant, remoteAccount, remoteAccount);
+        insertUser(tenant, unlinked, unlinked);
+        insertEmployee(tenant, person, outside, outside, "E200", "Alice", false);
+        insertEmployeeAccount(tenant, "outsideLink_" + tenant, person, remoteAccount, false);
+        insertPosition(remoteJob, person, outside, outside, true);
+        // A visible person does not make all their positions visible.
+        jdbcTemplate.update("update iam_employee_position set organization_id = ?, department_id = ? where id = ?",
+                outside, outside, sales.second());
+        var accountRole = organizationRole(home, "Reception", "account");
+        var employment = organizationRole(home, "Staff", "employment");
+        var accounts = "/iam.role/" + accountRole + "/account-";
+        var jobs = "/iam.role/" + employment + "/employment-";
+        var firstPage = Map.of("page", Map.of("pageNum", 1, "pageSize", 1));
+        var candidates = post(accounts + "role-candidates/query", firstPage, user);
+        assertThat(candidates.path("total").asInt()).isEqualTo(1);
+        assertThat(candidates.path("records").get(0).path("id").asText()).isEqualTo(account);
+        var employees = post(jobs + "members/candidates", firstPage, user);
+        assertThat(employees.path("total").asInt()).isEqualTo(1);
+        var employee = employees.path("records").get(0);
+        assertThat(employee.path("id").asText()).isEqualTo(sales.employee());
+        assertThat(employee.path("positions").findValuesAsText("id")).containsExactly(sales.first());
+        var legacy = post(jobs + "selector/query", Map.of(), user);
+        assertThat(legacy.path("total").asInt()).isEqualTo(1);
+        assertThat(legacy.toString()).contains(sales.first()).doesNotContain(sales.second(), remoteJob);
+
+        forbidden(accounts + "grants", Map.of("userId", remoteAccount), user);
+        forbidden(accounts + "grants", Map.of("userId", unlinked), user);
+        forbidden(jobs + "grants", Map.of("employeePositionId", sales.second()), user);
+        forbidden(jobs + "grants", Map.of("employeePositionId", remoteJob), user);
+        forbidden(jobs + "members", Map.of("version", 0, "changes",
+                List.of(add(employment, sales.first()), add(employment, remoteJob))), user);
+        assertThat(get(jobs + "members")).isEmpty();
+        assertThat(get(accounts + "members")).isEmpty();
+
+        post(accounts + "grants", Map.of("userId", remoteAccount), admin);
+        post(jobs + "grants", Map.of("employeePositionId", remoteJob), admin);
+        var accountGrant = get(accounts + "grants").get(0);
+        var jobGrant = get(jobs + "grants").get(0);
+        for (var endpoint : List.of(accounts, jobs)) {
+            var row = endpoint.equals(accounts) ? accountGrant : jobGrant;
+            forbidden(endpoint + "grants/" + row.path("id").asText() + "/delete?grantVersion="
+                    + row.path("version").asInt(), Map.of(), user);
+            assertThat(get(endpoint + "members", user)).isEmpty();
+            assertThat(get(endpoint + "grants", user)).isEmpty();
+            assertThat(get(endpoint + "members/count", user).asInt()).isZero();
+            assertThat(get(endpoint + "members/count").asInt()).isOne();
+        }
+        var original = get(jobs + "members").get(0);
+        reject(jobs + "members", Map.of("version", 0, "changes", List.of(Map.of("roleId", employment,
+                "subjectId", remoteJob, "updateGrantId", original.path("grantId").asText(),
+                "grantVersion", original.path("grantVersion").asInt(), "reason", "Changed"))), user);
+        assertThat(get(jobs + "members").get(0)).isEqualTo(original);
+
+        post(accounts + "members", Map.of("version", 0, "changes", List.of(add(accountRole, account))), user);
+        post(jobs + "members", Map.of("version", 0, "changes", List.of(add(employment, sales.first()))), user);
+        for (var endpoint : List.of(accounts, jobs)) {
+            assertThat(get(endpoint + "members/count", user).asInt()).isOne();
+            assertThat(get(endpoint + "members/count").asInt()).isEqualTo(2);
+            assertThat(get(endpoint + "members", user).toString()).contains(account).doesNotContain(remoteAccount);
+            assertThat(get(endpoint + "grants", user)).hasSize(1);
+        }
+        forbidden("/iam.role/" + accountRole + "/permissions", null, user);
     }
 
     private Sales exportableSales() {

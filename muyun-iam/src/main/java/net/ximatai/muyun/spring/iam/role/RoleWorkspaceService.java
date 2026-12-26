@@ -102,9 +102,7 @@ public class RoleWorkspaceService {
         target.setDefaultDeleteScope(source.getDefaultDeleteScope());
         target.setDescription(source.getDescription());
         target.setEnabled(true);
-        roles.insert(target);
-        roles.replacePermissionActions(target.getId(), commands);
-        return target.getId();
+        return roles.insertCopy(target, commands);
     }
 
     /** Positive role facts are deliberately distinct from an execution decision for a particular action or record. */

@@ -350,7 +350,7 @@
 
 ### 角色管理工作区
 
-角色列表、详情和表单沿用 `roleScope` 页面选择，归属选择键由服务端提供。工作区只展示当前记录允许的操作。管理范围确定角色定义的归属，数据范围决定业务记录的可见性。
+角色列表、详情和表单沿用 `roleScope` 页面选择，归属选择键由服务端提供。新建角色以角色查看范围校验归属。受委派的管理员按各动作的范围管理业务角色及其成员，不能转授角色管理权。机构范围的候选、分配、数量和单条兼容接口均按[委派角色管理](ROLE_AUTHORIZATION_DESIGN.md#委派角色管理)过滤。
 
 | 方法 | URL | 功能 |
 | --- | --- | --- |
@@ -359,7 +359,7 @@
 | `GET`、`POST` | `/iam.role/{roleId}/account-members` | 按角色查看或批量调整账号分配。 |
 | `GET`、`POST` | `/iam.role/{roleId}/employment-members` | 按角色查看或批量调整任职分配，显示所经角色组和来源。 |
 | `GET` | 上述两条成员路径追加 `/count` | 在同一管理范围统计授权分配记录，包括任职角色组来源。 |
-| `POST` | `/iam.role/{roleId}/employment-members/candidates` | 按职员分页，支持 `keyword`、`page` 和 `targetTenantId`，每位职员附所有有效任职。 |
+| `POST` | `/iam.role/{roleId}/employment-members/candidates` | 按职员分页，支持 `keyword`、`page` 和 `targetTenantId`，每位职员附本次管理范围内的有效任职。 |
 | `GET`、`POST` | `/iam.user/{id}/roles` | 读取账号的角色来源与候选，批量调整该账号的直接分配。 |
 | `GET`、`POST` | `/iam.employee/{id}/roles` | 读取职员的账号及任职角色来源，批量调整该职员各任职的直接分配，可选角色组。 |
 
