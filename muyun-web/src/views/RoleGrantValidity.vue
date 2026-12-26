@@ -5,7 +5,7 @@ import { UiButton } from '@muyun/vue-ui-antdv';
 import type { RoleGrantTerms } from '@muyun/web-contracts';
 
 const props = defineProps<{
-  terms?: RoleGrantTerms & { expired?: boolean };
+  terms?: RoleGrantTerms & { expired?: boolean; pending?: boolean };
   showPermanent?: boolean;
   expired?: boolean;
   editable?: string;
@@ -35,8 +35,12 @@ const label = computed(() => {
     ? t('platform.role.until', '至 {time}', { time: date.value.text })
     : t('platform.role.permanent', '长期有效');
 });
+const suggestPeriod = computed(() => props.terms?.pending && !date.value && !past.value);
+const buttonLabel = computed(() =>
+  suggestPeriod.value ? t('platform.role.set-period', '长期有效 · 设置期限和事由') : label.value,
+);
 const action = computed(() =>
-  t('platform.role.edit-period', '设置「{name}」的授权期限', { name: props.editable }),
+  t('platform.role.edit-period', '设置「{name}」的授权期限和事由', { name: props.editable }),
 );
 const title = computed(() =>
   [props.editable && action.value, date.value?.text, date.value?.timeZone, props.terms?.reason]
@@ -49,17 +53,17 @@ const title = computed(() =>
   <UiButton
     v-if="editable"
     class="validity"
-    :class="{ changed, temporary: !!date, expired: past }"
-    type="text"
+    :class="{ changed, expired: past }"
+    type="link"
     size="small"
     icon-name="clock"
     :title="title"
-    :aria-label="[action, label].join(' · ')"
+    :aria-label="suggestPeriod ? [buttonLabel, editable].join(' · ') : [action, label].join(' · ')"
     :danger="past"
     :disabled="disabled"
     @click="emit('edit')"
   >
-    {{ label }}
+    {{ buttonLabel }}
   </UiButton>
   <small v-else-if="date || past || showPermanent" :class="{ expired: past }" :title="title">{{
     label
@@ -68,14 +72,10 @@ const title = computed(() =>
 
 <style scoped>
 .validity {
-  color: var(--muyun-text-muted);
   font-size: 13px;
 }
-.validity.temporary {
-  color: var(--muyun-text);
-}
 .validity.changed {
-  color: var(--muyun-primary);
+  font-weight: 600;
 }
 small {
   color: var(--muyun-text-muted);

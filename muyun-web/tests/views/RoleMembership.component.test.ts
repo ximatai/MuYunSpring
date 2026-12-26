@@ -288,6 +288,7 @@ it.each(['account', 'employment'] as const)(
     wrapper.getComponent(UiSelect).vm.$emit('update:value', ['second']);
     await flushPromises();
     expect(operation.mock.lastCall?.[0]?.summary).toContain('2');
+    expect(wrapper.get('.validity').text()).toContain('长期有效 · 设置期限和事由');
     vi.mocked(confirmAction).mockResolvedValueOnce(false);
     expect(await close.mock.lastCall?.[0]?.()).toBe(false);
     expect(requests).toHaveLength(1);
@@ -695,7 +696,13 @@ it('applies the deadline to just the selected new position and clears it when di
   await flushPromises();
   picker.getComponent(UiModal).vm.$emit('confirm');
   await flushPromises();
+  const term = wrapper.findAll('.validity').find((button) => button.text().includes('设置期限和事由'))!;
+  expect(term.text()).toContain('长期有效 · 设置期限和事由');
+  expect(term.attributes('aria-label')).toContain(term.text());
+  expect(term.attributes('aria-label')).toContain('张三');
+  expect(term.attributes('aria-label')).toContain('渠道经理');
   await setDeadline(await editPeriod(wrapper), futureCalendar, '临时');
+  expect(wrapper.text()).not.toContain('设置期限和事由');
   expect(wrapper.text()).toContain('新增 1 条');
   await click(wrapper, '保存成员变更');
   expect(requests.find((r) => r.method === 'POST' && r.path.endsWith('-members'))?.body).toEqual({

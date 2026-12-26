@@ -92,7 +92,7 @@ export function useRoleGrantDraft(rows: () => RoleAssignment[], type: () => Role
   function period(roleId: string, subjectId: string) {
     const key = keyOf(roleId, subjectId);
     const terms: GrantPeriod = edits.get(key) ?? originals.value.get(key) ?? {};
-    return { ...terms, expired: expired(terms) };
+    return { ...terms, expired: expired(terms), pending: !originals.value.has(key) };
   }
   function expired(terms: GrantPeriod) {
     return !!terms.expired || (!!terms.expiresAt && Date.parse(terms.expiresAt) <= now.value);

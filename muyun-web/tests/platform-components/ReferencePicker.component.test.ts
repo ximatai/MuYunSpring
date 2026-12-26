@@ -1086,6 +1086,35 @@ it('returns an invalidated completion to editing when its provider resets', asyn
   ]);
 });
 
+it('keeps results in provider order while replacing selected entries with authorized labels', async () => {
+  const wrapper = mountPicker({
+    mode: 'dropdown',
+    multiple: true,
+    value: ['outside', 'record-1'],
+    provider: provider({
+      resolve: async () => [
+        { id: 'record-1', title: '已解析' },
+        { id: 'outside', title: '其他页' },
+      ],
+      searchPage: async () => ({ records, total: 2 }),
+    }),
+  });
+  await flushPromises();
+  const field = wrapper.getComponent({ name: 'UiSelect' });
+  expect(field.props('options')).toEqual([
+    { value: 'record-1', label: '已解析', disabled: false },
+    { value: 'record-2', label: '第二条', disabled: false },
+    { value: 'outside', label: '其他页', disabled: false },
+  ]);
+  await wrapper.setProps({ value: ['record-2'] });
+  await flushPromises();
+  expect(field.props('options')).toEqual([
+    { value: 'record-1', label: '第一条', disabled: false },
+    { value: 'record-2', label: 'record-2（不可用）', disabled: true },
+  ]);
+  wrapper.unmount();
+});
+
 it('shows belonging context for same-title candidates in dropdowns and the detailed table', async () => {
   const candidates = [
     { id: 'south', title: '客户', subtitle: '南店' },

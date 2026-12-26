@@ -133,6 +133,11 @@ it('shows the current assignments, separates positions and keeps the pending sav
     await userEvent.click(app.get('[data-role-id="sales"]').element);
     checkWidth('.members');
     checkWidth('.members .list');
+    const terms = page.getByRole('button', { name: /长期有效 · 设置期限和事由.*渠道经理/ });
+    await expect.element(terms).toBeVisible();
+    await terms.click();
+    await expect.element(page.getByText('指定截止时间', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: /取\s*消/ }).click();
     const save = app.get('.members footer button:last-child').element as HTMLButtonElement;
     expect(save.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
     expect(save.disabled).toBe(false);

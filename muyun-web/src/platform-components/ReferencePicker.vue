@@ -212,11 +212,11 @@ const tablePagination = computed<UiDataTablePagination>(() => ({
   showQuickJumper: false,
   onChange: changePage,
 }));
-const dropdownOptions = computed(() =>
-  [
-    ...page.value.records.filter((candidate) => !externalIds.value.includes(candidate.id)),
-    ...externalIds.value.map(selectionCandidate),
-  ].map((candidate) => ({
+const dropdownOptions = computed(() => {
+  // Keep the provider's order. The resolved selection remains authoritative, including unavailable IDs.
+  const candidates = new Map(page.value.records.map((candidate) => [candidate.id, candidate]));
+  for (const id of externalIds.value) candidates.set(id, selectionCandidate(id));
+  return Array.from(candidates.values(), (candidate) => ({
     value: candidate.id,
     label: candidate.unavailable
       ? language.t('platform.reference-picker.unavailable', '{title}（不可用）', {
@@ -228,8 +228,8 @@ const dropdownOptions = computed(() =>
       candidate.disabled ||
       (externalIds.value.includes(candidate.id) && !resolvedById.value.has(candidate.id)) ||
       (!externalIds.value.includes(candidate.id) && !canSelect(candidate.id)),
-  })),
-);
+  }));
+});
 const dropdownTreeNodes = computed<UiTreeSelectNode[]>(() => {
   const nodeOf = (node: ReferencePickerTreeNode): UiTreeSelectNode => ({
     value: node.record.id,
