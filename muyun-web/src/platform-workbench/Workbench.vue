@@ -946,6 +946,7 @@ onUnmounted(() => {
 
 .app-topbar {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1188,6 +1189,9 @@ onUnmounted(() => {
     padding-inline: 10px;
   }
 
+  .topbar-identity {
+    gap: 6px;
+  }
   .header-title-divider {
     display: none;
   }

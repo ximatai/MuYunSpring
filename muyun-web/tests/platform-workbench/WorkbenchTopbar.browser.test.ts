@@ -35,7 +35,7 @@ it.each(uiThemeSkins)('keeps global tools aligned and usable from desktop to pho
     global: { stubs: { WorkbenchAssistantPanel: true, WorkbenchMenu: true } },
   });
   try {
-    for (const width of [1004, 720, 375, 320]) {
+    for (const width of [1004, 720, 520, 375, 320]) {
       await page.viewport(width, 804);
       await flushPromises();
       const header = wrapper.get('.app-topbar').element.getBoundingClientRect();
@@ -55,7 +55,7 @@ it.each(uiThemeSkins)('keeps global tools aligned and usable from desktop to pho
       const assistant = buttons[0]!.getBoundingClientRect();
       const icon = wrapper.get('.assistant-toggle svg').element.getBoundingClientRect();
       const label = wrapper.get('.assistant-label').element.getBoundingClientRect();
-      if (width > 480) {
+      if (width > 560) {
         expect(label.left - icon.right).toBeCloseTo(8, 0);
       } else {
         expect(label.width).toBe(0);
@@ -101,6 +101,76 @@ it.each(uiThemeSkins)('keeps global tools aligned and usable from desktop to pho
         'rgba(0, 0, 0, 0)',
       );
       expect(wrapper.find('button[aria-label="语言设置"]').exists()).toBe(false);
+    }
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps long page titles inside the handset workspace without clipping menu actions or page content', async () => {
+  const title = 'review_account_for_multi_position_sales · 权限查询';
+  await page.viewport(390, 784);
+  const wrapper = mount(Workbench, {
+    attachTo: document.body,
+    slots: {
+      'topbar-actions': () =>
+        h('button', { type: 'button', style: 'width:36px;height:36px', 'aria-label': '业务扩展示例' }),
+    },
+    props: {
+      currentUserEmployeeName: '一位姓名很长的职员用于检查文字省略',
+      notificationSections: [
+        {
+          key: 'empty',
+          title: '告警',
+          iconName: 'notification',
+          countLabel: () => '待关注告警',
+          loadCount: async () => 0,
+          loadItems: async () => [],
+        },
+      ],
+      assistantAvailable: true,
+      assistantRequestTurn: (() => Promise.resolve()) as unknown as AssistantTurnRequester,
+      startup: {
+        session: { currentUser: { userId: 'admin', username: 'admin', system: true } },
+        menus: [],
+        tabs: [{ key: 'access', title }],
+        activeTabKey: 'access',
+      },
+    },
+    global: { stubs: { WorkbenchAssistantPanel: true, WorkbenchMenu: true } },
+  });
+  const rect = (selector: string) => wrapper.get(selector).element.getBoundingClientRect();
+  try {
+    for (const width of [390, 320, 480, 481, 560, 561, 720, 768]) {
+      await page.viewport(width, 784);
+      await flushPromises();
+      for (const part of ['.app-topbar', '.tab-strip', '.app-content', '.topbar-actions', '.user-button']) {
+        const box = rect(part);
+        expect(box.left, part).toBeGreaterThanOrEqual(0);
+        expect(box.right, part).toBeLessThanOrEqual(width + 1);
+      }
+      for (const name of ['消息通知', 'AI 助手', '业务扩展示例', '账号菜单：admin']) {
+        const action = rect(`button[aria-label="${name}"]`);
+        expect(action.width, name).toBeGreaterThanOrEqual(36);
+        expect(action.right, name).toBeLessThanOrEqual(width + 1);
+      }
+      const label = wrapper.get('.workbench-page-title-label').element;
+      const button = wrapper.get('.workbench-page-refresh');
+      expect(button.attributes('aria-label')).toContain(title);
+      expect(rect('.workbench-page-refresh-icon').right, String(width)).toBeLessThanOrEqual(
+        rect('.topbar-actions').left,
+      );
+      expect(rect('.assistant-label').width === 0, String(width)).toBe(width <= 560);
+      const mark = rect('.workbench-brand-mark');
+      const menu = rect('.workbench-brand-identity');
+      expect(mark.left).toBeGreaterThanOrEqual(menu.left);
+      expect(mark.right).toBeLessThanOrEqual(menu.right);
+      expect(menu.right).toBeLessThanOrEqual(rect('.workbench-page-refresh').left + 1);
+      if (width <= 480) {
+        expect(label.clientWidth).toBeGreaterThan(0);
+        expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+        expect(getComputedStyle(label).textOverflow).toBe('ellipsis');
+      }
     }
   } finally {
     wrapper.unmount();
