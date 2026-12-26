@@ -39,5 +39,5 @@ export function usePageRoute(): ComputedRef<PageRoute> {
 
 /** Returns the descriptor restored from the current user's workbench state, when available. */
 export function usePageDescriptor(): ComputedRef<PageDescriptor | undefined> {
-  return inject(pageDescriptorKey) ?? computed(() => undefined);
+  return inject(pageDescriptorKey, undefined) ?? computed(() => undefined);
 }

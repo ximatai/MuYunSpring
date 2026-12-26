@@ -511,13 +511,19 @@ it('reads a workbench record link locally, clears a previous action on module ch
     '/admin/unknown?mode=detail&recordId=123',
   ]) {
     await update(invalid);
-    expect(wrapper.get('[role=alert]').text()).toContain('标准记录详情链接');
+    const alert = wrapper.get('[role=alert]');
+    expect(alert.text()).toContain('标准记录详情链接');
+    expect(alert.text()).toContain('记录 ID');
+    expect(alert.text()).not.toContain('搜索记录');
+    expect(alert.attributes('id')).toBeTruthy();
+    expect(input.get('input').attributes('aria-describedby')).toBe(alert.attributes('id'));
     expect(fields.get('button').attributes('disabled')).toBeDefined();
     await input.get('input').trigger('keydown', { key: 'Enter' });
     expect(requests).toHaveLength(before);
   }
   await update(window.location.origin + '/sales/m0?mode=detail&recordId=A%2B1');
   expect(input.props('value')).toContain('recordId=A%2B1');
+  expect(input.get('input').attributes('aria-describedby')).toBeUndefined();
   expect(requests).toHaveLength(before);
   await input.get('input').trigger('keydown', { key: 'Enter' });
   await flushPromises();
@@ -609,7 +615,7 @@ it.each([true, false])(
     const earlierSearch = new Promise((resolve) => {
       finishEarlierSearch = resolve;
     });
-    const { wrapper, requests, session, visible } = await setup(
+    const { wrapper, requests, session, visible, language } = await setup(
       true,
       { userId: 'user1', tenantId: 'tenant1' },
       (req) => {
@@ -648,6 +654,20 @@ it.each([true, false])(
     expect(requests.some((r) => r.path.includes('/sales.m0'))).toBe(false);
     const radio = wrapper.getComponent(UiRadioGroup);
     expect(radio.props('options')).toHaveLength(3);
+    const link = wrapper.get('.record-field').getComponent(UiInput);
+    link.vm.$emit('update:value', '同部门合同');
+    await flushPromises();
+    const error = wrapper.get('.fields [role=alert]');
+    expect(error.text()).toContain('搜索记录');
+    expect(error.text()).not.toContain('记录 ID');
+    language.setLanguage('en');
+    await flushPromises();
+    expect(error.text()).toContain('choose Search.');
+    expect(error.text()).not.toContain('{method}');
+    language.setLanguage('zh-CN');
+    await flushPromises();
+    expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+    expect(requests.some((r) => r.path.includes('/sales.m0'))).toBe(false);
     radio.vm.$emit('update:value', 'lookup');
     await flushPromises();
     expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();

@@ -7,6 +7,7 @@ const language = useLanguageContext();
 defineOptions({ name: 'UiError', inheritAttrs: false });
 
 defineProps<{
+  id?: string;
   title?: string;
   message: string;
   /** A single field-level message without a panel title. */
@@ -15,11 +16,18 @@ defineProps<{
 </script>
 
 <template>
-  <span v-if="inline" role="alert" class="ui-error-inline" :class="$attrs.class" :style="$attrs.style">{{
-    message
-  }}</span>
+  <span
+    v-if="inline"
+    :id="id"
+    role="alert"
+    class="ui-error-inline"
+    :class="$attrs.class"
+    :style="$attrs.style"
+    >{{ message }}</span
+  >
   <AAlert
     v-else
+    :id="id"
     type="error"
     show-icon
     :message="title ?? language.t('platform.screen.UiError.could-not-load', '加载失败')"

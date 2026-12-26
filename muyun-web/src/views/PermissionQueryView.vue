@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, useId, watch } from 'vue';
 import { useLanguageContext, useModuleHttpClient, withHttpHeaders } from '@muyun/web-core';
 import type {
   RolePermissionAction,
@@ -20,7 +20,7 @@ import {
   pageInstanceKeyOf,
   tabKeyOf,
 } from '@muyun/platform-workbench';
-import { UiButton, UiEmpty, UiInput, UiRadioGroup, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
+import { UiButton, UiEmpty, UiError, UiInput, UiRadioGroup, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { createRoleGrantClient } from './roleGrantClient';
 import { membershipLabels } from './roleMembership';
 import { permissionModuleLabels, rolePresentation } from './rolePresentation';
@@ -115,6 +115,7 @@ const recordId = computed(() =>
       ? (recordLink.value?.id ?? '')
       : recordText.value.trim(),
 );
+const recordErrorId = useId();
 const invalidRecordLink = computed(
   () =>
     recordMode.value === 'link' &&
@@ -573,6 +574,7 @@ onBeforeUnmount(() => {
                 :value="recordText"
                 allow-clear
                 :invalid="invalidRecordLink"
+                :aria-describedby="invalidRecordLink ? recordErrorId : undefined"
                 :placeholder="
                   recordMode === 'id'
                     ? t('platform.role.manual-id-hint', '输入记录 ID，不能使用名称')
@@ -582,6 +584,19 @@ onBeforeUnmount(() => {
                 @keydown="recordKeydown"
               />
             </div>
+            <UiError
+              v-if="invalidRecordLink"
+              :id="recordErrorId"
+              inline
+              class="record-error"
+              :message="
+                t('platform.role.invalid-record-link', '请粘贴本站的标准记录详情链接，或选择「{method}」。', {
+                  method: listMenu
+                    ? t('platform.role.find-record', '搜索记录')
+                    : t('platform.role.manual-id', '记录 ID'),
+                })
+              "
+            />
             <UiButton
               type="primary"
               icon-name="search"
@@ -592,16 +607,8 @@ onBeforeUnmount(() => {
               {{ t('platform.role.diagnose', '诊断') }}
             </UiButton>
           </div>
-          <p v-if="invalidRecordLink" role="alert">
-            {{
-              t(
-                'platform.role.invalid-record-link',
-                '请粘贴本站的标准记录详情链接。手动输入请切换到「记录 ID」。',
-              )
-            }}
-          </p>
           <PermissionDiagnosis
-            v-else-if="result"
+            v-if="!invalidRecordLink && result"
             :has-record="!!recordId.trim()"
             :tenant-id="system ? tenant : user?.tenantId"
             :result="result"
@@ -625,8 +632,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   font-size: 14px;
 }
-header,
-.fields {
+header {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -685,22 +691,20 @@ small {
   color: var(--muyun-primary);
 }
 .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(300px, 1.5fr) auto;
   align-items: end;
-  padding: 0;
+  gap: 6px 12px;
   margin-bottom: 22px;
 }
-[role='alert'] {
-  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
+.record-error {
+  grid-area: 2 / 3 / auto / -1;
 }
 .record-field,
 .fields label {
   display: grid;
   gap: 6px;
-  flex: 1 1 170px;
   min-width: 0;
-}
-.record-field {
-  flex-basis: 320px;
 }
 .record-method {
   display: flex;
@@ -724,8 +728,11 @@ small {
     width: 100%;
   }
   .fields {
-    display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+  .record-error {
+    grid-area: auto;
   }
 }
 </style>

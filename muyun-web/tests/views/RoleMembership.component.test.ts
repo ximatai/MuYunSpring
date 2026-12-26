@@ -653,6 +653,10 @@ it('renews only the expired manual job grant, checks its revision and keeps the 
   await setDeadline(editor, '2001-10-04T12:00:00', '');
   expect(editor.getComponent(UiModal).props('confirmDisabled')).toBe(true);
   expect(document.body.textContent).toContain('晚于当前时间');
+  const deadline = document.body.querySelector<HTMLInputElement>('.edit-grant input[aria-invalid="true"]')!;
+  const message = document.getElementById(deadline.getAttribute('aria-describedby')!);
+  expect(message?.getAttribute('role')).toBe('alert');
+  expect(message?.textContent).toContain('晚于当前时间');
   expect(document.body.textContent).not.toContain('加载失败');
   await setDeadline(editor, futureCalendar, '  代班  ');
   expect(wrapper.text()).toContain('调整 1 条');

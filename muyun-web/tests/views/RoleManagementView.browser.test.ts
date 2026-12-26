@@ -154,7 +154,23 @@ it('shows permission sources and a record check at desktop and phone widths', as
     const view = app.findAll('.entry').find((row) => row.text().includes('查看'))!;
     await userEvent.click(view.get('button').element);
     await expect.element(page.getByText('功能权限通过')).toBeVisible();
-    await page.getByPlaceholder('粘贴记录详情链接').fill('/sales/m0?mode=detail&recordId=HT-2026-1020');
+    const link = page.getByPlaceholder('粘贴记录详情链接');
+    await link.fill('同部门合同');
+    for (const width of [1280, 760, 390, 320]) {
+      await page.viewport(width, 790);
+      await flushPromises();
+      const field = app.get('.record-field').element.getBoundingClientRect();
+      const hint = app.get('.fields [role=alert]').element.getBoundingClientRect();
+      const button = app.get('.fields > button').element.getBoundingClientRect();
+      expect(Math.abs(hint.left - field.left)).toBeLessThan(2);
+      expect(hint.top).toBeGreaterThanOrEqual(field.bottom);
+      expect(hint.top - field.bottom).toBeLessThanOrEqual(13);
+      if (width <= 390) expect(button.top).toBeGreaterThanOrEqual(hint.bottom);
+      else if (width === 1280) expect(Math.abs(button.bottom - field.bottom)).toBeLessThan(2);
+      checkWidth('.fields');
+    }
+    await page.viewport(1280, 790);
+    await link.fill('/sales/m0?mode=detail&recordId=HT-2026-1020');
     await userEvent.click(app.get('.fields button').element);
     await expect.element(page.getByText('命中记录', { exact: true })).toBeVisible();
     await page.viewport(390, 790);

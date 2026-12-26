@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import type { RoleGrantTerms } from '@muyun/web-contracts';
 import { RecordFieldLabel, useZonedDateTimeField } from '@muyun/platform-components';
@@ -22,6 +22,7 @@ const { calendar, zone, invalidCalendar } = useZonedDateTimeField(
     deadline.value = instant;
   },
 );
+const errorId = useId();
 const checkedAt = ref(Date.now());
 const invalid = computed(() => {
   if (mode.value !== 'until') return '';
@@ -74,8 +75,9 @@ function apply() {
           required
           :aria-label="t('platform.role.deadline', '截止时间')"
           :invalid="!!invalid"
+          :aria-describedby="invalid ? errorId : undefined"
         />
-        <UiError v-if="invalid" inline :message="invalid" />
+        <UiError v-if="invalid" :id="errorId" inline :message="invalid" />
       </label>
       <label>
         <RecordFieldLabel>{{ t('platform.role.grant-reason', '授权事由（选填）') }}</RecordFieldLabel>

@@ -28,6 +28,7 @@ const props = withDefaults(
     required?: boolean;
     id?: string;
     ariaLabel?: string;
+    ariaDescribedby?: string;
   }>(),
   {
     mode: 'date',
@@ -41,6 +42,7 @@ const props = withDefaults(
     placeholder: undefined,
     id: undefined,
     ariaLabel: undefined,
+    ariaDescribedby: undefined,
   },
 );
 const emit = defineEmits<{
@@ -77,6 +79,7 @@ function renderInput(inputProps: Record<string, unknown>) {
   return h('input', {
     ...inputProps,
     'aria-label': props.ariaLabel,
+    'aria-describedby': props.ariaDescribedby,
     'aria-invalid': props.invalid || invalidValue.value || undefined,
     required: props.required,
   });
