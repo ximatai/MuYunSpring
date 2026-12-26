@@ -5,7 +5,6 @@ import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.CompiledCriteria;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.CriteriaSqlCompiler;
-import net.ximatai.muyun.database.core.orm.SqlRawCondition;
 import net.ximatai.muyun.database.core.orm.SqlSubQuery;
 import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
@@ -37,7 +36,6 @@ import org.springframework.stereotype.Service;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -474,20 +472,8 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
                     scope.orEq(field, userId);
                 }
             }
-            case ASSIGNEE -> {
-                String userId = scopeUserId(user, principal);
-                String column = fieldMapping.assigneeColumn();
-                if (userId != null && !userId.isBlank() && userId.indexOf(',') < 0 && column != null) {
-                    scope.orRaw(csvContains(column, "userId", userId));
-                }
-            }
-            case MEMBER -> {
-                String userId = scopeUserId(user, principal);
-                String column = fieldMapping.memberColumn();
-                if (userId != null && !userId.isBlank() && userId.indexOf(',') < 0 && column != null) {
-                    scope.orRaw(csvContains(column, "userId", userId));
-                }
-            }
+            case ASSIGNEE -> appendCsvMember(scope, fieldMapping.assigneeField(), scopeUserId(user, principal));
+            case MEMBER -> appendCsvMember(scope, fieldMapping.memberField(), scopeUserId(user, principal));
             case ORGANIZATION -> {
                 String organizationId = scopeOrganizationId(user, principal, roleGrant);
                 if (organizationId != null) appendOrganizations(scope, fieldMapping, List.of(organizationId));
@@ -618,12 +604,14 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
                 && roleService.isPlatformRole(grant.getRoleId());
     }
 
-    private SqlRawCondition csvContains(String columnName, String paramName, String value) {
-        String literal = value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
-        return SqlRawCondition.of(
-                "CONCAT(',', " + columnName + ", ',') LIKE :" + paramName + " ESCAPE '!'",
-                Map.of(paramName, "%," + literal + ",%")
-        );
+    /** Match one whole stored ID at any position without a raw predicate on the entity. */
+    private void appendCsvMember(Criteria scope, String field, String id) {
+        if (field == null || id == null || id.isBlank() || id.indexOf(',') >= 0) return;
+        String literal = id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+        scope.orEq(field, id)
+                .orLike(field, literal + ",%")
+                .orLike(field, "%," + literal + ",%")
+                .orLike(field, "%," + literal);
     }
 
     private String normalizeReferenceActionCode(RoleAction grant) {

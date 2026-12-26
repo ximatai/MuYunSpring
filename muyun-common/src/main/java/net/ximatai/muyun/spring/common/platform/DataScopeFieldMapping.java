@@ -23,6 +23,17 @@ public record DataScopeFieldMapping(
         this(ownerUserField, organizationField, departmentField, assigneeColumn, memberColumn, null);
     }
 
+    /** Standard CSV columns also have logical names used by ORM queries and reference subqueries. */
+    public String assigneeField() {
+        return PlatformAbilityFields.AUTH_ASSIGNEE_COLUMN.equals(assigneeColumn)
+                ? PlatformAbilityFields.AUTH_ASSIGNEE_FIELD : assigneeColumn;
+    }
+
+    public String memberField() {
+        return PlatformAbilityFields.AUTH_MEMBER_COLUMN.equals(memberColumn)
+                ? PlatformAbilityFields.AUTH_MEMBER_FIELD : memberColumn;
+    }
+
     /** Disambiguates an organization ID stored in a column shared by several owner types. */
     public record OrganizationQualifier(String field, String value) {
         public OrganizationQualifier {

@@ -18,6 +18,10 @@ import net.ximatai.muyun.spring.common.identity.*;
 import net.ximatai.muyun.spring.common.platform.*;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.common.security.FieldProtectionDefinition;
+import net.ximatai.muyun.spring.common.security.FieldSignatureMode;
+import net.ximatai.muyun.spring.platform.reference.StaticAbilityCatalog;
+import org.junit.jupiter.params.provider.EnumSource;
 import net.ximatai.muyun.spring.dynamic.metadata.*;
 import net.ximatai.muyun.spring.dynamic.runtime.*;
 import net.ximatai.muyun.spring.dynamic.schema.DynamicSchemaService;
@@ -112,6 +116,66 @@ class ReferenceDependencyPaginationIT {
                 assertThatThrownBy(() -> records.pageForAction(module, "invoice", "export",
                         Criteria.of(), PageRequest.of(1, 5))).isInstanceOf(PlatformAccessDeniedException.class);
             }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DataScopePolicy.class, names = {"ASSIGNEE", "MEMBER"})
+    void protectedEntitiesMatchWholeAccountIdsForPagingAndDiagnosis(DataScopePolicy policy) {
+        String module = "sales.guarded";
+        String account = "reader_1%";
+        String table = "guarded_" + policy.getCode();
+        var entity = new EntityDefinition("guarded", table, "Guarded", List.of(
+                FieldDefinition.string("title", "Title"),
+                FieldDefinition.string("memo", "Memo").length(128).protection(
+                        new FieldProtectionDefinition(null, FieldSignatureMode.SIGNED, null))))
+                .withCapabilities(EntityCapability.DATA_SCOPE);
+        var definition = new ModuleDefinition(module, "Contracts", List.of(entity));
+        new DynamicSchemaService(db).ensureModule(definition);
+        var roles = mock(RoleService.class);
+        var catalog = mock(PlatformModuleActionService.class);
+        var admin = mock(TenantAdminImplicitGrantPolicy.class);
+        var policies = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class), admin, catalog);
+        var scopes = new RoleDataScopeCriteriaService(roles, policies, admin, Optional.empty(), Optional.empty(), Optional.empty());
+        var role = new Role();
+        role.setId("reviewers");
+        var binding = EffectiveRoleGrant.account(role, account, ManagementScopeType.TENANT, "tenant-a");
+        var action = new RoleAction();
+        action.setDataScopePolicy(policy);
+        when(roles.hasActionPermission(account, module, "view")).thenReturn(true);
+        when(roles.effectiveActionGrantsWithContext(account, module, "view"))
+                .thenReturn(List.of(new EffectiveRoleActionGrant(action, binding)));
+        when(catalog.requireExecutionPolicy(module, "view")).thenReturn(PlatformAction.VIEW.executionPolicy());
+        var reader = CurrentUser.tenantUser(account, "Reader", "tenant-a");
+        var access = mock(RoleAdministrationAccess.class);
+        when(access.requireAdministrator()).thenReturn("tenant-a");
+        when(access.requireTarget("tenant-a", account)).thenReturn(reader);
+
+        try (var runtime = DynamicRecordRuntime.builder(db).fieldProtection(null, (field, value) -> "sig:" + value)
+                .build().register(definition);
+             var tenant = TenantContext.use("tenant-a");
+             var user = CurrentUserContext.use(reader)) {
+            var records = new DynamicRecordService(runtime, policies, scopes);
+            var explanation = new RolePermissionExplanationService(roles, access, catalog, policies, scopes,
+                    mock(StaticAbilityCatalog.class), runtime);
+            var lists = List.of(account, account + ",other", "other," + account, "a," + account + ",b",
+                    "readerX1%", "reader_1long", "x" + account, account + "x", "someone");
+            for (int i = 0; i < lists.size(); i++) {
+                var row = runtime.newRecord(module, "guarded");
+                row.setId("record-" + i);
+                row.setValue("title", "Record " + i).setValue("memo", "Protected");
+                row.setAuthAssigneeIds(policy == DataScopePolicy.ASSIGNEE ? lists.get(i) : account);
+                row.setAuthMemberIds(policy == DataScopePolicy.MEMBER ? lists.get(i) : account);
+                runtime.entityService(module, "guarded").insert(row);
+            }
+            var page = records.page(module, "guarded", Criteria.of(), PageRequest.of(1, 10));
+            assertThat(page.getTotal()).isEqualTo(4);
+            assertThat(page.getRecords()).extracting(DynamicRecord::getId)
+                    .containsExactlyInAnyOrder("record-0", "record-1", "record-2", "record-3");
+            assertThat(explanation.explain(account, module, "view", "record-3").recordResult())
+                    .isEqualTo(RolePermissionExplanation.RecordResult.MATCHED);
+            assertThat(explanation.explain(account, module, "view", "record-4").recordResult())
+                    .isEqualTo(RolePermissionExplanation.RecordResult.OUTSIDE_SCOPE_OR_MISSING);
         }
     }
 

@@ -952,13 +952,13 @@ class RoleDataScopeCriteriaServiceTest {
 
         CompiledCriteria compiled = compile(scoped);
         assertThat(compiled.getSql())
-                .contains("CONCAT(',', auth_assignee_ids, ',') LIKE")
-                .contains("CONCAT(',', auth_member_ids, ',') LIKE");
-        assertThat(compiled.getParams().values()).containsOnly("%,user-1,%");
+                .contains("\"authAssigneeIds\" LIKE")
+                .contains("\"authMemberIds\" LIKE");
+        assertThat(compiled.getParams().values()).containsOnly("user-1", "user-1,%", "%,user-1,%", "%,user-1");
     }
 
     @Test
-    void shouldCompileCsvScopeForMysqlAsCurrentSupportedRawShape() {
+    void shouldCompileCsvScopeForMysqlUsingMappedFields() {
         RoleService roleService = mock(RoleService.class);
         whenActionGrants(roleService, "user-1", "sales.contract", "view",
                 grant(DataScopePolicy.ASSIGNEE)
@@ -979,8 +979,8 @@ class RoleDataScopeCriteriaServiceTest {
         );
 
         CompiledCriteria compiled = compiler.compile(scoped, field -> field, DBInfo.Type.MYSQL);
-        assertThat(compiled.getSql()).contains("CONCAT(',', auth_assignee_ids, ',') LIKE");
-        assertThat(compiled.getParams().values()).containsOnly("%,user-1,%");
+        assertThat(compiled.getSql()).contains("`authAssigneeIds` LIKE");
+        assertThat(compiled.getParams().values()).containsOnly("user-1", "user-1,%", "%,user-1,%", "%,user-1");
     }
 
     @Test
@@ -1032,8 +1032,8 @@ class RoleDataScopeCriteriaServiceTest {
         CompiledCriteria compiled = compile(scoped);
         assertThat(compiled.getSql())
                 .contains("\"authUserId\" = :p0")
-                .contains("CONCAT(',', auth_assignee_ids, ',') LIKE")
-                .contains("CONCAT(',', auth_member_ids, ',') LIKE");
+                .contains("\"authAssigneeIds\" LIKE")
+                .contains("\"authMemberIds\" LIKE");
     }
 
     @Test
