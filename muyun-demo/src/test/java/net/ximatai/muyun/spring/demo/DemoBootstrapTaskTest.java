@@ -46,7 +46,6 @@ import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import net.ximatai.muyun.spring.platform.support.TestMemoryDao;
 import net.ximatai.muyun.spring.iam.employee.EmployeePositionService;
 import net.ximatai.muyun.spring.iam.role.RoleActionGrantVerifier;
-import net.ximatai.muyun.spring.iam.role.RoleDataGrantActionDao;
 import net.ximatai.muyun.spring.iam.support.TenantServiceTestFactory;
 import net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -107,7 +106,6 @@ class DemoBootstrapTaskTest {
             mock(EmployeePositionService.class),
             employeeAccountService,
             organizationService,
-            mock(RoleDataGrantActionDao.class),
             tenantApplicationService,
             new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
     private final RoleGrantableActionResolver grantableActionResolver = mock(RoleGrantableActionResolver.class);

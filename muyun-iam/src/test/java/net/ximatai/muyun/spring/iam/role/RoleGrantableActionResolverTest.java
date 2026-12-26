@@ -29,16 +29,15 @@ class RoleGrantableActionResolverTest {
         action.setDataAuth(true);
         when(actions.listByModuleAliases(List.of("sales.expense"))).thenReturn(List.of(action));
         var directory = new RoleGrantableActionResolver(modules, actions);
-        var verifier = new PlatformRoleActionGrantVerifier(modules, actions);
 
         when(actions.effectiveDataAuth(action)).thenReturn(false);
         assertThat(directory.resolve(List.of("sales.expense"))).singleElement()
                 .satisfies(grant -> assertThat(grant.dataAuth()).isFalse());
-        assertThat(verifier.requiresDataScope("sales.expense", "approve")).isFalse();
+        assertThat(directory.requireGrantableAction("sales.expense", "approve").dataAuth()).isFalse();
         when(actions.effectiveDataAuth(action)).thenReturn(true);
         assertThat(directory.resolve(List.of("sales.expense"))).singleElement()
                 .satisfies(grant -> assertThat(grant.dataAuth()).isTrue());
-        assertThat(verifier.requiresDataScope("sales.expense", "approve")).isTrue();
+        assertThat(directory.requireGrantableAction("sales.expense", "approve").dataAuth()).isTrue();
     }
 
     @Test

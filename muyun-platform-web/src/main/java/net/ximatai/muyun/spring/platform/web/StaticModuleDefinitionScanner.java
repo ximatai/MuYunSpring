@@ -510,6 +510,13 @@ public class StaticModuleDefinitionScanner {
         java.util.Set<PlatformAction> disabledActions = StaticServiceAbilityCompiler.disabledActions(service(bean));
         ReflectionUtils.doWithMethods(beanClass,
                 method -> { if (contentEndpointEnabled(method, capabilities)) addAnnotatedAction(actions, method, disabledActions); });
+        if (service(bean) instanceof CrudAbility<?> && !capabilities.contains(EntityCapability.DATA_SCOPE)) {
+            // Only normalize standard declarations. Explicit business policies keep their own semantics.
+            actions.replaceAll((code, declaration) -> PlatformAction.fromCode(code)
+                    .filter(action -> declaration.equals(StaticModuleActionDefinition.platformAction(action)))
+                    .map(action -> StaticModuleActionDefinition.platformAction(action, false))
+                    .orElse(declaration));
+        }
         return List.copyOf(actions.values());
     }
 

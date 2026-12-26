@@ -15,24 +15,18 @@ const loading = ref(false);
 const groupRole = computed(() => props.context.draft.roleKind === 'group');
 const selectedRoleIds = computed(() => parseRoleIds(props.context.draft.memberRoleIds));
 const currentRoleId = computed(() => String(props.context.draft.id ?? '') || undefined);
-const selectedDataGrantRoleIds = computed(
-  () =>
-    new Set(
-      candidates.value
-        .filter((role) => role.roleKind === 'dataGrant' && role.id && selectedRoleIds.value.includes(role.id))
-        .map((role) => role.id!),
-    ),
-);
 const options = computed(() =>
   candidates.value
-    .filter((role) => role.id && role.id !== currentRoleId.value)
+    .filter(
+      (role) =>
+        role.assignmentType === 'employment' &&
+        role.roleKind === 'standard' &&
+        role.id &&
+        role.id !== currentRoleId.value,
+    )
     .map((role) => ({
-      label: `${role.title ?? role.id} / ${role.roleKind === 'dataGrant' ? language.t('platform.screen.RoleManagementView.data-authorization-role', '数据授权角色') : language.t('platform.screen.RoleManagementView.standard-role', '标准角色')}`,
+      label: role.title ?? role.id!,
       value: role.id!,
-      disabled:
-        role.roleKind === 'dataGrant' &&
-        selectedDataGrantRoleIds.value.size > 0 &&
-        !selectedRoleIds.value.includes(role.id!),
     })),
 );
 
@@ -49,7 +43,7 @@ async function loadCandidates() {
       page: { pageNum: 1, pageSize: 500 },
       conditions: [
         { fieldName: 'assignmentType', operator: 'EQ', values: ['employment'] },
-        { fieldName: 'roleKind', operator: 'IN', values: ['standard', 'dataGrant'] },
+        { fieldName: 'roleKind', operator: 'IN', values: ['standard'] },
         { fieldName: 'enabled', operator: 'EQ', values: [true] },
         { fieldName: 'ownerScopeType', operator: 'EQ', values: [props.context.draft.ownerScopeType] },
         ...(props.context.draft.ownerScopeId

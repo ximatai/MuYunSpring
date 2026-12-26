@@ -336,8 +336,16 @@ final class DynamicRecordAccessContext {
         return entity.actions().stream().anyMatch(action -> action.code().equals(actionCode));
     }
 
-    DataScopeCriteriaResult readScope(String moduleAlias, PlatformAction action, Criteria criteria) {
-        return readScope(moduleAlias, action.executionPolicy(), criteria);
+    // Standard reads have to honor the same entity policy as the published action and the grant editor.
+    // Some internal relation reads have no standalone action. Keep the restrictive standard policy there.
+    ActionExecutionPolicy readPolicy(String moduleAlias, String entityAlias, PlatformAction action) {
+        return entityDescriptor(moduleAlias, entityAlias).actions().stream()
+                .filter(candidate -> action.code().equals(candidate.code()))
+                .findFirst().map(this::actionPolicy).orElseGet(action::executionPolicy);
+    }
+
+    DataScopeCriteriaResult readScope(String moduleAlias, String entityAlias, PlatformAction action, Criteria criteria) {
+        return readScope(moduleAlias, readPolicy(moduleAlias, entityAlias, action), criteria);
     }
 
     DataScopeCriteriaResult readScope(String moduleAlias, ActionExecutionPolicy policy, Criteria criteria) {

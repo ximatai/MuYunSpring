@@ -27,24 +27,18 @@ const emit = defineEmits<{
 }>();
 
 const selectedRoleIds = computed(() => parseRoleIds(props.value));
-const selectedDataGrantRoleIds = computed(
-  () =>
-    new Set(
-      props.candidates
-        .filter((role) => role.roleKind === 'dataGrant' && role.id && selectedRoleIds.value.includes(role.id))
-        .map((role) => role.id!),
-    ),
-);
 const options = computed(() =>
   props.candidates
-    .filter((role) => role.id && role.id !== props.currentRoleId)
+    .filter(
+      (role) =>
+        role.assignmentType === 'employment' &&
+        role.roleKind === 'standard' &&
+        role.id &&
+        role.id !== props.currentRoleId,
+    )
     .map((role) => ({
-      label: `${roleTitle(role)} / ${roleKindTitle(role.roleKind)}`,
+      label: roleTitle(role),
       value: role.id!,
-      disabled:
-        role.roleKind === 'dataGrant' &&
-        selectedDataGrantRoleIds.value.size > 0 &&
-        !selectedRoleIds.value.includes(role.id!),
     })),
 );
 
@@ -76,13 +70,6 @@ function roleTitle(record: Partial<Role> | undefined) {
       record?.id ??
       language.t('platform.screen.RoleManagementView.role', '角色'),
   );
-}
-
-function roleKindTitle(value: Role['roleKind']) {
-  if (value === 'dataGrant') {
-    return language.t('platform.screen.RoleManagementView.data-authorization-role', '数据授权角色');
-  }
-  return language.t('platform.screen.RoleManagementView.standard-role', '标准角色');
 }
 </script>
 

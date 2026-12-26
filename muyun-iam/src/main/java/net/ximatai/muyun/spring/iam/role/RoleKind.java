@@ -4,9 +4,7 @@ import net.ximatai.muyun.spring.common.model.contract.CodeTitleEnum;
 
 public enum RoleKind implements CodeTitleEnum {
     STANDARD("standard", "标准角色"),
-    GROUP("group", "角色组"),
-    DATA_GRANT("dataGrant", "数据授权角色"),
-    SYSTEM("system", "系统角色");
+    GROUP("group", "角色组");
 
     private final String code;
     private final String title;

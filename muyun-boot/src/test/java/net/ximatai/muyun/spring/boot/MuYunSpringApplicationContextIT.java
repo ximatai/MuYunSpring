@@ -110,6 +110,7 @@ import net.ximatai.muyun.spring.iam.user.UserSessionDao;
 import net.ximatai.muyun.spring.iam.user.UserSessionService;
 import net.ximatai.muyun.spring.iam.role.Role;
 import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
+import net.ximatai.muyun.spring.iam.role.RoleDefaultScope;
 import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
 import net.ximatai.muyun.spring.iam.role.RoleKind;
 import net.ximatai.muyun.spring.iam.role.RoleOwnerScopeType;
@@ -1156,6 +1157,13 @@ class MuYunSpringApplicationContextIT {
         insertUser(tenant, user, user);
         jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?", user);
         grantTenantScopedEmploymentAction(tenant, user, suffix, "iam.password_policy_rule", PlatformAction.QUERY);
+        try (var ignored = TenantContext.use(tenant)) {
+            assertThat(roleService.alignedActions("rv_act_role_" + suffix, List.of("iam.password_policy_rule"),
+                    List.of(PlatformAction.QUERY.permissionActionCode()))).singleElement().satisfies(grant -> {
+                assertThat(grant.getEnabled()).isTrue();
+                assertThat(grant.getDataScopePolicy()).isEqualTo(DataScopePolicy.NONE);
+            });
+        }
         String token = issueActiveSessionToken(tenant, user, user);
         String adminToken = issueSuperAdminSessionToken();
         String childId = "labelchild" + suffix;
@@ -1920,7 +1928,7 @@ class MuYunSpringApplicationContextIT {
         insertUser(tenant, userId, userId);
         insertUser(tenant, adminId, adminId);
         jdbcTemplate.update("update iam_user set password_status = 'normal' where id in (?, ?)", userId, adminId);
-        grantTenantScopedEmploymentAction(tenant, userId, "sec", "iam.organization", PlatformAction.QUERY, DataScopePolicy.ALL);
+        grantTenantScopedEmploymentAction(tenant, userId, "sec", "iam.organization", PlatformAction.QUERY, RoleDefaultScope.ALL);
         insertOrganization(otherTenant, "security_foreign_org", "SEC-FOREIGN", "Foreign organization");
         try (var scope = TenantContext.use(tenant)) {
             applicationContext.getBean(net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner.class).grantTenantAdminRoleToUser(tenant, adminId);
@@ -2255,21 +2263,24 @@ class MuYunSpringApplicationContextIT {
                     .filter(binding -> "FORM_DEFAULT".equals(binding.path("target").asText()))
                     .map(binding -> binding.path("targetKey").asText())
                     .toList();
-            assertThat(formDefaultBindings).containsExactly("ownerScopeType", "ownerScopeId", "ownerScopeKey");
+            assertThat(formDefaultBindings).containsExactly("ownerScopeType", "ownerScopeId", "ownerScopeKey", "sharePolicy");
 
             JsonNode platform = roleScopeFormDefaults(token, "platform");
             assertThat(platform.path("ownerScopeType").asText()).isEqualTo("platform");
+            assertThat(platform.path("sharePolicy").asText()).isEqualTo("private");
             assertThat(platform.has("ownerScopeId")).isTrue();
             assertThat(platform.path("ownerScopeId").isNull()).isTrue();
             assertThat(platform.path("ownerScopeKey").asText()).isEqualTo("platform");
 
             JsonNode tenant = roleScopeFormDefaults(token, "tenant:" + tenantId);
             assertThat(tenant.path("ownerScopeType").asText()).isEqualTo("tenant");
+            assertThat(tenant.path("sharePolicy").asText()).isEqualTo("tenant");
             assertThat(tenant.path("ownerScopeId").asText()).isEqualTo(tenantId);
             assertThat(tenant.path("ownerScopeKey").asText()).isEqualTo("tenant:" + tenantId);
 
             JsonNode organization = roleScopeFormDefaults(token, "organization:" + organizationId);
             assertThat(organization.path("ownerScopeType").asText()).isEqualTo("organization");
+            assertThat(organization.path("sharePolicy").asText()).isEqualTo("private");
             assertThat(organization.path("ownerScopeId").asText()).isEqualTo(organizationId);
             assertThat(organization.path("ownerScopeKey").asText())
                     .isEqualTo("organization:" + organizationId);
@@ -2572,6 +2583,22 @@ class MuYunSpringApplicationContextIT {
         assertThat(visibleDetail.getBody()).isNotNull();
         assertThat(visibleDetail.getBody().path("id").asText()).isEqualTo(visibleRecordId);
 
+        String adminSession = issueSuperAdminSessionToken();
+        try {
+            HttpHeaders admin = bearerHeaders(adminSession);
+            admin.set(CurrentUserWebFilter.TENANT_HEADER, tenantId);
+            for (String id : List.of(visibleRecordId, outsideRecordId)) {
+                var result = restTemplate.exchange("/iam.role/permissions/explain", HttpMethod.POST,
+                        new HttpEntity<>(Map.of("userId", viewUserId, "moduleAlias", "iam.user",
+                                "actionCode", "view", "recordId", id), admin), JsonNode.class);
+                assertThat(result.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(result.getBody().path("recordResult").asText()).isEqualTo(
+                        id.equals(visibleRecordId) ? "MATCHED" : "OUTSIDE_SCOPE_OR_MISSING");
+            }
+        } finally {
+            userSessionService.logout(adminSession);
+        }
+
         ResponseEntity<JsonNode> outsideDetail = restTemplate.exchange(
                 "/iam.user/view/" + outsideRecordId, HttpMethod.GET, new HttpEntity<>(viewHeaders), JsonNode.class);
         assertThat(outsideDetail.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
@@ -2817,7 +2844,7 @@ class MuYunSpringApplicationContextIT {
             operation = recycleBinFacade.list(dynamicRecordService.mainEntity(module), ALL).getFirst().sourceDeleteOperationId();
         }
         assertThat(jdbcTemplate.queryForObject("select deleted from " + application + "_line where id = ?", Boolean.class, childId)).isTrue();
-        grantTenantScopedEmploymentAction(tenant, user, suffix, module, PlatformAction.RECYCLE_BIN_QUERY, DataScopePolicy.OWNER);
+        grantTenantScopedEmploymentAction(tenant, user, suffix, module, PlatformAction.RECYCLE_BIN_QUERY, RoleDefaultScope.OWNER);
         try (var ignored = TenantContext.use(tenant)) {
             roleService.grantAction("rv_act_role_" + suffix, module, PlatformAction.RECYCLE_BIN_RESTORE.code());
         }
@@ -2872,7 +2899,7 @@ class MuYunSpringApplicationContextIT {
             }
         }
         grantTenantScopedEmploymentAction(tenant, operator, suffix, module,
-                PlatformAction.RECYCLE_BIN_QUERY, DataScopePolicy.OWNER);
+                PlatformAction.RECYCLE_BIN_QUERY, RoleDefaultScope.OWNER);
         HttpHeaders headers = bearerHeaders(issueActiveSessionToken(tenant, operator, "recycle"));
         ResponseEntity<JsonNode> query = restTemplate.exchange("/" + module + "/recycle-bin/query", HttpMethod.POST,
                 new HttpEntity<>(Map.of(), headers), JsonNode.class);
@@ -2883,16 +2910,16 @@ class MuYunSpringApplicationContextIT {
         assertThat(item.path("sourceDeleteOperationId").asText()).isEqualTo(operations.get(visible));
         assertThat(item.path("restorable").asBoolean()).isTrue();
         try (var ignored = TenantContext.use(tenant)) {
-            roleService.replaceDataGrantActions("rv_data_role_" + suffix, List.of(
-                    new RoleService.DataGrantActionCommand(PlatformAction.RECYCLE_BIN_QUERY.code(), DataScopePolicy.ALL, true)));
+            roleService.grantAction("rv_act_role_" + suffix, module, PlatformAction.RECYCLE_BIN_QUERY.code(),
+                    DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
         }
         ResponseEntity<JsonNode> all = restTemplate.exchange("/" + module + "/recycle-bin/query", HttpMethod.POST,
                 new HttpEntity<>(Map.of(), headers), JsonNode.class);
         assertThat(all.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(all.getBody().path("records")).hasSize(2);
         try (var ignored = TenantContext.use(tenant)) {
-            roleService.replaceDataGrantActions("rv_data_role_" + suffix, List.of(
-                    new RoleService.DataGrantActionCommand(PlatformAction.RECYCLE_BIN_QUERY.code(), DataScopePolicy.OWNER, true)));
+            roleService.grantAction("rv_act_role_" + suffix, module, PlatformAction.RECYCLE_BIN_QUERY.code(),
+                    DataScopePolicy.OWNER, TenantScopePolicy.CURRENT_TENANT);
         }
         ResponseEntity<JsonNode> view = restTemplate.exchange("/" + module + "/recycle-bin/view/" + visible,
                 HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
@@ -2943,7 +2970,7 @@ class MuYunSpringApplicationContextIT {
         String operator = "query_user_" + suffix;
         insertUser(tenant, operator, operator);
         jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?", operator);
-        grantTenantScopedEmploymentAction(tenant, operator, suffix, module, PlatformAction.VIEW, DataScopePolicy.OWNER);
+        grantTenantScopedEmploymentAction(tenant, operator, suffix, module, PlatformAction.VIEW, RoleDefaultScope.OWNER);
         String prefix = "Query " + suffix + " ";
         for (int index = 0; index < 201; index++) {
             String title = prefix + String.format("%03d", index);
@@ -2988,6 +3015,112 @@ class MuYunSpringApplicationContextIT {
     }
 
     @Test
+    void accountRoleDefaultsAndPermissionExplanationMatchScopedDynamicReads() {
+        String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+        String tenant = insertActiveTenant("defaults_" + suffix);
+        String other = insertActiveTenant("defaults_b_" + suffix);
+        String application = "scope" + suffix;
+        String module = application + ".target";
+        installDynamicReferenceTarget(application, module, "target");
+        openTenantApplication(tenant, application);
+        String account = "solo_" + suffix;
+        String outside = "foreign_" + suffix;
+        insertUser(tenant, account, account);
+        insertUser(other, outside, outside);
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?", account);
+        String own = insertDynamicReferenceTarget(module, "target", tenant, account, "Own");
+        String hidden = insertDynamicReferenceTarget(module, "target", tenant, "another", "In tenant");
+        String foreign = insertDynamicReferenceTarget(module, "target", other, account, "Foreign");
+        String roleId = "solo_role_" + suffix;
+        try (var scope = TenantContext.use(tenant)) {
+            var role = new Role();
+            role.setId(roleId);
+            role.setTitle("Direct account");
+            role.setAssignmentType(RoleAssignmentType.ACCOUNT);
+            roleService.insert(role);
+            assertThat(role.getSharePolicy()).isEqualTo(RoleSharePolicy.TENANT);
+            roleService.grantAction(roleId, module, "view");
+            roleService.grantAccountRoleResult(roleId, account, tenant);
+        }
+        String adminSession = issueSuperAdminSessionToken();
+        String memberSession = issueActiveSessionToken(tenant, account, account);
+        try {
+            HttpHeaders admin = roleScopeHeaders(adminSession, "tenant:" + tenant);
+            admin.set(CurrentUserWebFilter.TENANT_HEADER, tenant);
+            HttpHeaders member = bearerHeaders(memberSession);
+            String explain = "/iam.role/permissions/explain";
+            var request = Map.of("userId", account, "moduleAlias", module, "actionCode", "query", "recordId", own);
+            assertThat(restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(request, member), JsonNode.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            var matched = restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(request, admin), JsonNode.class);
+            assertThat(matched.getStatusCode()).withFailMessage("explanation: %s", matched.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(matched.getBody().path("recordResult").asText()).isEqualTo("MATCHED");
+            assertThat(matched.getBody().path("permissionActionCode").asText()).isEqualTo("view");
+            JsonNode term = matched.getBody().path("scopes").get(0);
+            assertThat(term.path("roleId").asText()).isEqualTo(roleId);
+            assertThat(term.path("effective").asText()).isEqualTo("owner");
+            assertThat(term.path("configured").asText()).isEqualTo("roleDefault");
+            assertThat(term.path("matched").asBoolean()).isTrue();
+            assertThat(matched.getBody().toString()).doesNotContain("criteria", "Own", "sql", "password");
+            for (String excluded : List.of(hidden, foreign)) {
+                var response = restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(Map.of(
+                        "userId", account, "moduleAlias", module, "actionCode", "view", "recordId", excluded), admin),
+                        JsonNode.class);
+                assertThat(response.getBody().path("recordResult").asText()).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+            }
+            assertThat(restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(Map.of(
+                    "userId", outside, "moduleAlias", module, "actionCode", "view"), admin), JsonNode.class)
+                    .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+            var denied = restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(Map.of(
+                    "userId", account, "moduleAlias", module, "actionCode", "update", "recordId", own), admin), JsonNode.class);
+            assertThat(denied.getBody().path("actionAllowed").asBoolean(true)).isFalse();
+            assertThat(denied.getBody().path("recordResult").asText()).isEqualTo("ACTION_DENIED");
+
+            String query = "/" + module + "/query";
+            var before = restTemplate.exchange(query, HttpMethod.POST, new HttpEntity<>(Map.of(), member), JsonNode.class);
+            assertThat(before.getBody().path("records")).hasSize(1);
+            assertThat(before.getBody().path("records").get(0).path("id").asText()).isEqualTo(own);
+            var role = restTemplate.exchange("/iam.role/view/" + roleId, HttpMethod.GET,
+                    new HttpEntity<>(admin), JsonNode.class);
+            assertThat(role.getStatusCode()).withFailMessage("role: %s", role.getBody()).isEqualTo(HttpStatus.OK);
+            int version = role.getBody().path("version").asInt();
+            assertThat(role.getBody().path("defaultReadScope").asText())
+                    .withFailMessage("role fields: %s", role.getBody()).isEqualTo("owner");
+            var defaults = Map.of("read", "all", "update", "owner", "delete", "owner");
+            String replace = "/iam.role/permissionMatrix/" + roleId + "/replace";
+            var conflicting = new HttpEntity<>(Map.of("version", version, "defaults", defaults,
+                    "actions", List.of(Map.of("moduleAlias", module, "actionCode", "query", "granted", false),
+                            Map.of("moduleAlias", module, "actionCode", "view", "granted", true))), admin);
+            var conflict = restTemplate.exchange(replace, HttpMethod.POST, conflicting, JsonNode.class);
+            assertThat(conflict.getBody().path("code").asText()).isEqualTo("iam.role.duplicate-permission-action");
+            var invalid = new HttpEntity<>(Map.of("version", version, "defaults", defaults,
+                    "actions", List.of(Map.of("moduleAlias", module, "actionCode", "update",
+                            "granted", true, "dataScopePolicy", "organization"))), admin);
+            var rejected = restTemplate.exchange(replace, HttpMethod.POST, invalid, JsonNode.class);
+            assertThat(rejected.getBody().path("code").asText()).isEqualTo("iam.role.account-role-data-scope-denied");
+            var unchanged = restTemplate.exchange(query, HttpMethod.POST, new HttpEntity<>(Map.of(), member), JsonNode.class);
+            assertThat(unchanged.getBody().path("records")).hasSize(1);
+            var update = new HttpEntity<>(Map.of("version", version, "defaults", defaults,
+                    "actions", List.of(Map.of("moduleAlias", module, "actionCode", "update",
+                            "granted", true, "dataScopePolicy", "owner"))), admin);
+            var saved = restTemplate.exchange(replace, HttpMethod.POST, update, JsonNode.class);
+            assertThat(saved.getStatusCode()).withFailMessage("role defaults: %s", saved.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(restTemplate.exchange(replace, HttpMethod.POST, update, JsonNode.class)
+                    .getStatusCode().is4xxClientError()).isTrue();
+            var after = restTemplate.exchange(query, HttpMethod.POST, new HttpEntity<>(Map.of(), member), JsonNode.class);
+            assertThat(after.getBody().path("records")).hasSize(2);
+            assertThat(after.getBody().path("records").toString()).doesNotContain(foreign);
+            var restricted = restTemplate.exchange(explain, HttpMethod.POST, new HttpEntity<>(Map.of(
+                    "userId", account, "moduleAlias", module, "actionCode", "update", "recordId", hidden), admin), JsonNode.class);
+            assertThat(restricted.getBody().path("recordResult").asText()).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+            assertThat(restricted.getBody().path("scopes").get(0).path("configured").asText()).isEqualTo("owner");
+        } finally {
+            userSessionService.logout(memberSession);
+            userSessionService.logout(adminSession);
+        }
+    }
+
+    @Test
     void shouldOpenDynamicReferenceDetailWithViewButWithoutMenuPermission() {
         String suffix = Long.toUnsignedString(System.nanoTime(), 36);
         String applicationAlias = "refdyn" + suffix;
@@ -3010,7 +3143,7 @@ class MuYunSpringApplicationContextIT {
         assertThat(jdbcTemplate.queryForObject("select auth_user_id from " + applicationAlias + "_target where id = ?",
                 String.class, hiddenRecordId)).isEqualTo("other_user_" + suffix);
         grantTenantScopedEmploymentAction(tenantId, viewUserId, "dynamic_" + suffix, moduleAlias,
-                PlatformAction.VIEW, DataScopePolicy.OWNER);
+                PlatformAction.VIEW, RoleDefaultScope.OWNER);
         try (CurrentUserContext.Scope user = CurrentUserContext.use(
                 CurrentUser.tenantUser(viewUserId, "rdv_user_" + suffix, tenantId));
              TenantContext.Scope ignored = TenantContext.use(tenantId)) {
@@ -3076,11 +3209,8 @@ class MuYunSpringApplicationContextIT {
         assertThat(deniedUpdate.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
         try (TenantContext.Scope ignored = TenantContext.use(tenantId)) {
-            roleService.replaceDataGrantActions("rv_data_role_dynamic_" + suffix, List.of(
-                    new RoleService.DataGrantActionCommand(PlatformAction.VIEW.code(), DataScopePolicy.OWNER, true),
-                    new RoleService.DataGrantActionCommand(PlatformAction.UPDATE.code(), DataScopePolicy.OWNER, true)));
             roleService.grantAction("rv_act_role_dynamic_" + suffix, moduleAlias, PlatformAction.UPDATE.code(),
-                    DataScopePolicy.INHERIT_DATA_GRANT, TenantScopePolicy.CURRENT_TENANT);
+                    DataScopePolicy.ROLE_DEFAULT, TenantScopePolicy.CURRENT_TENANT);
         }
         ResponseEntity<JsonNode> writableActions = restTemplate.exchange(
                 "/" + moduleAlias + "/actions/" + visibleRecordId, HttpMethod.GET,
@@ -3735,7 +3865,7 @@ class MuYunSpringApplicationContextIT {
                                                    String roleSuffix,
                                                    String moduleAlias,
                                                    PlatformAction action) {
-        grantTenantScopedEmploymentAction(tenantId, userId, roleSuffix, moduleAlias, action, DataScopePolicy.ALL);
+        grantTenantScopedEmploymentAction(tenantId, userId, roleSuffix, moduleAlias, action, RoleDefaultScope.ALL);
     }
 
     private void grantTenantScopedEmploymentAction(String tenantId,
@@ -3743,7 +3873,7 @@ class MuYunSpringApplicationContextIT {
                                                    String roleSuffix,
                                                    String moduleAlias,
                                                    PlatformAction action,
-                                                   DataScopePolicy dataScopePolicy) {
+                                                   RoleDefaultScope readScope) {
         String organizationId = "rv_org_" + roleSuffix;
         String departmentId = "rv_dept_" + roleSuffix;
         String employeeId = "rv_employee_" + roleSuffix;
@@ -3752,7 +3882,6 @@ class MuYunSpringApplicationContextIT {
         // iam_role.id is varchar(32); the dynamic-reference fixture suffix can
         // otherwise make the descriptive prefix exceed that database contract.
         String actionRoleId = "rv_act_role_" + roleSuffix;
-        String dataRoleId = "rv_data_role_" + roleSuffix;
         insertOrganization(tenantId, organizationId, "REF-ORG-" + roleSuffix, "Reference view organization");
         insertDepartment(tenantId, departmentId, organizationId, "REF-DEPT-" + roleSuffix,
                 "Reference view department");
@@ -3768,18 +3897,11 @@ class MuYunSpringApplicationContextIT {
                 employeePositionId, tenantId, employeeId, organizationId, departmentId, positionId,
                 Boolean.TRUE, Boolean.TRUE, Boolean.FALSE);
         try (TenantContext.Scope ignored = TenantContext.use(tenantId)) {
-            Role dataRole = employmentRole(dataRoleId, tenantId, "Reference data " + action.code(), RoleKind.DATA_GRANT);
-            roleService.insert(dataRole);
-            roleService.replaceDataGrantActions(dataRoleId, List.of(
-                    new RoleService.DataGrantActionCommand(action.code(), dataScopePolicy, true)));
-            roleService.grantEmploymentRole(dataRoleId, employeePositionId);
-
             Role actionRole = employmentRole(actionRoleId, tenantId, "Reference action " + action.code(),
                     RoleKind.STANDARD);
+            actionRole.setDefaultReadScope(readScope);
             roleService.insert(actionRole);
-            roleService.grantAction(actionRoleId, moduleAlias, action.code(),
-                    DataScopePolicy.INHERIT_DATA_GRANT,
-                    TenantScopePolicy.CURRENT_TENANT);
+            roleService.grantAction(actionRoleId, moduleAlias, action.code());
             roleService.grantEmploymentRole(actionRoleId, employeePositionId);
         }
     }

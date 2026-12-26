@@ -36,11 +36,13 @@ import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
 import net.ximatai.muyun.spring.iam.role.EmploymentRoleGrant;
 import net.ximatai.muyun.spring.iam.role.ManagementScopeType;
 import net.ximatai.muyun.spring.iam.role.Role;
-import net.ximatai.muyun.spring.iam.role.RoleDataGrantActionMatrix;
 import net.ximatai.muyun.spring.iam.role.RoleDataScopePolicyCatalog;
 import net.ximatai.muyun.spring.iam.role.RoleOwnerScopeType;
 import net.ximatai.muyun.spring.iam.role.RolePermissionAction;
 import net.ximatai.muyun.spring.iam.role.RolePermissionMatrix;
+import net.ximatai.muyun.spring.iam.role.RolePermissionExplanation;
+import net.ximatai.muyun.spring.iam.role.RolePermissionExplanationService;
+import net.ximatai.muyun.spring.iam.role.RoleScopeDefaults;
 import net.ximatai.muyun.spring.iam.role.RoleService;
 import net.ximatai.muyun.spring.iam.role.TenantScopePolicy;
 import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
@@ -82,7 +84,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
                     PageContextBindingDefinition.resolvedSelectionFields(RoleScopePageSelectionResolver.SELECTION_KIND,
                             PageContextTarget.LIST_QUERY, "ownerScopeKey"),
                     PageContextBindingDefinition.resolvedSelectionFields(RoleScopePageSelectionResolver.SELECTION_KIND,
-                            PageContextTarget.FORM_DEFAULT, "ownerScopeType", "ownerScopeId", "ownerScopeKey"),
+                            PageContextTarget.FORM_DEFAULT, "ownerScopeType", "ownerScopeId", "ownerScopeKey", "sharePolicy"),
                     PageContextBindingDefinition.resolvedSelectionFields(RoleScopePageSelectionResolver.SELECTION_KIND,
                             PageContextTarget.MUTATION_CONSTRAINT, "ownerScopeType", "ownerScopeId",
                             "ownerScopeKey", "tenantId"))
@@ -93,6 +95,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
     private final MenuService menuService;
     private final PlatformModuleService platformModuleService;
     private EmployeeEmploymentReadService employeeEmploymentReadService;
+    private RolePermissionExplanationService explanations;
     private TenantApplicationService tenantApplicationService;
     private RoleAccountCandidateQueryService roleAccountCandidateQueryService;
     private RoleScopeSelectionFacade roleScopeSelectionFacade;
@@ -324,7 +327,9 @@ public class RoleWebController extends WebSupport<RoleService> implements
                                       @RequestBody EmploymentRoleGrantRequest request) {
         return roleRecordScope(roleId, () -> {
             RoleService.RoleGrantMutationResult result =
-                    service().grantEmploymentRoleResult(roleId, request.employeePositionId());
+                    request.employeeId() == null
+                            ? service().grantEmploymentRoleResult(roleId, request.employeePositionId())
+                            : service().grantEmployeeRole(roleId, request.employeeId(), request.employeePositionId());
             reportEmploymentRoleGranted(result.changed());
             return result.grantId();
         });
@@ -419,6 +424,20 @@ public class RoleWebController extends WebSupport<RoleService> implements
         ));
     }
 
+    @Autowired(required = false)
+    void setPermissionExplanationService(RolePermissionExplanationService explanations) {
+        this.explanations = explanations;
+    }
+
+    @PostMapping("/permissions/explain")
+    @CustomActionEndpoint(value = "explainPermissions", title = "解释权限", level = PlatformActionLevel.LIST)
+    public RolePermissionExplanation explainPermissions(@RequestBody PermissionExplanationRequest request) {
+        if (explanations == null) throw new IllegalStateException("Permission explanation service is unavailable");
+        return explanations.explain(request.userId(), request.moduleAlias(), request.actionCode(), request.recordId());
+    }
+
+    public record PermissionExplanationRequest(String userId, String moduleAlias, String actionCode, String recordId) {}
+
     @PostMapping("/permissionMatrix/{roleId}/replace")
     @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
@@ -426,9 +445,8 @@ public class RoleWebController extends WebSupport<RoleService> implements
     public int replacePermissionMatrix(@PathVariable String roleId,
                                        @RequestBody PermissionMatrixReplaceRequest request) {
         return roleRecordScope(roleId, () -> {
-            int changed = service().replacePermissionActions(roleId, request.actions().stream()
-                    .map(PermissionMatrixActionRequest::toCommand)
-                    .toList());
+            var commands = request.actions().stream().map(PermissionMatrixActionRequest::toCommand).toList();
+            int changed = service().replacePermissionActions(roleId, commands, request.defaults(), request.version());
             reportGrantMutation("iam.role.permission-matrix.changed", "角色授权已保存", changed > 0);
             return changed;
         });
@@ -481,14 +499,6 @@ public class RoleWebController extends WebSupport<RoleService> implements
         return enabledApplications.contains(module.getApplicationAlias());
     }
 
-    @GetMapping("/dataGrantActionMatrix/{roleId}")
-    @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
-            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
-    public RoleDataGrantActionMatrix dataGrantActionMatrix(@PathVariable String roleId) {
-        requireReadableRole(roleId);
-        return service().dataGrantActionMatrix(roleId);
-    }
-
     @GetMapping("/dataScopePolicyCatalog/{roleId}")
     @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
             level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
@@ -496,21 +506,6 @@ public class RoleWebController extends WebSupport<RoleService> implements
                                                              @RequestParam(required = false) String moduleAlias) {
         requireReadableRole(roleId);
         return service().dataScopePolicyCatalog(roleId, moduleAlias);
-    }
-
-    @PostMapping("/dataGrantActions/{roleId}")
-    @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
-            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
-    @BusinessMutation
-    public int replaceDataGrantActions(@PathVariable String roleId,
-                                       @RequestBody DataGrantActionsRequest request) {
-        return roleRecordScope(roleId, () -> {
-            int changed = service().replaceDataGrantActions(roleId, request.actions().stream()
-                    .map(DataGrantActionRequest::toCommand)
-                    .toList());
-            reportGrantMutation("iam.role.data-grant-actions.changed", "数据授权模板已保存", changed > 0);
-            return changed;
-        });
     }
 
     @GetMapping("/menuMatrix/{roleId}/{schemeId}")
@@ -545,7 +540,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
     }
 
     public record EmploymentRoleGrantRequest(
-            String employeePositionId
+            String employeeId, String employeePositionId
     ) {
     }
 
@@ -626,7 +621,8 @@ public class RoleWebController extends WebSupport<RoleService> implements
         }
     }
 
-    public record PermissionMatrixReplaceRequest(List<PermissionMatrixActionRequest> actions) {
+    public record PermissionMatrixReplaceRequest(List<PermissionMatrixActionRequest> actions,
+                                                 RoleScopeDefaults defaults, Integer version) {
         public PermissionMatrixReplaceRequest {
             actions = actions == null ? List.of() : List.copyOf(actions);
         }
@@ -636,18 +632,6 @@ public class RoleWebController extends WebSupport<RoleService> implements
     }
 
     public record RoleAuthorizationModule(String moduleAlias, String title, String applicationAlias, String parentId) {
-    }
-
-    public record DataGrantActionRequest(String actionCode, DataScopePolicy dataScopePolicy, boolean enabled) {
-        RoleService.DataGrantActionCommand toCommand() {
-            return new RoleService.DataGrantActionCommand(actionCode, dataScopePolicy, enabled);
-        }
-    }
-
-    public record DataGrantActionsRequest(List<DataGrantActionRequest> actions) {
-        public DataGrantActionsRequest {
-            actions = actions == null ? List.of() : List.copyOf(actions);
-        }
     }
 
     public record RoleMenuNode(

@@ -8,6 +8,10 @@ public enum RoleSharePolicy implements CodeTitleEnum {
     TENANT("tenant", "租户公开"),
     PLATFORM("platform", "全局公开");
 
+    public static RoleSharePolicy defaultFor(RoleOwnerScopeType owner) {
+        return owner == RoleOwnerScopeType.TENANT ? TENANT : PRIVATE;
+    }
+
     private final String code;
     private final String title;
 

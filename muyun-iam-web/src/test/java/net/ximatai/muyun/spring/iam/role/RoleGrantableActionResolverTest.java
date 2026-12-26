@@ -170,7 +170,6 @@ class RoleGrantableActionResolverTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 

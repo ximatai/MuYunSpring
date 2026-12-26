@@ -44,6 +44,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "user-1", "sales.contract", "view");
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -68,6 +69,7 @@ class RoleDataScopeCriteriaServiceTest {
         when(tenantAdminPolicy.grants(user, "mr.expert", PlatformAction.QUERY.executionPolicy())).thenReturn(true);
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 tenantAdminPolicy,
                 Optional.empty(),
                 Optional.empty(),
@@ -96,6 +98,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -124,6 +127,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -155,6 +159,7 @@ class RoleDataScopeCriteriaServiceTest {
         when(organizationService.selfAndDescendantIds("org-1")).thenReturn(List.of("org-1", "org-2"));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.of(organizationService),
                 Optional.empty(),
@@ -184,6 +189,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -205,7 +211,8 @@ class RoleDataScopeCriteriaServiceTest {
         RoleService roles = mock(RoleService.class);
         whenActionGrants(roles, "user-1", "sales.contract", "view",
                 grant(DataScopePolicy.ALL, "tenant-role", TenantScopePolicy.ALL_TENANTS));
-        var service = new RoleDataScopeCriteriaService(roles, mock(TenantAdminImplicitGrantPolicy.class),
+        var service = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(), Optional.empty(), Optional.empty());
         var result = service.resolveReadScope("sales.contract", "query", Criteria.of(),
                 Optional.of(CurrentUser.tenantUser("user-1", "User", "tenant-a")));
@@ -221,6 +228,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -246,6 +254,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -272,6 +281,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -303,6 +313,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -330,6 +341,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -358,6 +370,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -384,6 +397,7 @@ class RoleDataScopeCriteriaServiceTest {
         when(organizationService.selfAndDescendantIds("org-1")).thenReturn(List.of("org-1", "org-1-1"));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.of(organizationService),
                 Optional.empty(),
@@ -416,6 +430,7 @@ class RoleDataScopeCriteriaServiceTest {
         ));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -443,13 +458,14 @@ class RoleDataScopeCriteriaServiceTest {
         RoleService roleService = mock(RoleService.class);
         OrganizationService organizationService = mock(OrganizationService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", "sales.contract", "view")).thenReturn(List.of(
-                effectiveActionGrant(grant(DataScopePolicy.NONE, "account-role"),
+                effectiveActionGrant(grant(DataScopePolicy.ALL, "account-role"),
                         effectiveAccountRoleGrant("account-role", "user-1",
                                 ManagementScopeType.ORGANIZATION, "org-admin"))
         ));
         when(organizationService.selfAndDescendantIds("org-admin")).thenReturn(List.of("org-admin", "org-child"));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.of(organizationService),
                 Optional.empty(),
@@ -486,6 +502,7 @@ class RoleDataScopeCriteriaServiceTest {
         when(organizationService.selfAndDescendantIds("org-branch")).thenReturn(List.of("org-branch"));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.of(organizationService),
                 Optional.empty(),
@@ -521,6 +538,7 @@ class RoleDataScopeCriteriaServiceTest {
         ));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -544,17 +562,66 @@ class RoleDataScopeCriteriaServiceTest {
     }
 
     @Test
+    void accountDefaultsStayWithinManagementScopeAndUnsupportedFieldsDeny() {
+        var roles = mock(RoleService.class);
+        var organizations = mock(OrganizationService.class);
+        when(organizations.selfAndDescendantIds("north")).thenReturn(List.of("north", "north-1"));
+        var role = new Role();
+        role.setId("account");
+        role.setDefaultReadScope(RoleDefaultScope.OWNER);
+        var source = EffectiveRoleGrant.account(role, "reader", ManagementScopeType.ORGANIZATION, "north");
+        var action = grant(DataScopePolicy.ROLE_DEFAULT, "account");
+        when(roles.effectiveActionGrantsWithContext("reader", "sales.contract", "view"))
+                .thenReturn(List.of(new EffectiveRoleActionGrant(action, source)));
+        var service = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), Optional.of(organizations), Optional.empty(), Optional.empty());
+        var user = Optional.of(CurrentUser.tenantUser("reader", "Reader", "tenant-a", "south"));
+        var sql = compile(service.applyReadScope("sales.contract", "view", Criteria.of(), user));
+        assertThat(sql.getSql()).contains("authOrganizationId", " AND ", "authUserId");
+        assertThat(sql.getParams().values()).contains("reader").doesNotContain("south");
+        for (var mapping : List.of(DataScopeFieldMapping.of("owner", null, null),
+                DataScopeFieldMapping.of(null, "organization", null))) {
+            var decision = service.resolveReadScope("sales.contract", PlatformAction.VIEW.executionPolicy(),
+                    Criteria.of(), user, mapping);
+            assertThat(compile(decision.criteria()).getSql()).contains("1 = 0");
+        }
+    }
+
+    @Test
+    void incompleteAssignmentCannotBorrowTheAccountOrganizationOrAnotherRolesDefaults() {
+        var roles = mock(RoleService.class);
+        var role = new Role();
+        role.setId("position");
+        role.setDefaultReadScope(RoleDefaultScope.ORGANIZATION);
+        var source = EffectiveRoleGrant.employment(role, "team", "position-id", null, null);
+        when(roles.effectiveActionGrantsWithContext("reader", "sales.contract", "view")).thenReturn(List.of(
+                new EffectiveRoleActionGrant(grant(DataScopePolicy.ROLE_DEFAULT, "position"), source),
+                new EffectiveRoleActionGrant(grant(DataScopePolicy.ROLE_DEFAULT, "missing"), null)));
+        var service = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), Optional.empty(), Optional.empty(), Optional.empty());
+        var user = Optional.of(CurrentUser.tenantUser("reader", "Reader", "tenant-a", "other"));
+        var issues = new java.util.ArrayList<RoleDataScopeCriteriaService.ScopeIssue>();
+        var result = service.evaluate("sales.contract", PlatformAction.VIEW.executionPolicy(), Criteria.of(),
+                user, DataScopeFieldMapping.STANDARD, term -> issues.add(term.scope().issue()));
+        assertThat(compile(result.criteria()).getSql()).contains("1 = 0");
+        assertThat(issues).containsExactly(RoleDataScopeCriteriaService.ScopeIssue.FIELD_OR_IDENTITY_UNAVAILABLE,
+                RoleDataScopeCriteriaService.ScopeIssue.ROLE_DEFAULT_UNAVAILABLE);
+    }
+
+    @Test
     void shouldResolveActingDataScopeFromBusinessPrincipalGrantContext() {
         RoleService roleService = mock(RoleService.class);
         BusinessPrincipal principal = BusinessPrincipal.employeePosition(
                 "employee-principal", "org-principal", "dept-principal", "position-principal");
+        var role = new Role();
+        role.setId("position-role");
+        role.setDefaultReadScope(RoleDefaultScope.DEPARTMENT);
+        var source = EffectiveRoleGrant.employment(role, "group", "position-principal", "org-grant", "dept-grant");
         when(roleService.effectiveActionGrantsWithContext(principal, "sales.contract", "view"))
-                .thenReturn(List.of(effectiveActionGrant(
-                        grant(DataScopePolicy.DEPARTMENT, "position-role"),
-                        effectiveRoleGrant("position-role", RoleAssignmentType.EMPLOYMENT,
-                                "position-principal", "org-grant", "dept-grant", "position-principal"))));
+                .thenReturn(List.of(effectiveActionGrant(grant(DataScopePolicy.ROLE_DEFAULT, "position-role"), source)));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -590,6 +657,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "assistant-user", "sales.contract", "view", grant(DataScopePolicy.ALL));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -623,6 +691,7 @@ class RoleDataScopeCriteriaServiceTest {
                                 "employee-principal", "org-principal", "dept-principal", null))));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -654,6 +723,7 @@ class RoleDataScopeCriteriaServiceTest {
                 grant(DataScopePolicy.ORGANIZATION));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -686,6 +756,7 @@ class RoleDataScopeCriteriaServiceTest {
                 .thenReturn(List.of());
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -710,46 +781,6 @@ class RoleDataScopeCriteriaServiceTest {
     }
 
     @Test
-    void shouldNotResolveInheritedDataGrantFromOperatorWhenActing() {
-        RoleService roleService = mock(RoleService.class);
-        BusinessPrincipal principal = BusinessPrincipal.employee(
-                "employee-principal", "org-principal", "dept-principal");
-        RoleAction inherit = grant(DataScopePolicy.INHERIT_DATA_GRANT);
-        inherit.setActionCode("view");
-        when(roleService.effectiveActionGrantsWithContext(principal, "sales.contract", "view"))
-                .thenReturn(List.of(effectiveActionGrant(inherit,
-                        effectiveRoleGrant("role-1", RoleAssignmentType.EMPLOYMENT,
-                                "employee-principal", "org-principal", "dept-principal", null))));
-        when(roleService.inheritedDataGrantAction(
-                        effectiveRoleGrant("operator-role", RoleAssignmentType.EMPLOYMENT,
-                                "position-operator", "org-assistant", "dept-assistant", "position-operator"),
-                        "sales.contract",
-                        "view"))
-                .thenReturn(grant(DataScopePolicy.ALL));
-        RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
-                roleService,
-                mock(TenantAdminImplicitGrantPolicy.class),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-        CurrentUser operator = CurrentUser.tenantUser("assistant-user", "Assistant", "tenant-a", "org-assistant");
-
-        Criteria scoped;
-        try (ActingContextHolder.Scope ignored = ActingContextHolder.use(new ActingContext(
-                "delegation-1", operator, principal, "sales.contract", "query"))) {
-            scoped = service.applyReadScope(
-                    "sales.contract",
-                    "query",
-                    Criteria.of().eq("status", "OPEN"),
-                    Optional.of(operator)
-            );
-        }
-
-        assertThat(compile(scoped).getSql()).contains("\"status\" = :p0").contains("1 = 0");
-        verify(roleService, never()).effectiveActionGrantsWithContext("assistant-user", "sales.contract", "view");
-    }
-
-    @Test
     void shouldNotResolveReferenceDependencyScopeFromOperatorWhenActing() {
         RoleService roleService = mock(RoleService.class);
         BusinessPrincipal principal = BusinessPrincipal.employee(
@@ -761,6 +792,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "assistant-user", "school.student", "view", grant(DataScopePolicy.ALL));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -786,12 +818,13 @@ class RoleDataScopeCriteriaServiceTest {
     void shouldDenyAccountRoleDepartmentScopeWhenContextHasNoDepartment() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", "sales.contract", "view")).thenReturn(List.of(
-                effectiveActionGrant(grant(DataScopePolicy.NONE, "account-role"),
+                effectiveActionGrant(grant(DataScopePolicy.ALL, "account-role"),
                         effectiveAccountRoleGrant("account-role", "user-1",
                                 ManagementScopeType.ORGANIZATION, null))
         ));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -825,6 +858,7 @@ class RoleDataScopeCriteriaServiceTest {
                 .thenReturn(List.of("dept-branch"));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.of(departmentService),
@@ -856,6 +890,7 @@ class RoleDataScopeCriteriaServiceTest {
         ));
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -878,6 +913,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -901,6 +937,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -928,6 +965,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -951,6 +989,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "user-1", "sales.contract", "follow");
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -977,6 +1016,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "user-1", "sales.contract", "follow");
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1002,6 +1042,7 @@ class RoleDataScopeCriteriaServiceTest {
         whenActionGrants(roleService, "user-1", "sales.contract", "query");
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                mock(RoleActionExecutionPolicyService.class),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1019,94 +1060,6 @@ class RoleDataScopeCriteriaServiceTest {
     }
 
     @Test
-    void shouldResolveInheritedDataGrantThroughEmploymentDataGrantRole() {
-        RoleService roleService = mock(RoleService.class);
-        RoleAction inherit = grant(DataScopePolicy.INHERIT_DATA_GRANT);
-        inherit.setActionCode("view");
-        RoleAction actual = grant(DataScopePolicy.OWNER);
-        EffectiveRoleGrant roleGrant = effectiveRoleGrant("role-1", RoleAssignmentType.EMPLOYMENT,
-                "position-1", "org-1", "dept-1", "position-1");
-        when(roleService.effectiveActionGrantsWithContext("user-1", "sales.contract", "view"))
-                .thenReturn(List.of(effectiveActionGrant(inherit, roleGrant)));
-        when(roleService.inheritedDataGrantAction(roleGrant, "sales.contract", "view")).thenReturn(actual);
-        RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
-                roleService,
-                mock(TenantAdminImplicitGrantPolicy.class),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-
-        Criteria scoped = service.applyReadScope(
-                "sales.contract",
-                "query",
-                Criteria.of().eq("status", "OPEN"),
-                Optional.of(CurrentUser.tenantUser("user-1", "User", "tenant-a"))
-        );
-
-        CompiledCriteria compiled = compile(scoped);
-        assertThat(compiled.getSql())
-                .contains("\"status\" = :p0")
-                .contains("\"authUserId\" = :p1");
-        assertThat(compiled.getParams()).containsEntry("p1", "user-1");
-    }
-
-    @Test
-    void shouldNotLetInheritedDataGrantWidenTenantScopeBeyondOriginalGrant() {
-        RoleService roleService = mock(RoleService.class);
-        RoleAction inherit = grant(DataScopePolicy.INHERIT_DATA_GRANT);
-        inherit.setActionCode("view");
-        RoleAction actual = grant(DataScopePolicy.ALL, "scope-role", TenantScopePolicy.ALL_TENANTS);
-        EffectiveRoleGrant roleGrant = effectiveRoleGrant("role-1", RoleAssignmentType.EMPLOYMENT,
-                "position-1", "org-1", "dept-1", "position-1");
-        when(roleService.effectiveActionGrantsWithContext("user-1", "sales.contract", "view"))
-                .thenReturn(List.of(effectiveActionGrant(inherit, roleGrant)));
-        when(roleService.inheritedDataGrantAction(roleGrant, "sales.contract", "view")).thenReturn(actual);
-        RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
-                roleService,
-                mock(TenantAdminImplicitGrantPolicy.class),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-
-        DataScopeCriteriaResult result = service.resolveReadScope(
-                "sales.contract",
-                "query",
-                Criteria.of().eq("status", "OPEN"),
-                Optional.of(CurrentUser.tenantUser("user-1", "User", "tenant-a"))
-        );
-
-        CompiledCriteria compiled = compile(result.criteria());
-        assertThat(result.crossTenant()).isFalse();
-        assertThat(compiled.getSql()).isEqualTo("\"status\" = :p0");
-    }
-
-    @Test
-    void shouldDenyInheritedDataGrantWhenNoDataGrantRoleExists() {
-        RoleService roleService = mock(RoleService.class);
-        RoleAction inherit = grant(DataScopePolicy.INHERIT_DATA_GRANT);
-        inherit.setActionCode("view");
-        EffectiveRoleGrant roleGrant = effectiveRoleGrant("role-1", RoleAssignmentType.EMPLOYMENT,
-                "position-1", "org-1", "dept-1", "position-1");
-        when(roleService.effectiveActionGrantsWithContext("user-1", "sales.contract", "view"))
-                .thenReturn(List.of(effectiveActionGrant(inherit, roleGrant)));
-        RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
-                roleService,
-                mock(TenantAdminImplicitGrantPolicy.class),
-                Optional.empty(),
-                Optional.empty(),
-                Optional.empty());
-
-        Criteria scoped = service.applyReadScope(
-                "sales.contract",
-                "query",
-                Criteria.of(),
-                Optional.of(CurrentUser.tenantUser("user-1", "User", "tenant-a"))
-        );
-
-        assertThat(compile(scoped).getSql()).contains("1 = 0");
-    }
-
-    @Test
     void shouldApplyReferenceDependencyScopeAsTargetPermissionSubquery() {
         RoleService roleService = mock(RoleService.class);
         whenActionGrants(roleService, "user-1", "sales.score", "view",
@@ -1117,6 +1070,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                referencePolicies(),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1140,7 +1094,7 @@ class RoleDataScopeCriteriaServiceTest {
     }
 
     @Test
-    void shouldDefaultReferenceDependencyActionToReference() {
+    void shouldDefaultReferenceDependencyActionToView() {
         RoleService roleService = mock(RoleService.class);
         whenActionGrants(roleService, "user-1", "sales.score", "view",
                 referenceGrant("studentId", null)
@@ -1151,6 +1105,7 @@ class RoleDataScopeCriteriaServiceTest {
         AtomicReference<String> requestedAction = new AtomicReference<>();
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                referencePolicies(),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1164,7 +1119,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
 
         assertThat(compile(scoped).getSql()).contains("\"studentId\" IN (SELECT \"id\"");
-        assertThat(requestedAction).hasValue(PlatformAction.REFERENCE.code());
+        assertThat(requestedAction).hasValue(PlatformAction.VIEW.code());
     }
 
     @Test
@@ -1179,6 +1134,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                referencePolicies(),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1207,6 +1163,7 @@ class RoleDataScopeCriteriaServiceTest {
         );
         RoleDataScopeCriteriaService service = new RoleDataScopeCriteriaService(
                 roleService,
+                referencePolicies(),
                 mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(),
                 Optional.empty(),
@@ -1220,6 +1177,13 @@ class RoleDataScopeCriteriaServiceTest {
         );
 
         assertThat(compile(scoped).getSql()).contains("1 = 0");
+    }
+
+    private RoleActionExecutionPolicyService referencePolicies() {
+        var policies = mock(RoleActionExecutionPolicyService.class);
+        when(policies.requireView("school.student", Optional.of(CurrentUser.tenantUser("user-1", "User", "tenant-a"))))
+                .thenReturn(PlatformAction.VIEW.executionPolicy());
+        return policies;
     }
 
     private void whenActionGrants(RoleService roleService,
@@ -1265,14 +1229,15 @@ class RoleDataScopeCriteriaServiceTest {
                                                   String departmentId,
                                                   String employeePositionId) {
         return new EffectiveRoleGrant(roleId, sourceType, sourceId, organizationId, departmentId, employeePositionId,
-                null, null);
+                null, null, null, null);
     }
 
     private EffectiveRoleGrant effectiveAccountRoleGrant(String roleId,
                                                          String userId,
                                                          ManagementScopeType scopeType,
                                                          String scopeId) {
-        return EffectiveRoleGrant.account(roleId, userId, scopeType, scopeId);
+        return new EffectiveRoleGrant(roleId, RoleAssignmentType.ACCOUNT, userId, null, null, null,
+                scopeType, scopeId, null, null);
     }
 
     private EffectiveRoleActionGrant effectiveActionGrant(RoleAction actionGrant, EffectiveRoleGrant roleGrant) {

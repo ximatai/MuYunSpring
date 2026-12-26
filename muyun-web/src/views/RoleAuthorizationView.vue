@@ -26,7 +26,6 @@ import {
   UiError,
   UiSelect,
   UiSpin,
-  UiSwitch,
   confirmAction,
 } from '@muyun/vue-ui-antdv';
 import type { UiDataTableColumn, UiDataTableRecord } from '@muyun/vue-ui-antdv';
@@ -34,7 +33,8 @@ import type {
   DataScopePolicy,
   Role,
   RoleAuthorizationModule,
-  RoleDataGrantActionMatrix,
+  RoleScopeDefaults,
+  RoleDefaultScope,
   RoleDataScopePolicyCatalog,
   RolePermissionAction,
 } from '@muyun/web-contracts';
@@ -83,7 +83,9 @@ const modules = ref<RoleAuthorizationModule[]>([]);
 const selectedModuleAlias = ref<string>();
 const moduleKeyword = ref('');
 const actions = ref<RolePermissionAction[]>([]);
-const dataGrantMatrix = ref<RoleDataGrantActionMatrix>();
+const defaults = ref<RoleScopeDefaults>();
+const defaultsVersion = ref<number>();
+const defaultsSnapshot = ref<string>();
 const dataScopeCatalog = ref<RoleDataScopePolicyCatalog>();
 const loading = ref(false);
 const loadingActions = ref(false);
@@ -92,15 +94,12 @@ const failure = shallowRef<OperationUsageError>();
 const error = computed(() =>
   failure.value ? resolveOperationErrorMessage(failure.value, language) : undefined,
 );
-const savedDataGrantSnapshot = ref<string>();
 const actionDrafts = new Map<string, RolePermissionAction[]>();
 const actionSnapshots = new Map<string, string>();
 const actionDraftVersion = ref(0);
 let disposeWorkspaceHandoffRecipient: (() => void) | undefined;
 
 const isGroup = computed(() => role.value?.roleKind === 'group');
-const isDataGrant = computed(() => role.value?.roleKind === 'dataGrant');
-const isEmploymentRole = computed(() => role.value?.assignmentType === 'employment');
 const isActionDrawerSurface = computed(() => Boolean(props.drawerContext));
 const roleTitle = computed(
   () =>
@@ -158,6 +157,42 @@ const moduleTreeRecords = computed(() => {
 const scopeOptions = computed(() =>
   (dataScopeCatalog.value?.options ?? []).map((option) => ({ value: option.code, label: option.title })),
 );
+const defaultOptions = computed(() =>
+  (dataScopeCatalog.value?.options ?? [])
+    .filter((option) => option.allowedAsDefault)
+    .map((option) => ({ value: option.code, label: option.title })),
+);
+const defaultFields = computed(() => [
+  {
+    key: 'read' as const,
+    label: language.t('platform.screen.RoleAuthorizationView.default-read', '默认读取范围'),
+  },
+  {
+    key: 'update' as const,
+    label: language.t('platform.screen.RoleAuthorizationView.default-update', '默认修改范围'),
+  },
+  {
+    key: 'delete' as const,
+    label: language.t('platform.screen.RoleAuthorizationView.default-delete', '默认删除范围'),
+  },
+]);
+
+function setDefaults(record: Role) {
+  defaultsVersion.value = record.version;
+  defaults.value = {
+    read: record.defaultReadScope ?? 'owner',
+    update: record.defaultUpdateScope ?? 'owner',
+    delete: record.defaultDeleteScope ?? 'owner',
+  };
+  defaultsSnapshot.value = JSON.stringify(defaults.value);
+}
+
+function actionOptions(record: UiDataTableRecord) {
+  return record.defaultScopeCategory === 'EXPLICIT'
+    ? scopeOptions.value.filter((option) => option.value !== 'roleDefault')
+    : scopeOptions.value;
+}
+
 const referenceDependencyOptions = computed(() =>
   (dataScopeCatalog.value?.referenceDependencies ?? []).map((dependency) => ({
     value: dependency.referenceFieldId,
@@ -170,9 +205,7 @@ const referenceDependencyByField = computed(
       (dataScopeCatalog.value?.referenceDependencies ?? []).map((item) => [item.referenceFieldId, item]),
     ),
 );
-const supportsDataScope = computed(
-  () => isEmploymentRole.value && actions.value.some((action) => Boolean(action.dataAuth)),
-);
+const supportsDataScope = computed(() => actions.value.some((action) => Boolean(action.dataAuth)));
 const actionColumns = computed<UiDataTableColumn[]>(() => [
   { key: 'title', title: language.t('platform.governance.tab.actions', '动作'), width: 160 },
   {
@@ -191,28 +224,7 @@ const actionColumns = computed<UiDataTableColumn[]>(() => [
       ]
     : []),
 ]);
-const dataGrantColumns = computed<UiDataTableColumn[]>(() => [
-  {
-    key: 'title',
-    title: language.t('platform.screen.RoleAuthorizationView.standard-action', '标准动作'),
-    width: 130,
-  },
-  {
-    key: 'configured',
-    title: language.t('platform.screen.RoleAuthorizationView.enable-template', '启用模板'),
-    width: 104,
-    align: 'center',
-  },
-  {
-    key: 'dataScopePolicy',
-    title: language.t('platform.screen.RoleAuthorizationView.data-scope', '数据范围'),
-    width: 160,
-  },
-]);
 const actionRows = computed(() => actions.value as unknown as UiDataTableRecord[]);
-const dataGrantRows = computed(
-  () => (dataGrantMatrix.value?.actions ?? []) as unknown as UiDataTableRecord[],
-);
 const isDrawerWorkspaceView = computed(
   () => props.drawer === true || (Boolean(workspaceInput) && workspaceViewHost?.presentation === 'drawer'),
 );
@@ -243,11 +255,9 @@ const workspaceContainerProps = computed(() =>
       ? { title: workspaceTitle.value }
       : {},
 );
-const dataGrantDirty = computed(() => {
-  const matrix = dataGrantMatrix.value;
-  if (!matrix || savedDataGrantSnapshot.value === undefined) return false;
-  return JSON.stringify(matrix.actions) !== savedDataGrantSnapshot.value;
-});
+const defaultsDirty = computed(
+  () => defaults.value && JSON.stringify(defaults.value) !== defaultsSnapshot.value,
+);
 const permissionMatrixDirty = computed(() => {
   return (
     actionDraftVersion.value >= 0 &&
@@ -256,7 +266,7 @@ const permissionMatrixDirty = computed(() => {
     )
   );
 });
-const authorizationDirty = computed(() => dataGrantDirty.value || permissionMatrixDirty.value);
+const authorizationDirty = computed(() => defaultsDirty.value || permissionMatrixDirty.value);
 useWorkspaceViewUnsavedState(
   () => language.t('platform.unsaved-source.RoleAuthorizationView', '角色授权'),
   () => authorizationDirty.value,
@@ -290,7 +300,9 @@ const authorizationPromotion = useWorkspaceViewPromotion({
   beforePromote: (input) =>
     handOffRoleAuthorizationWorkspaceSession(input, {
       selectedModuleAlias: selectedModuleAlias.value,
-      dataGrantMatrix: dataGrantMatrix.value,
+      defaults: defaults.value,
+      defaultsVersion: defaultsVersion.value,
+      defaultsSnapshot: defaultsSnapshot.value,
       actionDrafts: [...actionDrafts.entries()].map(([moduleAlias, draft]) => ({
         moduleAlias,
         actions: draft,
@@ -331,7 +343,7 @@ watch(
 );
 watch(selectedModuleAlias, () => void loadActions());
 watch(
-  [roleTitle, actionOperationSummary, authorizationDirty, saving, isGroup, isDataGrant],
+  [roleTitle, actionOperationSummary, authorizationDirty, saving, isGroup],
   configureActionDrawerPresentation,
   { immediate: true },
 );
@@ -353,11 +365,7 @@ function configureActionDrawerPresentation() {
     return;
   }
   drawer.setOperation({
-    summary: isDataGrant.value
-      ? authorizationDirty.value
-        ? language.t('platform.screen.ConstructionPlanCard.unconfirmed-changes', '有未确认修改')
-        : language.t('platform.screen.RoleAuthorizationView.unchanged', '未修改')
-      : actionOperationSummary.value,
+    summary: actionOperationSummary.value,
     actions: [
       {
         key: 'confirm-role-authorization',
@@ -387,15 +395,14 @@ async function load() {
   try {
     role.value = await roleContext.crud.view(roleId);
     if (role.value.roleKind === 'group') return;
-    if (role.value.roleKind === 'dataGrant') {
-      const [matrix, catalog] = await Promise.all([
-        client.dataGrantActionMatrix(roleId),
-        client.dataScopePolicyCatalog(roleId),
-      ]);
-      dataGrantMatrix.value = restoredWorkspaceSession?.dataGrantMatrix ?? matrix;
-      dataScopeCatalog.value = catalog;
-      savedDataGrantSnapshot.value = JSON.stringify(matrix.actions);
-      return;
+    if (!defaults.value) {
+      if (restoredWorkspaceSession?.defaults) {
+        defaults.value = restoredWorkspaceSession.defaults;
+        defaultsVersion.value = restoredWorkspaceSession.defaultsVersion;
+        defaultsSnapshot.value = restoredWorkspaceSession.defaultsSnapshot;
+      } else {
+        setDefaults(role.value);
+      }
     }
     modules.value = (await client.authorizationModules(roleId)).records;
     selectedModuleAlias.value =
@@ -416,14 +423,14 @@ async function load() {
 
 async function loadActions() {
   const moduleAlias = selectedModuleAlias.value;
-  if (!moduleAlias || isDataGrant.value || isGroup.value) return;
+  if (!moduleAlias || isGroup.value) return;
   loadingActions.value = true;
   try {
     const [matrix, catalog] = await Promise.all([
       client.permissionMatrix(roleId, [moduleAlias]),
       client.dataScopePolicyCatalog(roleId, moduleAlias),
     ]);
-    const fetchedActions = (matrix.modules[0]?.actions ?? []).map(normalizeEmploymentDataScope);
+    const fetchedActions = (matrix.modules[0]?.actions ?? []).map(normalizeDataScope);
     const restoredDraft = restoredWorkspaceSession?.actionDrafts?.find(
       (draft) => draft.moduleAlias === moduleAlias,
     )?.actions;
@@ -447,11 +454,11 @@ async function loadActions() {
 }
 
 function updateAction(action: RolePermissionAction, granted: boolean) {
-  if (granted && action.dataAuth && isEmploymentRole.value && !action.dataScopePolicy) {
-    action.dataScopePolicy = 'inheritDataGrant';
+  if (granted && action.dataAuth && !action.dataScopePolicy) {
+    action.dataScopePolicy = initialScope(action);
   }
   if (granted && action.dataScopePolicy === 'referenceDependency' && !action.referenceFieldId) {
-    action.dataScopePolicy = 'inheritDataGrant';
+    action.dataScopePolicy = initialScope(action);
   }
   action.granted = granted;
   actionDraftVersion.value += 1;
@@ -463,12 +470,6 @@ function updateAllActions(granted: boolean) {
 
 function updateActionScope(action: RolePermissionAction, value: unknown) {
   action.dataScopePolicy = String(value || 'none') as DataScopePolicy;
-  if (action.dataScopePolicy === 'referenceDependency') {
-    action.referenceFieldId = undefined;
-    action.referenceActionCode = undefined;
-    actionDraftVersion.value += 1;
-    return;
-  }
   action.referenceFieldId = undefined;
   action.referenceActionCode = undefined;
   actionDraftVersion.value += 1;
@@ -489,59 +490,38 @@ function selectValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' ? value : undefined;
 }
 
-function displayedDataScopePolicy(action: RolePermissionAction): DataScopePolicy {
-  return action.dataScopePolicy ?? 'inheritDataGrant';
+function initialScope(action: RolePermissionAction): DataScopePolicy | undefined {
+  return action.defaultScopeCategory === 'EXPLICIT' ? undefined : 'roleDefault';
 }
 
-function isEmploymentDataScopeAction(record: UiDataTableRecord) {
-  return Boolean(record.dataAuth) && isEmploymentRole.value;
+function displayedDataScopePolicy(action: RolePermissionAction) {
+  return action.dataScopePolicy ?? initialScope(action);
 }
 
-function isEmploymentDataScopeColumn(column: UiDataTableColumn, record: UiDataTableRecord) {
-  return column.key === 'dataScopePolicy' && isEmploymentDataScopeAction(record);
+function isDataScopeAction(record: UiDataTableRecord) {
+  return Boolean(record.dataAuth);
 }
 
-function normalizeEmploymentDataScope(action: RolePermissionAction): RolePermissionAction {
-  if (isEmploymentRole.value && action.dataAuth && action.dataScopePolicy === 'none') {
-    return { ...action, dataScopePolicy: 'inheritDataGrant' };
+function isDataScopeColumn(column: UiDataTableColumn, record: UiDataTableRecord) {
+  return column.key === 'dataScopePolicy' && isDataScopeAction(record);
+}
+
+function normalizeDataScope(action: RolePermissionAction): RolePermissionAction {
+  if (action.dataAuth && action.dataScopePolicy === 'none') {
+    return { ...action, dataScopePolicy: initialScope(action) };
   }
   return action;
-}
-
-async function saveDataGrantMatrix() {
-  if (!dataGrantMatrix.value) return;
-  saving.value = true;
-  try {
-    const result = await client.replaceDataGrantActions(
-      roleId,
-      dataGrantMatrix.value.actions.map((action) => ({
-        actionCode: action.actionCode,
-        dataScopePolicy: action.dataScopePolicy,
-        enabled: action.configured,
-      })),
-    );
-    await handlePlatformActionSuccess(result, {
-      language,
-      source: 'role-authorization',
-      phase: 'action',
-      fallbackMessage: language.t(
-        'platform.screen.RoleAuthorizationView.data-permission-template-saved',
-        '数据权限模板已保存',
-      ),
-    });
-    savedDataGrantSnapshot.value = JSON.stringify(dataGrantMatrix.value.actions);
-  } catch (cause) {
-    presentPlatformError(cause, { language, source: 'role-authorization', phase: 'action' });
-  } finally {
-    saving.value = false;
-  }
 }
 
 async function savePermissionMatrix() {
   const dirtyDrafts = [...actionDrafts.entries()].filter(
     ([moduleAlias, draft]) => actionSnapshots.get(moduleAlias) !== JSON.stringify(draft),
   );
-  if (!dirtyDrafts.length) return;
+  if (!dirtyDrafts.length && !defaultsDirty.value) return;
+  const update =
+    defaultsDirty.value && defaults.value && defaultsVersion.value != null
+      ? { defaults: { ...defaults.value }, version: defaultsVersion.value }
+      : undefined;
   saving.value = true;
   try {
     const result = await client.replacePermissionMatrix(
@@ -551,10 +531,8 @@ async function savePermissionMatrix() {
           moduleAlias,
           actionCode: action.actionCode,
           granted: Boolean(action.granted),
-          dataScopePolicy:
-            action.granted && action.dataAuth && isEmploymentRole.value
-              ? (action.dataScopePolicy ?? 'inheritDataGrant')
-              : undefined,
+          tenantScopePolicy: action.tenantScopePolicy,
+          dataScopePolicy: action.granted && action.dataAuth ? displayedDataScopePolicy(action) : undefined,
           referenceFieldId:
             action.granted && action.dataScopePolicy === 'referenceDependency'
               ? action.referenceFieldId
@@ -565,7 +543,12 @@ async function savePermissionMatrix() {
               : undefined,
         })),
       ),
+      update,
     );
+    if (update) {
+      defaultsSnapshot.value = JSON.stringify(update.defaults);
+      defaultsVersion.value = update.version + 1;
+    }
     await handlePlatformActionSuccess(result, {
       language,
       source: 'role-authorization',
@@ -585,10 +568,6 @@ async function savePermissionMatrix() {
 }
 
 async function confirmAuthorization() {
-  if (isDataGrant.value) {
-    await saveDataGrantMatrix();
-    return;
-  }
   await savePermissionMatrix();
 }
 
@@ -626,7 +605,9 @@ function receiveWorkspaceHandoff(
 ) {
   if (authorizationDirty.value) return false;
   selectedModuleAlias.value = session.selectedModuleAlias;
-  dataGrantMatrix.value = session.dataGrantMatrix;
+  defaults.value = session.defaults;
+  defaultsVersion.value = session.defaultsVersion;
+  defaultsSnapshot.value = session.defaultsSnapshot;
   actionDrafts.clear();
   actionSnapshots.clear();
   session.actionDrafts?.forEach(({ moduleAlias, actions: draft }) => actionDrafts.set(moduleAlias, draft));
@@ -705,76 +686,6 @@ function scopeTitle(value: Role | undefined) {
           )
         "
       />
-      <RecordExplorerPanel
-        v-else-if="isDataGrant && dataGrantMatrix"
-        class="data-grant-content"
-        :title="
-          usesStandaloneWorkspaceShell
-            ? language.t('platform.screen.RoleAuthorizationView.data-permission-template', '数据权限模板')
-            : language.t(
-                'platform.screen.RoleAuthorizationView.data-permission-template-value',
-                '数据权限模板 - {value1}',
-                { value1: roleTitle },
-              )
-        "
-        :searchable="false"
-        @refresh="load"
-      >
-        <header class="panel-title">
-          <div>
-            <h3>
-              {{
-                language.t(
-                  'platform.screen.RoleAuthorizationView.data-scope-templates-for-standard-actions',
-                  '标准动作的数据范围模板',
-                )
-              }}
-            </h3>
-            <p>
-              {{
-                language.t(
-                  'platform.screen.RoleAuthorizationView.a-template-takes-effect-only-when-a-standard-role-action',
-                  '模板只会在具体任职的普通角色动作选择“继承数据授权角色”时生效。',
-                )
-              }}
-            </p>
-          </div>
-          <UiButton
-            v-if="!isWorkspaceView"
-            type="primary"
-            :disabled="!authorizationDirty"
-            :loading="saving"
-            @click="confirmAuthorization"
-          >
-            {{ language.t('platform.screen.UiModal.confirmText', '确认') }}
-          </UiButton>
-        </header>
-        <UiDataTable :columns="dataGrantColumns" :rows="dataGrantRows" row-key="actionCode" horizontal-scroll>
-          <template #cell="{ column, record }">
-            <template v-if="column.key === 'title'">
-              <strong>{{ record.title || record.actionCode }}</strong>
-              <small>{{ record.actionCode }}</small>
-            </template>
-            <UiSwitch
-              v-else-if="column.key === 'configured'"
-              :checked="Boolean(record.configured)"
-              :disabled="saving"
-              @change="record.configured = $event"
-            />
-            <UiSelect
-              v-else
-              :value="record.dataScopePolicy as DataScopePolicy"
-              :options="scopeOptions"
-              :disabled="!record.configured || saving"
-              :placeholder="
-                language.t('platform.screen.RoleAuthorizationView.select-a-data-scope', '请选择数据范围')
-              "
-              :allow-clear="false"
-              @update:value="record.dataScopePolicy = String($event || '')"
-            />
-          </template>
-        </UiDataTable>
-      </RecordExplorerPanel>
       <section
         v-else
         :class="['authorization-layout', { 'authorization-layout--compact-actions': !supportsDataScope }]"
@@ -811,6 +722,19 @@ function scopeTitle(value: Role | undefined) {
               {{ language.t('platform.screen.UiModal.confirmText', '确认') }}
             </UiButton>
           </template>
+          <div v-if="defaults && defaultsVersion != null && defaultOptions.length" class="role-defaults">
+            <label v-for="field in defaultFields" :key="field.key">
+              {{ field.label }}
+              <UiSelect
+                :value="defaults[field.key]"
+                :options="defaultOptions"
+                :aria-label="field.label"
+                :allow-clear="false"
+                :disabled="saving || loadingActions"
+                @update:value="defaults[field.key] = $event as RoleDefaultScope"
+              />
+            </label>
+          </div>
           <UiSpin
             v-if="loadingActions"
             :tip="language.t('platform.screen.RoleAuthorizationView.loading-module-actions', '加载模块动作')"
@@ -856,13 +780,10 @@ function scopeTitle(value: Role | undefined) {
                 :disabled="saving"
                 @change="updateAction(record as unknown as RolePermissionAction, $event)"
               />
-              <div
-                v-else-if="record.dataAuth && isEmploymentRole && Boolean(record.granted)"
-                class="data-scope-editor"
-              >
+              <div v-else-if="record.dataAuth && Boolean(record.granted)" class="data-scope-editor">
                 <UiSelect
                   :value="displayedDataScopePolicy(record as unknown as RolePermissionAction)"
-                  :options="scopeOptions"
+                  :options="actionOptions(record)"
                   :disabled="saving"
                   :allow-clear="false"
                   @update:value="updateActionScope(record as unknown as RolePermissionAction, $event)"
@@ -896,7 +817,7 @@ function scopeTitle(value: Role | undefined) {
                   }}</small>
                 </template>
               </div>
-              <span v-else-if="isEmploymentDataScopeColumn(column, record)">—</span>
+              <span v-else-if="isDataScopeColumn(column, record)">—</span>
               <span v-else class="not-applicable">{{
                 language.t('platform.screen.RoleAuthorizationView.not-applicable', '不适用')
               }}</span>
@@ -961,8 +882,7 @@ small {
   }
 }
 .module-panel,
-.action-panel,
-.data-grant-content {
+.action-panel {
   min-width: 0;
 }
 .module-panel {
@@ -999,9 +919,17 @@ small {
 .action-panel :deep(.ant-table-body) {
   overscroll-behavior: contain;
 }
-.data-grant-content {
+.role-defaults {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.role-defaults label {
   display: grid;
-  gap: 16px;
+  gap: 4px;
+  min-width: 128px;
+  flex: 1;
 }
 .authorization-table {
   width: 100%;

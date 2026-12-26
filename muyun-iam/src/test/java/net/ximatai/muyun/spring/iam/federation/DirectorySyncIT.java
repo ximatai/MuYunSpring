@@ -272,7 +272,6 @@ class DirectorySyncIT {
                         positions,
                         employeeAccounts,
                         organizations,
-                        mock(RoleDataGrantActionDao.class),
                         mock(TenantApplicationService.class),
                         beans.getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
         var lifecycle = new DirectorySourceLifecycle(employeeAccounts, positions, roles, revocations);

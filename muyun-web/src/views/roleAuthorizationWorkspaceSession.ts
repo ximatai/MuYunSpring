@@ -1,4 +1,4 @@
-import type { RoleDataGrantActionMatrix, RolePermissionAction } from '@muyun/web-contracts';
+import type { RoleScopeDefaults, RolePermissionAction } from '@muyun/web-contracts';
 import {
   handOffWorkspaceViewSession,
   registerWorkspaceViewHandoffRecipient,
@@ -11,7 +11,9 @@ import {
 
 export interface RoleAuthorizationWorkspaceSession {
   selectedModuleAlias?: string;
-  dataGrantMatrix?: RoleDataGrantActionMatrix;
+  defaults?: RoleScopeDefaults;
+  defaultsVersion?: number;
+  defaultsSnapshot?: string;
   actionDrafts?: Array<{
     moduleAlias: string;
     actions: RolePermissionAction[];

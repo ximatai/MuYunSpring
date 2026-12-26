@@ -25,7 +25,8 @@ class PlatformActionTest {
         assertThat(PlatformAction.VIEW.permissionActionCode()).isEqualTo("view");
         assertThat(PlatformAction.QUERY.permissionActionCode()).isEqualTo("view");
         assertThat(PlatformAction.TREE.permissionActionCode()).isEqualTo("view");
-        assertThat(PlatformAction.REFERENCE.permissionActionCode()).isEqualTo("view");
+        assertThat(PlatformAction.REFERENCE.permissionActionCode()).isEqualTo("reference");
+        assertThat(PlatformAction.EXPORT.permissionActionCode()).isEqualTo("export");
         assertThat(PlatformAction.ENABLE.permissionActionCode()).isEqualTo("enable");
         assertThat(PlatformAction.DISABLE.permissionActionCode()).isEqualTo("enable");
         assertThat(PlatformAction.BATCH_DELETE.permissionActionCode()).isEqualTo("delete");

@@ -475,7 +475,9 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
                                 "sort", "enable", "disable", "accountRoleGrants", "employmentRoleGrants",
-                                "rolePermissions");
+                                "rolePermissions", "explainPermissions");
+                assertThat(definition.actions()).filteredOn(action -> List.of("view", "query", "update", "delete")
+                        .contains(action.actionCode())).hasSize(4).allMatch(action -> !action.dataAuth());
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("accountRoleGrants"))
                         .singleElement()
                         .satisfies(action -> assertCustomRecordAction(action, "accountRoleGrants", "账号角色授权"));

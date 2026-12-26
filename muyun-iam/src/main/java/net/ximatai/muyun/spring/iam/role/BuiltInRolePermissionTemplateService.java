@@ -38,7 +38,7 @@ public class BuiltInRolePermissionTemplateService {
     }
 
     public int applyOrganizationAdminTemplate(String roleId) {
-        return applyTemplate(roleId, ORGANIZATION_ADMIN_MODULE_ALIASES, DataScopePolicy.NONE,
+        return applyTemplate(roleId, ORGANIZATION_ADMIN_MODULE_ALIASES, DataScopePolicy.ALL,
                 ORGANIZATION_ADMIN_EXCLUDED_ACTIONS);
     }
 

@@ -121,7 +121,10 @@ class WorkflowSubmitAuthorizationContractTest {
     void disablingStaticDataScopeDoesNotBypassActionAuthorization(boolean scopedAbility) {
         publishAction(true, false);
         var roleService = mock(net.ximatai.muyun.spring.iam.role.RoleService.class);
-        var authorization = new net.ximatai.muyun.spring.iam.role.RoleActionExecutionPolicyService(roleService);
+        var authorization = new net.ximatai.muyun.spring.iam.role.RoleActionExecutionPolicyService(roleService,
+                mock(net.ximatai.muyun.spring.iam.tenant.TenantApplicationService.class),
+                mock(net.ximatai.muyun.spring.iam.role.TenantAdminImplicitGrantPolicy.class),
+                mock(net.ximatai.muyun.spring.platform.module.PlatformModuleActionService.class));
         var ability = scopedAbility
                 ? mock(DataScopeAbility.class, CALLS_REAL_METHODS)
                 : mock(net.ximatai.muyun.spring.ability.CrudAbility.class);

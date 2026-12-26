@@ -114,7 +114,7 @@ class RoleScopePageSelectionResolverTest {
                 .extracting(PageContextBindingDefinition::targetKey).containsExactly("ownerScopeKey");
         assertThat(bindings).filteredOn(binding -> binding.target() == PageContextTarget.FORM_DEFAULT)
                 .extracting(PageContextBindingDefinition::targetKey)
-                .containsExactly("ownerScopeType", "ownerScopeId", "ownerScopeKey");
+                .containsExactly("ownerScopeType", "ownerScopeId", "ownerScopeKey", "sharePolicy");
         assertThat(bindings).filteredOn(binding -> binding.target() == PageContextTarget.MUTATION_CONSTRAINT)
                 .extracting(PageContextBindingDefinition::targetKey)
                 .containsExactly("ownerScopeType", "ownerScopeId", "ownerScopeKey", "tenantId");

@@ -38,15 +38,6 @@ public class StaticModuleActionRegistry {
                 .toList();
     }
 
-    public boolean isGrantable(String moduleAlias, PlatformAction action) {
-        if (action == null || !action.actionAuth()) {
-            return false;
-        }
-        return declaredActions(moduleAlias)
-                .map(actions -> actions.contains(action))
-                .orElse(true);
-    }
-
     private Optional<Set<PlatformAction>> declaredActions(String moduleAlias) {
         return Optional.ofNullable(moduleActions.get(PlatformNameRules.requireModuleAlias(moduleAlias)));
     }

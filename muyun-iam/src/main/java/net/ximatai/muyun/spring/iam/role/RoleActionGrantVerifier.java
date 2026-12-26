@@ -2,28 +2,14 @@ package net.ximatai.muyun.spring.iam.role;
 
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 
+/** Resolve both the permission key and data-scope requirement from the same action declaration. */
+@FunctionalInterface
 public interface RoleActionGrantVerifier {
-    String resolveGrantablePermissionActionCode(String moduleAlias, String actionCode);
-
-    default boolean requiresDataScope(String moduleAlias, String actionCode) {
-        return false;
-    }
+    GrantableAction requireGrantableAction(String moduleAlias, String actionCode);
 
     static RoleActionGrantVerifier platformActionsOnly() {
-        return new RoleActionGrantVerifier() {
-            @Override
-            public String resolveGrantablePermissionActionCode(String moduleAlias, String actionCode) {
-                return PlatformAction.fromCode(actionCode)
-                        .map(PlatformAction::permissionActionCode)
-                        .orElseThrow(() -> new IllegalArgumentException("unsupported actionCode: " + actionCode));
-            }
-
-            @Override
-            public boolean requiresDataScope(String moduleAlias, String actionCode) {
-                return PlatformAction.fromCode(actionCode)
-                        .map(PlatformAction::dataAuth)
-                        .orElse(false);
-            }
-        };
+        return (module, code) -> PlatformAction.fromCode(code)
+                .map(action -> GrantableAction.ofPlatformDefaults(module, action))
+                .orElseThrow(() -> new IllegalArgumentException("unsupported actionCode: " + code));
     }
 }

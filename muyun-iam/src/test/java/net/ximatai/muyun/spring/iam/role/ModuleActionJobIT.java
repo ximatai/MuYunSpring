@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
 import net.ximatai.muyun.database.core.orm.*;
@@ -82,8 +83,12 @@ class ModuleActionJobIT {
         when(roles.hasActionPermission(anyString(), anyString(), anyString())).thenReturn(true);
         var grant = new RoleAction(); grant.setDataScopePolicy(DataScopePolicy.OWNER);
         when(roles.effectiveActionGrantsWithContext(anyString(), anyString(), anyString())).thenReturn(List.of(new EffectiveRoleActionGrant(grant, null)));
-        var policies = new RoleActionExecutionPolicyService(roles); policies.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
-        var scopes = new RoleDataScopeCriteriaService(roles, mock(TenantAdminImplicitGrantPolicy.class), Optional.empty(), Optional.empty(), Optional.empty());
+        var policies = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class));
+        policies.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
+        var scopes = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class),
+                Optional.empty(), Optional.empty(), Optional.empty());
         scopes.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
         var accountService = mock(UserAccountService.class); when(accountService.getDao()).thenReturn(accounts);
         when(accountService.passwordChangeRequired(any(), any())).thenAnswer(call -> ((UserAccount) call.getArgument(0)).getPasswordStatus() == PasswordStatus.RESET_REQUIRED);

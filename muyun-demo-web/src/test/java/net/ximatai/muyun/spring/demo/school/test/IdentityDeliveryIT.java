@@ -103,8 +103,10 @@ class IdentityDeliveryIT {
                 accounts.bindAccount(employee.getId(), binding);
                 target = role(tenant, "绑定目标");
                 Role grant = role(tenant, "绑定经办员");
-                roles.grantAction(grant.getId(), "iam.role", "accountRoleGrants");
-                roles.grantAction(grant.getId(), "iam.employee", "employeeAccounts");
+                roles.grantAction(grant.getId(), "iam.role", "accountRoleGrants",
+                        DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
+                roles.grantAction(grant.getId(), "iam.employee", "employeeAccounts",
+                        DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
                 roles.grantAccountRoleResult(grant.getId(), operator.getId(), tenant);
             }
             try (var scope = TenantContext.use(tenant + "_other")) { user("pick_50%_exact", true); }

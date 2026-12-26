@@ -9,6 +9,7 @@ import net.ximatai.muyun.spring.iam.organization.Organization;
 import net.ximatai.muyun.spring.iam.organization.OrganizationService;
 import net.ximatai.muyun.spring.iam.role.RoleOwnerScopeType;
 import net.ximatai.muyun.spring.iam.role.RoleService;
+import net.ximatai.muyun.spring.iam.role.RoleSharePolicy;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
 import net.ximatai.muyun.spring.platform.web.PageContextValue;
 import net.ximatai.muyun.spring.platform.web.PageSelectionContextRequest;
@@ -53,6 +54,7 @@ final class RoleScopePageSelectionResolver implements PageSelectionContextResolv
                 "ownerScopeType", PageContextValue.of(scope.type()),
                 "ownerScopeId", PageContextValue.of(scope.id()),
                 "ownerScopeKey", PageContextValue.of(scope.key()),
+                "sharePolicy", PageContextValue.of(RoleSharePolicy.defaultFor(scope.type())),
                 "tenantId", PageContextValue.of(scope.tenantId())
         ));
     }

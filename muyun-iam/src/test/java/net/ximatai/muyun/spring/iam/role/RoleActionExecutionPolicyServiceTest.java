@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
 import net.ximatai.muyun.spring.common.exception.AuthenticationRequiredException;
 import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
@@ -31,7 +32,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldAllowSystemUserWithoutRoleLookup() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(context(CurrentUser.systemUser("system", "System")));
 
@@ -45,7 +46,7 @@ class RoleActionExecutionPolicyServiceTest {
     void shouldAllowWhenRoleActionIsEnabled() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.hasActionPermission("user-1", "sales.contract", "view")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(context(CurrentUser.tenantUser("user-1", "Alice", "tenant_a")));
 
@@ -63,7 +64,7 @@ class RoleActionExecutionPolicyServiceTest {
         CurrentUser user = CurrentUser.tenantUser("user-1", "Alice", "tenant_a");
         when(tenantAdminPolicy.grants(user, "sales.contract", PlatformAction.QUERY.executionPolicy())).thenReturn(true);
         RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService,
-                tenantApplicationService, tenantAdminPolicy);
+                tenantApplicationService, tenantAdminPolicy, mock(PlatformModuleActionService.class));
 
         ActionAuthorizationResult result = policy.authorize(context(user));
 
@@ -81,7 +82,7 @@ class RoleActionExecutionPolicyServiceTest {
         org.mockito.Mockito.doThrow(new ApplicationNotOpenedException("tenant_a", "sales"))
                 .when(tenantApplicationService).requireModuleAvailable("tenant_a", "sales.contract");
         RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService,
-                tenantApplicationService, tenantAdminPolicy);
+                tenantApplicationService, tenantAdminPolicy, mock(PlatformModuleActionService.class));
 
         assertThatThrownBy(() -> policy.authorize(context(CurrentUser.tenantUser("user-1", "Alice", "tenant_a"))))
                 .isInstanceOf(ApplicationNotOpenedException.class);
@@ -101,7 +102,7 @@ class RoleActionExecutionPolicyServiceTest {
         TenantAdminImplicitGrantPolicy tenantAdminPolicy = new TenantAdminImplicitGrantPolicy(roleService,
                 tenantApplicationService, actionResolver);
         RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService,
-                tenantApplicationService, tenantAdminPolicy);
+                tenantApplicationService, tenantAdminPolicy, mock(PlatformModuleActionService.class));
 
         assertThatThrownBy(() -> policy.authorize(ActionExecutionContext.ofActionCode(
                 "iam.tenant", "query", Set.of(), Optional.of(user))))
@@ -117,7 +118,8 @@ class RoleActionExecutionPolicyServiceTest {
         org.mockito.Mockito.doThrow(new ApplicationNotOpenedException("tenant_a", "sales"))
                 .when(tenantApplicationService).requireModuleAvailable("tenant_a", "sales.contract");
         RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService,
-                tenantApplicationService);
+                tenantApplicationService, mock(TenantAdminImplicitGrantPolicy.class),
+                mock(PlatformModuleActionService.class));
 
         assertThatThrownBy(() -> policy.authorize(context(CurrentUser.tenantUser("user-1", "Alice", "tenant_a"))))
                 .isInstanceOf(ApplicationNotOpenedException.class)
@@ -132,7 +134,8 @@ class RoleActionExecutionPolicyServiceTest {
         RoleService roleService = mock(RoleService.class);
         TenantApplicationService tenantApplicationService = mock(TenantApplicationService.class);
         RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService,
-                tenantApplicationService);
+                tenantApplicationService, mock(TenantAdminImplicitGrantPolicy.class),
+                mock(PlatformModuleActionService.class));
 
         policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
@@ -151,7 +154,7 @@ class RoleActionExecutionPolicyServiceTest {
         RoleService roleService = mock(RoleService.class);
         BusinessPrincipal principal = BusinessPrincipal.employee("employee-1", "org-1", "dept-1");
         when(roleService.hasActionPermission(principal, "sales.contract", "view")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         try (ActingContextHolder.Scope ignored = ActingContextHolder.use(new ActingContext(
                 "delegation-1",
@@ -174,7 +177,7 @@ class RoleActionExecutionPolicyServiceTest {
         RoleService roleService = mock(RoleService.class);
         BusinessPrincipal principal = BusinessPrincipal.employee("employee-1", "org-1", "dept-1");
         when(roleService.hasActionPermission("assistant-user", "sales.contract", "view")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         try (ActingContextHolder.Scope ignored = ActingContextHolder.use(new ActingContext(
                 "delegation-1",
@@ -197,7 +200,7 @@ class RoleActionExecutionPolicyServiceTest {
         RoleService roleService = mock(RoleService.class);
         BusinessPrincipal principal = BusinessPrincipal.employee("employee-1", "org-1", "dept-1");
         when(roleService.hasActionPermission("assistant-user", "sales.contract", "view")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         try (ActingContextHolder.Scope ignored = ActingContextHolder.use(new ActingContext(
                 "delegation-1",
@@ -218,7 +221,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldRejectWhenActingOperatorDoesNotMatchCurrentUser() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         try (ActingContextHolder.Scope ignored = ActingContextHolder.use(new ActingContext(
                 "delegation-1",
@@ -238,7 +241,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldRejectWhenNoRoleActionMatches() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         assertThatThrownBy(() -> policy.requireAuthorized(context(CurrentUser.tenantUser("user-1", "Alice", "tenant_a"))))
                 .isInstanceOf(PlatformAccessDeniedException.class)
@@ -247,7 +250,7 @@ class RoleActionExecutionPolicyServiceTest {
 
     @Test
     void shouldRejectAnonymousAction() {
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(mock(RoleService.class));
+        RoleActionExecutionPolicyService policy = policyFor(mock(RoleService.class));
 
         assertThatThrownBy(() -> policy.requireAuthorized(ActionExecutionContext.ofActionCode(
                 "sales.contract",
@@ -261,7 +264,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldAllowAnonymousPolicyWithoutCurrentUser() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
@@ -279,7 +282,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldAllowLoginOnlyPolicyWithoutRoleLookup() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
@@ -296,7 +299,7 @@ class RoleActionExecutionPolicyServiceTest {
     @Test
     void shouldAllowActionAuthDisabledPolicyWithoutRoleLookup() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
@@ -311,14 +314,35 @@ class RoleActionExecutionPolicyServiceTest {
     }
 
     @Test
+    void exportAndViewAreBothRequiredAndReferenceIsIndependent() {
+        var roles = mock(RoleService.class);
+        var catalog = mock(PlatformModuleActionService.class);
+        when(catalog.requireExecutionPolicy("sales.contract", "view")).thenReturn(PlatformAction.VIEW.executionPolicy());
+        var policy = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), catalog);
+        var user = Optional.of(CurrentUser.tenantUser("user-1", "Alice", "tenant_a"));
+        var export = ActionExecutionContext.ofPlatformAction("sales.contract", PlatformAction.EXPORT, Set.of(), user);
+        var reference = ActionExecutionContext.ofPlatformAction("sales.contract", PlatformAction.REFERENCE, Set.of(), user);
+        when(roles.hasActionPermission("user-1", "sales.contract", "view")).thenReturn(true);
+        assertThatThrownBy(() -> policy.authorize(export)).isInstanceOf(PlatformAccessDeniedException.class);
+        assertThatThrownBy(() -> policy.authorize(reference)).isInstanceOf(PlatformAccessDeniedException.class);
+        when(roles.hasActionPermission("user-1", "sales.contract", "export")).thenReturn(true);
+        assertThat(policy.authorize(export).permissionActionCode()).isEqualTo("export");
+        when(roles.hasActionPermission("user-1", "sales.contract", "view")).thenReturn(false);
+        assertThatThrownBy(() -> policy.authorize(export)).isInstanceOf(PlatformAccessDeniedException.class);
+        when(roles.hasActionPermission("user-1", "sales.contract", "reference")).thenReturn(true);
+        assertThat(policy.authorize(reference).permissionActionCode()).isEqualTo("reference");
+    }
+
+    @Test
     void shouldUseInheritedActionCodeForRoleLookup() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.hasActionPermission("user-1", "sales.contract", "view")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
-                new ActionExecutionPolicy("export", PlatformActionLevel.LIST,
+                new ActionExecutionPolicy("print", PlatformActionLevel.LIST,
                         ActionAccessMode.AUTH_REQUIRED, true, false, ActionDefaultGrantPolicy.NONE, "view"),
                 Set.of(),
                 Optional.of(CurrentUser.tenantUser("user-1", "Alice", "tenant_a"))
@@ -333,7 +357,7 @@ class RoleActionExecutionPolicyServiceTest {
     void shouldAuthorizeMenuActionWithMenuPermissionInsteadOfViewPermission() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.hasActionPermission("user-1", "sales.contract", "menu")).thenReturn(true);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPlatformAction(
                 "sales.contract",
@@ -349,9 +373,41 @@ class RoleActionExecutionPolicyServiceTest {
     }
 
     @Test
+    void anActingPrincipalDoesNotAcquireTheOperatorsDefaultOrImplicitAdministratorAccess() {
+        var roles = mock(RoleService.class);
+        var policy = policyFor(roles);
+        var operator = CurrentUser.tenantUser("operator", "Operator", "tenant_a");
+        var principal = BusinessPrincipal.employee("employee-1", "org-1", "dept-1");
+        var action = new ActionExecutionPolicy("view", PlatformActionLevel.RECORD, ActionAccessMode.AUTH_REQUIRED,
+                true, true, ActionDefaultGrantPolicy.OWNER, null);
+        try (var ignored = ActingContextHolder.use(new ActingContext(
+                "delegation-1", operator, principal, "sales.contract", "view"))) {
+            assertThatThrownBy(() -> policy.authorize(ActionExecutionContext.ofPolicy(
+                    "sales.contract", action, Set.of(), Optional.of(operator))))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+            verify(roles).hasActionPermission(principal, "sales.contract", "view");
+        }
+    }
+
+    @Test
+    void exportCannotMixAnActingPermissionWithTheOperatorsViewPermission() {
+        var roles = mock(RoleService.class);
+        var policy = policyFor(roles);
+        var operator = CurrentUser.tenantUser("operator", "Operator", "tenant_a");
+        var principal = BusinessPrincipal.employee("employee-1", "org-1", "dept-1");
+        when(roles.hasActionPermission(principal, "sales.contract", "export")).thenReturn(true);
+        try (var ignored = ActingContextHolder.use(new ActingContext(
+                "delegation-1", operator, principal, "sales.contract", "export"))) {
+            assertThatThrownBy(() -> policy.authorize(ActionExecutionContext.ofPlatformAction(
+                    "sales.contract", PlatformAction.EXPORT, Set.of(), Optional.of(operator))))
+                    .isInstanceOf(PlatformAccessDeniedException.class);
+        }
+    }
+
+    @Test
     void shouldAllowDefaultAuthenticatedGrantWithoutRoleLookup() {
         RoleService roleService = mock(RoleService.class);
-        RoleActionExecutionPolicyService policy = new RoleActionExecutionPolicyService(roleService);
+        RoleActionExecutionPolicyService policy = policyFor(roleService);
 
         ActionAuthorizationResult result = policy.authorize(ActionExecutionContext.ofPolicy(
                 "sales.contract",
@@ -373,4 +429,9 @@ class RoleActionExecutionPolicyServiceTest {
                 Optional.of(user)
         );
     }
+    private RoleActionExecutionPolicyService policyFor(RoleService roles) {
+        return new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class));
+    }
+
 }

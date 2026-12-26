@@ -19,16 +19,26 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class PlatformRoleActionGrantVerifierTest {
+class RoleActionGrantVerifierTest {
+    @Test
+    void missingActionCodeDoesNotSelectTheFirstAction() {
+        var verifier = new RoleGrantableActionResolver(mock(PlatformModuleService.class),
+                mock(PlatformModuleActionService.class));
+        assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("actionCode");
+        assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", " "))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("actionCode");
+    }
+
     @Test
     void shouldRejectMissingModule() {
         PlatformModuleService moduleService = mock(PlatformModuleService.class);
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 mock(PlatformModuleActionService.class)
         );
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("sales.contract", "query"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("sales.contract", "query"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("existing module");
     }
@@ -40,12 +50,12 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleService.resolveVisibleModule("sales.contract"))
                 .thenReturn(module("sales.contract", ModuleKind.STATIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of());
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService
         );
 
-        assertThat(verifier.resolveGrantablePermissionActionCode("sales.contract", "query")).isEqualTo("view");
+        assertThat(verifier.requireGrantableAction("sales.contract", "query").permissionActionCode()).isEqualTo("view");
     }
 
     @Test
@@ -55,16 +65,16 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleService.resolveVisibleModule("sales.contract"))
                 .thenReturn(module("sales.contract", ModuleKind.STATIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of());
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService,
                 new StaticModuleActionRegistry(Map.of("sales.contract", List.of(PlatformAction.QUERY)))
         );
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("sales.contract", "delete"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("sales.contract", "delete"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
-        assertThat(verifier.resolveGrantablePermissionActionCode("sales.contract", "query")).isEqualTo("view");
+        assertThat(verifier.requireGrantableAction("sales.contract", "query").permissionActionCode()).isEqualTo("view");
     }
 
     @Test
@@ -75,13 +85,13 @@ class PlatformRoleActionGrantVerifierTest {
                 .thenReturn(module("iam.user", ModuleKind.STATIC));
         when(moduleActionService.listByModuleAliases(List.of("iam.user")))
                 .thenReturn(List.of(moduleAction("changePassword", true)));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService,
                 new StaticModuleActionRegistry(Map.of("iam.user", List.of()))
         );
 
-        assertThat(verifier.resolveGrantablePermissionActionCode("iam.user", "changePassword")).isEqualTo("changePassword");
+        assertThat(verifier.requireGrantableAction("iam.user", "changePassword").permissionActionCode()).isEqualTo("changePassword");
     }
 
     @Test
@@ -92,12 +102,12 @@ class PlatformRoleActionGrantVerifierTest {
                 .thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract")))
                 .thenReturn(List.of(moduleAction("exportData", "create", true)));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService
         );
 
-        assertThat(verifier.resolveGrantablePermissionActionCode("sales.contract", "exportData")).isEqualTo("create");
+        assertThat(verifier.requireGrantableAction("sales.contract", "exportData").permissionActionCode()).isEqualTo("create");
     }
 
     @Test
@@ -110,10 +120,10 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleService.resolveVisibleModule("sales.contract"))
                 .thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of(action));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(moduleService, moduleActionService);
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(moduleService, moduleActionService);
 
-        assertThat(verifier.resolveGrantablePermissionActionCode("sales.contract", "exportData")).isEqualTo("create");
-        assertThat(verifier.requiresDataScope("sales.contract", "exportData")).isFalse();
+        assertThat(verifier.requireGrantableAction("sales.contract", "exportData").permissionActionCode()).isEqualTo("create");
+        assertThat(verifier.requireGrantableAction("sales.contract", "exportData").dataAuth()).isFalse();
     }
 
     @Test
@@ -125,9 +135,9 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleService.resolveVisibleModule("sales.contract"))
                 .thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of(action));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(moduleService, moduleActionService);
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(moduleService, moduleActionService);
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("sales.contract", "submit"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("sales.contract", "submit"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
     }
@@ -142,14 +152,14 @@ class PlatformRoleActionGrantVerifierTest {
                 .thenReturn(module("iam.user", ModuleKind.STATIC));
         when(moduleActionService.listByModuleAliases(List.of("iam.user"))).thenReturn(List.of(action));
         StaticModuleActionRegistry registry = mock(StaticModuleActionRegistry.class);
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService, moduleActionService, registry);
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("iam.user", "query"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", "query"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
 
-        verify(registry, never()).isGrantable("iam.user", PlatformAction.QUERY);
+        verify(registry, never()).grantableActions("iam.user");
     }
 
 
@@ -161,13 +171,13 @@ class PlatformRoleActionGrantVerifierTest {
                 .thenReturn(module("iam.user", ModuleKind.STATIC));
         when(moduleActionService.listByModuleAliases(List.of("iam.user")))
                 .thenReturn(List.of(moduleAction("query", true)));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService,
                 new StaticModuleActionRegistry(Map.of("iam.user", List.of(PlatformAction.TREE)))
         );
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("iam.user", "tree"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", "tree"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
 
@@ -181,12 +191,12 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleService.resolveVisibleModule("sales.contract"))
                 .thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of());
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService
         );
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("sales.contract", "query"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("sales.contract", "query"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
     }
@@ -199,11 +209,26 @@ class PlatformRoleActionGrantVerifierTest {
                 .thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
         when(moduleActionService.listByModuleAliases(List.of("sales.contract")))
                 .thenReturn(List.of(moduleAction("submit", false)));
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(moduleService, moduleActionService);
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(moduleService, moduleActionService);
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("sales.contract", "submit"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("sales.contract", "submit"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
+    }
+
+    @Test
+    void disabledModuleActionsCannotReappearInTheDirectoryOrThroughDirectGrants() {
+        var modules = mock(PlatformModuleService.class);
+        var actions = mock(PlatformModuleActionService.class);
+        when(modules.resolveVisibleModule("iam.user")).thenReturn(module("iam.user", ModuleKind.STATIC));
+        var disabled = moduleAction("view", true);
+        disabled.setEnabled(false);
+        when(actions.listByModuleAliases(List.of("iam.user"))).thenReturn(List.of(disabled));
+        var resolver = new RoleGrantableActionResolver(modules, actions);
+
+        assertThat(resolver.resolve(List.of("iam.user"))).isEmpty();
+        assertThatThrownBy(() -> resolver.requireGrantableAction("iam.user", "view"))
+                .isInstanceOf(PlatformException.class).hasMessageContaining("configured module action");
     }
 
     @Test
@@ -215,17 +240,17 @@ class PlatformRoleActionGrantVerifierTest {
         when(moduleActionService.listByModuleAliases(List.of("iam.user")))
                 .thenReturn(List.of(moduleAction("query", true)));
         StaticModuleActionRegistry registry = mock(StaticModuleActionRegistry.class);
-        PlatformRoleActionGrantVerifier verifier = new PlatformRoleActionGrantVerifier(
+        RoleGrantableActionResolver verifier = new RoleGrantableActionResolver(
                 moduleService,
                 moduleActionService,
                 registry
         );
 
-        assertThatThrownBy(() -> verifier.resolveGrantablePermissionActionCode("iam.user", "tree"))
+        assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", "tree"))
                 .isInstanceOf(PlatformException.class)
                 .hasMessageContaining("configured module action");
 
-        verify(registry, never()).isGrantable("iam.user", PlatformAction.TREE);
+        verify(registry, never()).grantableActions("iam.user");
     }
 
     private PlatformModuleAction moduleAction(String actionCode, boolean actionAuth) {

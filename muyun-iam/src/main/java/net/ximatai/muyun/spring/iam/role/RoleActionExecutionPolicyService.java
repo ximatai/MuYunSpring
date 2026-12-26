@@ -9,11 +9,20 @@ import net.ximatai.muyun.spring.common.platform.ActionAccessMode;
 import net.ximatai.muyun.spring.common.platform.ActionAuthorizationResult;
 import net.ximatai.muyun.spring.common.platform.ActionDefaultGrantPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
-import net.ximatai.muyun.spring.common.util.PlatformNameRules;
+import net.ximatai.muyun.spring.common.platform.JobSystemActionPolicy;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
+import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class RoleActionExecutionPolicyService implements ActionExecutionPolicyService {
@@ -28,29 +37,21 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
     private final RoleService roleService;
     private final TenantApplicationService tenantApplicationService;
     private final TenantAdminImplicitGrantPolicy tenantAdminImplicitGrantPolicy;
+    private final PlatformModuleActionService moduleActions;
+    private ObjectProvider<JobSystemActionPolicy> jobSystemPolicies;
 
-    public RoleActionExecutionPolicyService(RoleService roleService) {
-        this(roleService, null, null);
-    }
-
-    public RoleActionExecutionPolicyService(RoleService roleService,
-                                            TenantApplicationService tenantApplicationService) {
-        this(roleService, tenantApplicationService, null);
-    }
-
-    @Autowired
     public RoleActionExecutionPolicyService(RoleService roleService,
                                             TenantApplicationService tenantApplicationService,
-                                            TenantAdminImplicitGrantPolicy tenantAdminImplicitGrantPolicy) {
-        this.roleService = roleService;
-        this.tenantApplicationService = tenantApplicationService;
-        this.tenantAdminImplicitGrantPolicy = tenantAdminImplicitGrantPolicy;
+                                            TenantAdminImplicitGrantPolicy tenantAdminImplicitGrantPolicy,
+                                            PlatformModuleActionService moduleActions) {
+        this.roleService = Objects.requireNonNull(roleService);
+        this.tenantApplicationService = Objects.requireNonNull(tenantApplicationService);
+        this.tenantAdminImplicitGrantPolicy = Objects.requireNonNull(tenantAdminImplicitGrantPolicy);
+        this.moduleActions = Objects.requireNonNull(moduleActions);
     }
 
-    private org.springframework.beans.factory.ObjectProvider<net.ximatai.muyun.spring.common.platform.JobSystemActionPolicy> jobSystemPolicies;
-
     @Autowired
-    void jobSystemPolicies(org.springframework.beans.factory.ObjectProvider<net.ximatai.muyun.spring.common.platform.JobSystemActionPolicy> policies) {
+    void jobSystemPolicies(ObjectProvider<JobSystemActionPolicy> policies) {
         this.jobSystemPolicies = policies;
     }
 
@@ -64,15 +65,49 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
         if (context == null) {
             throw new IllegalArgumentException("context must not be null");
         }
+        ActionAuthorizationResult result = authorizeSingle(context);
+        if (PlatformAction.EXPORT.code().equals(context.actionCode())) {
+            requireExportView(context.moduleAlias(), context.currentUser());
+        }
+        return result;
+    }
+
+    /** The export grant never substitutes for access to the underlying records. */
+    ActionExecutionPolicy requireExportView(String moduleAlias, Optional<CurrentUser> currentUser) {
+        ActingContext acting = ActingContextHolder.current().orElse(null);
+        if (acting != null && acting.matches(moduleAlias, PlatformAction.EXPORT.code())
+                != acting.matches(moduleAlias, PlatformAction.VIEW.code())) {
+            throw new PlatformAccessDeniedException("Export and view must use the same business principal");
+        }
+        try {
+            return requireView(moduleAlias, currentUser);
+        } catch (PlatformAccessDeniedException denied) {
+            throw new ExportViewDenied(denied);
+        }
+    }
+
+    static final class ExportViewDenied extends PlatformAccessDeniedException {
+        ExportViewDenied(PlatformAccessDeniedException cause) {
+            super("Export requires view permission", cause);
+        }
+    }
+
+    ActionExecutionPolicy requireView(String moduleAlias, Optional<CurrentUser> currentUser) {
+        ActionExecutionPolicy view = moduleActions.requireExecutionPolicy(moduleAlias, PlatformAction.VIEW.code());
+        authorizeSingle(ActionExecutionContext.ofPolicy(moduleAlias, view, Set.of(), currentUser));
+        return view;
+    }
+
+    private ActionAuthorizationResult authorizeSingle(ActionExecutionContext context) {
         if ("platform.system_action_whitelist".equals(context.moduleAlias())
                 && context.currentUser().filter(user -> user.system() && !user.passwordChangeRequired()).isEmpty())
             throw new PlatformAccessDeniedException("System action whitelist requires platform administrator");
-        if (net.ximatai.muyun.spring.common.tenant.TenantContext.backgroundJobType().isPresent()) {
+        if (TenantContext.backgroundJobType().isPresent()) {
             var policy = jobSystemPolicies == null ? null : jobSystemPolicies.getIfAvailable();
             if (policy == null || !policy.allows(context.moduleAlias(), context.actionCode()))
                 throw new PlatformAccessDeniedException("System job action is not whitelisted");
-            return new ActionAuthorizationResult(net.ximatai.muyun.spring.common.platform.JobSystemActionPolicy.DECISION,
-                    net.ximatai.muyun.spring.common.tenant.TenantContext.systemOperatorId().orElseThrow(),
+            return new ActionAuthorizationResult(JobSystemActionPolicy.DECISION,
+                    TenantContext.systemOperatorId().orElseThrow(),
                     ActionAuthorizationResult.OPERATOR_BACKGROUND_JOB, context.permissionCode(), context.actionPolicy().permissionActionCode());
         }
         if (context.actionPolicy().accessMode() == ActionAccessMode.ANONYMOUS_ALLOWED) {
@@ -90,12 +125,6 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
         if (!context.actionPolicy().actionAuth()) {
             return ActionAuthorizationResult.allowed(context, DECISION_ACTION_AUTH_DISABLED);
         }
-        if (grantsAuthenticatedUser(context.actionPolicy().defaultGrantPolicy())) {
-            return ActionAuthorizationResult.allowed(context, DECISION_ACTION_DEFAULT_GRANT);
-        }
-        if (isDirectTenantAdministrator(currentUser, context)) {
-            return ActionAuthorizationResult.allowed(context, DECISION_TENANT_ADMIN_GRANTED);
-        }
         String permissionActionCode = context.actionPolicy().permissionActionCode();
         ActingContext actingContext = ActingContextHolder.current()
                 .filter(acting -> acting.matches(context.moduleAlias(), context.actionCode()))
@@ -109,6 +138,12 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
             }
             throw new PlatformAccessDeniedException("action permission denied: " + context.permissionCode());
         }
+        if (grantsAuthenticatedUser(context.actionPolicy().defaultGrantPolicy())) {
+            return ActionAuthorizationResult.allowed(context, DECISION_ACTION_DEFAULT_GRANT);
+        }
+        if (tenantAdminImplicitGrantPolicy.grants(currentUser, context.moduleAlias(), context.actionPolicy())) {
+            return ActionAuthorizationResult.allowed(context, DECISION_TENANT_ADMIN_GRANTED);
+        }
         if (roleService.hasActionPermission(currentUser.userId(), context.moduleAlias(), permissionActionCode)) {
             return ActionAuthorizationResult.allowed(context, DECISION_ROLE_GRANTED);
         }
@@ -119,19 +154,7 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
         return policy != null && policy.grantsAuthenticatedUser();
     }
 
-    private boolean isDirectTenantAdministrator(CurrentUser currentUser, ActionExecutionContext context) {
-        if (ActingContextHolder.current().filter(acting -> acting.matches(context.moduleAlias(), context.actionCode()))
-                .isPresent()) {
-            return false;
-        }
-        return tenantAdminImplicitGrantPolicy != null
-                && tenantAdminImplicitGrantPolicy.grants(currentUser, context.moduleAlias(), context.actionPolicy());
-    }
-
     private void requireOpenedApplication(CurrentUser currentUser, String moduleAlias) {
-        if (tenantApplicationService == null) {
-            return;
-        }
         String tenantId = currentUser.tenantId();
         if (tenantId == null || tenantId.isBlank()) {
             throw new PlatformAccessDeniedException("tenant user requires tenant context");

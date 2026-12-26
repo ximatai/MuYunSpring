@@ -58,9 +58,9 @@ class JacksonMvcConsumerContractTest {
                     org.springframework.http.converter.json.MappingJackson2HttpMessageConverter.class);
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             mvc.perform(post("/static-contract").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"roleKind\":\"dataGrant\"}"))
+                            .content("{\"roleKind\":\"group\"}"))
                     .andExpect(status().isOk())
-                    .andExpect(content().json("{\"roleKind\":\"dataGrant\"}"));
+                    .andExpect(content().json("{\"roleKind\":\"group\"}"));
             mvc.perform(post("/static-contract").contentType(MediaType.APPLICATION_JSON)
                             .content("{\"roleKind\":\"unknown\"}"))
                     .andExpect(status().isBadRequest());
@@ -73,7 +73,7 @@ class JacksonMvcConsumerContractTest {
             assertThat(context).hasNotFailed();
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             mvc.perform(post("/static-contract").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"roleKind\":\"dataGrant\"}"))
+                            .content("{\"roleKind\":\"group\"}"))
                     .andExpect(status().isBadRequest());
         });
     }
@@ -83,7 +83,7 @@ class JacksonMvcConsumerContractTest {
         jackson2Runner.run(context -> {
             var mvc = MockMvcBuilders.webAppContextSetup(context).build();
             String input = """
-                    {"roleKind":"dataGrant","$contentLanguages":{"title":{"languageTag":"en","expectedRevision":1}}}
+                    {"roleKind":"group","$contentLanguages":{"title":{"languageTag":"en","expectedRevision":1}}}
                     """;
             mvc.perform(post("/static-contract").contentType(MediaType.APPLICATION_JSON).content(input))
                     .andExpect(status().isOk())

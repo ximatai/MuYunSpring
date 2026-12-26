@@ -27,6 +27,7 @@ import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.federation.*;
 import net.ximatai.muyun.spring.iam.organization.*;
@@ -381,6 +382,7 @@ class ExternalIdentityFederationIT {
     @Test
     void directoryUnbindPasswordLoginAndExplicitRebindKeepSourcePermissionsUnderSyncControl() throws Exception {
         String providerId = "audit_directory";
+        String queryPermission = PlatformAction.QUERY.permissionActionCode();
         var json = new ObjectMapper();
         var organizationRows = applicationContext.getBean(OrganizationDao.class);
         var positionRows = applicationContext.getBean(PositionDao.class);
@@ -426,12 +428,12 @@ class ExternalIdentityFederationIT {
             username = userAccountService.select(userId).getUsername();
             jdbcTemplate.update("update iam_user set password_hash=?, password_status='normal', password_changed_at=current_timestamp where id=?",
                     applicationContext.getBean(PasswordHashingService.class).hash(PASSWORD), userId);
-            assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isTrue();
+            assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isTrue();
         }
         String token = passwordLogin(username);
         assertThat(post("/iam.auth/external/identities/" + bindingId + "/delete", Map.of(), token).getStatusCode()).isEqualTo(HttpStatus.OK);
         try (var tenant = TenantContext.use(TENANT)) {
-            assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isFalse();
+            assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isFalse();
             assertThat(userSessionDao.query(Criteria.of().eq("userId", userId), new PageRequest(0, 100)))
                     .allMatch(session -> session.getRevokedAt() != null);
         }
@@ -448,7 +450,7 @@ class ExternalIdentityFederationIT {
         runQueuedJob(syncJob, DirectorySyncJob.CHANNEL, "audit-node", "PARTIAL");
         token = passwordLogin(username);
         try (var tenant = TenantContext.use(TENANT)) {
-            assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isFalse();
+            assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isFalse();
         }
         // Explicit consent restores management, while fresh source facts determine actual access.
         var rebound = completeFlow(providerId, post("/iam.auth/external/" + providerId + "/bind", Map.of(), token), "audit-alice");
@@ -456,7 +458,7 @@ class ExternalIdentityFederationIT {
         try (var tenant = TenantContext.use(TENANT)) {
             assertThat(externalIdentityService.select(rebound.path("binding").path("id").asText()).getBindingSource())
                     .isEqualTo(ExternalIdentityBindingSource.DIRECTORY_SYNC);
-            assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isFalse();
+            assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isFalse();
         }
         jdbcTemplate.update("update iam_external_identity set bound_at=current_timestamp-interval '4 days' where id=?",
                 rebound.path("binding").path("id").asText());
@@ -474,7 +476,7 @@ class ExternalIdentityFederationIT {
             runQueuedJob(syncJob, DirectorySyncJob.CHANNEL, "audit-node", "SUCCEEDED");
             passwordLogin(username);
             try (var tenant = TenantContext.use(TENANT)) {
-                assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isEqualTo(status.equals("active"));
+                assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isEqualTo(status.equals("active"));
                 assertThat(jdbcTemplate.queryForObject("select count(*) from iam_employment_role_grant where tenant_id=? and source='directory' and role_id=?",
                         Long.class, TENANT, sourceRole.getId())).isEqualTo(status.equals("active") ? 1L : 0L);
             }
@@ -489,8 +491,8 @@ class ExternalIdentityFederationIT {
         try (var tenant = TenantContext.use(TENANT)) {
             var other = externalIdentityService.select(otherBinding.path("binding").path("id").asText());
             assertThat(other.getBindingSource()).isEqualTo(ExternalIdentityBindingSource.SELF_BIND);
-            assertThat(roles.hasActionPermission(other.getUserId(), "audit.resource", "query")).isFalse();
-            assertThat(roles.hasActionPermission(userId, "audit.resource", "query")).isFalse();
+            assertThat(roles.hasActionPermission(other.getUserId(), "audit.resource", queryPermission)).isFalse();
+            assertThat(roles.hasActionPermission(userId, "audit.resource", queryPermission)).isFalse();
         }
     }
 

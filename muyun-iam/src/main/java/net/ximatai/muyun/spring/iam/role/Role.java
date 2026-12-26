@@ -22,7 +22,8 @@ import net.ximatai.muyun.spring.common.option.OptionSourceType;
 @TenantUniqueConstraint(fields = {"ownerScopeType", "ownerScopeKey", "assignmentType", "roleKind", "title"})
 @InitialDataFields(
         managed = {"assignmentType", "roleKind", "memberRoleIds", "ownerScopeType", "ownerScopeId",
-                "sharePolicy", "builtIn", "systemManaged", "systemPurpose", "description"},
+                "sharePolicy", "defaultReadScope", "defaultUpdateScope", "defaultDeleteScope",
+                "builtIn", "systemManaged", "systemPurpose", "description"},
         operator = {"title", "enabled", "sortOrder"}
 )
 public class Role extends StandardEnabledSortableEntity {
@@ -41,6 +42,18 @@ public class Role extends StandardEnabledSortableEntity {
 
     @OptionLoad(source = "roleKind")
     private transient String roleKindTitle;
+
+    @OptionField(type = OptionSourceType.ENUM)
+    @Column(name = "default_read_scope", type = ColumnType.VARCHAR, length = 32, comment = "Default read scope")
+    private RoleDefaultScope defaultReadScope;
+
+    @OptionField(type = OptionSourceType.ENUM)
+    @Column(name = "default_update_scope", type = ColumnType.VARCHAR, length = 32, comment = "Default update scope")
+    private RoleDefaultScope defaultUpdateScope;
+
+    @OptionField(type = OptionSourceType.ENUM)
+    @Column(name = "default_delete_scope", type = ColumnType.VARCHAR, length = 32, comment = "Default delete scope")
+    private RoleDefaultScope defaultDeleteScope;
 
     @Column(name = "member_role_ids", type = ColumnType.TEXT, comment = "Member role ids for role group")
     private String memberRoleIds;
@@ -63,7 +76,7 @@ public class Role extends StandardEnabledSortableEntity {
     @OptionField(type = OptionSourceType.ENUM)
     @Column(name = "share_policy", type = ColumnType.VARCHAR, length = 32, nullable = false,
             comment = "Role share policy", defaultVal = @Default(varchar = "private"))
-    private RoleSharePolicy sharePolicy = RoleSharePolicy.PRIVATE;
+    private RoleSharePolicy sharePolicy;
 
     @OptionLoad(source = "sharePolicy")
     private transient String sharePolicyTitle;

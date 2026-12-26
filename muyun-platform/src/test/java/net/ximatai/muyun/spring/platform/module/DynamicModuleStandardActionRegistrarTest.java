@@ -124,7 +124,7 @@ class DynamicModuleStandardActionRegistrarTest {
         assertThat(manage).isNotNull();
         assertThat(manage.getDataAuth()).isTrue();
         assertThat(manage.getPermissionActionCode()).isEqualTo("managePermissions");
-        assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "view").getDataAuth()).isFalse();
+        assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "view").getDataAuth()).isTrue();
         assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "create").getDataAuth()).isFalse();
     }
 

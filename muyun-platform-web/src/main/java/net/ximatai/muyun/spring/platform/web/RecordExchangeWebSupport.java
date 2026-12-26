@@ -102,17 +102,42 @@ public final class RecordExchangeWebSupport {
 
     public byte[] export(CrudWeb<?, ?> web, ExportRequest request) {
         var access = access(web, request.options().language());
-        var selected =
-                request.ids() == null || request.ids().isEmpty()
-                        ? queryIds(web, request.query(), List.of())
-                        : request.ids();
-        if (request.ids() != null && !request.ids().isEmpty() && request.query() != null) {
-            selected = queryIds(web, request.query(), request.ids());
-        }
-        var exportIds = selected;
+        boolean explicit = request.ids() != null && !request.ids().isEmpty();
+        var selected = explicit && request.query() == null
+                ? request.ids()
+                : queryIds(web, request.query(), explicit ? request.ids() : List.of());
+        var exportIds = exportableIds(web, selected, explicit);
         return WebOutputSupport.withViewSurface(
                 net.ximatai.muyun.spring.ability.output.RecordOutputSurface.EXPORT,
                 () -> exchange.export(access, exportIds, request.options()));
+    }
+
+    /** Selection by ID must pass the same export scope as a query, before issuing any receipts. */
+    private List<String> exportableIds(CrudWeb<?, ?> web, List<String> selected, boolean explicitSelection) {
+        if (selected == null || selected.size() > RecordExchangeService.MAX_ROWS) {
+            throw new IllegalArgumentException("Choose at most 1000 records for export");
+        }
+        var ids = new LinkedHashSet<>(selected);
+        var context = actions.resolveActionCode(web.webScopeName(), PlatformAction.EXPORT.code(), Set.of());
+        policies.requireAuthorized(context);
+        if (ids.isEmpty()) return List.of();
+        Criteria criteria = Criteria.of().in("id", List.copyOf(ids));
+        Set<String> allowed;
+        if (web.service() instanceof DynamicEntityOperations dynamic) {
+            allowed = dynamic.pageForAction(PlatformAction.EXPORT.code(), criteria, PageRequest.of(1, ids.size()))
+                    .getRecords().stream().map(EntityContract::getId).collect(java.util.stream.Collectors.toSet());
+        } else if (web.service() instanceof DataScopeAbility<?> scoped) {
+            var scope = scoped.readScopeByPolicy(context.actionPolicy(), criteria);
+            allowed = scoped.withDataScopeTenant(scope, () -> scoped.list(scope.criteria(), PageRequest.of(1, ids.size()))
+                    .stream().map(EntityContract::getId).collect(java.util.stream.Collectors.toSet()));
+        } else {
+            // Modules without data-scope capability still re-authorize VIEW on every exported row.
+            return List.copyOf(ids);
+        }
+        if (explicitSelection && !allowed.containsAll(ids)) {
+            throw new PlatformAccessDeniedException("Selected record is outside the export scope");
+        }
+        return ids.stream().filter(allowed::contains).toList();
     }
 
     public RecordExchangeService.Preview compatibilityPreview(String module, byte[] bytes) {

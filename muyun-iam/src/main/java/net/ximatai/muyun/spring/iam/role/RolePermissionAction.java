@@ -13,7 +13,8 @@ public record RolePermissionAction(
         TenantScopePolicy tenantScopePolicy,
         String scopeCondition,
         String referenceFieldId,
-        String referenceActionCode
+        String referenceActionCode,
+        RoleScopeDefaults.Category defaultScopeCategory
 ) {
     public RolePermissionAction(String moduleAlias,
                                 String actionCode,
@@ -28,7 +29,8 @@ public record RolePermissionAction(
                                 String referenceFieldId,
                                 String referenceActionCode) {
         this(moduleAlias, actionCode, permissionActionCode, title, null, actionAuth, dataAuth, granted,
-                dataScopePolicy, tenantScopePolicy, scopeCondition, referenceFieldId, referenceActionCode);
+                dataScopePolicy, tenantScopePolicy, scopeCondition, referenceFieldId, referenceActionCode,
+                dataAuth ? RoleScopeDefaults.categoryFor(permissionActionCode) : null);
     }
 
     public static RolePermissionAction of(GrantableAction action, RoleAction grant) {
@@ -48,7 +50,8 @@ public record RolePermissionAction(
                         : grant.getTenantScopePolicy(),
                 grant == null ? null : grant.getScopeCondition(),
                 grant == null ? null : grant.getReferenceFieldId(),
-                grant == null ? null : grant.getReferenceActionCode()
+                grant == null ? null : grant.getReferenceActionCode(),
+                action.dataAuth() ? RoleScopeDefaults.categoryFor(action.permissionActionCode()) : null
         );
     }
 }

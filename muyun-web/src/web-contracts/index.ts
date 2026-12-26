@@ -1928,7 +1928,7 @@ export interface UserSelectorItem {
 
 export type RoleAssignmentType = 'account' | 'employment';
 
-export type RoleKind = 'standard' | 'group' | 'dataGrant' | 'system';
+export type RoleKind = 'standard' | 'group';
 
 export type RoleOwnerScopeType = 'platform' | 'tenant' | 'organization';
 
@@ -1936,7 +1936,7 @@ export type RoleSharePolicy = 'private' | 'ownerAndChildren' | 'tenant' | 'platf
 
 export type DataScopePolicy =
   | 'none'
-  | 'inheritDataGrant'
+  | 'roleDefault'
   | 'all'
   | 'owner'
   | 'assignee'
@@ -1948,6 +1948,17 @@ export type DataScopePolicy =
   | 'custom'
   | 'referenceDependency';
 
+export type RoleDefaultScope = Exclude<
+  DataScopePolicy,
+  'none' | 'roleDefault' | 'custom' | 'referenceDependency'
+>;
+
+export interface RoleScopeDefaults {
+  read: RoleDefaultScope;
+  update: RoleDefaultScope;
+  delete: RoleDefaultScope;
+}
+
 export type ManagementScopeType = 'platform' | 'tenant' | 'organization';
 
 export interface Role extends StandardEnabledSortableEntity {
@@ -1955,6 +1966,9 @@ export interface Role extends StandardEnabledSortableEntity {
   assignmentTypeTitle?: string;
   roleKind?: RoleKind;
   roleKindTitle?: string;
+  defaultReadScope?: RoleDefaultScope;
+  defaultUpdateScope?: RoleDefaultScope;
+  defaultDeleteScope?: RoleDefaultScope;
   memberRoleIds?: string;
   ownerScopeType?: RoleOwnerScopeType;
   ownerScopeTypeTitle?: string;
@@ -1983,7 +1997,9 @@ export interface RolePermissionAction {
   actionAuth?: boolean;
   dataAuth?: boolean;
   granted?: boolean;
+  defaultScopeCategory?: 'READ' | 'UPDATE' | 'DELETE' | 'EXPLICIT';
   dataScopePolicy?: DataScopePolicy;
+  tenantScopePolicy?: 'currentTenant' | 'allTenants';
   referenceFieldId?: string;
   referenceActionCode?: string;
 }
@@ -1998,21 +2014,12 @@ export interface RolePermissionMatrix {
   modules: RolePermissionMatrixModule[];
 }
 
-export interface RoleDataGrantActionMatrix {
-  roleId: string;
-  actions: Array<{
-    actionCode: string;
-    title?: string;
-    configured: boolean;
-    dataScopePolicy?: DataScopePolicy;
-  }>;
-}
-
 export interface RoleDataScopePolicyCatalog {
   roleId: string;
   options: Array<{
     code: DataScopePolicy;
     title: string;
+    allowedAsDefault: boolean;
   }>;
   referenceDependencies: Array<{
     referenceFieldId: string;

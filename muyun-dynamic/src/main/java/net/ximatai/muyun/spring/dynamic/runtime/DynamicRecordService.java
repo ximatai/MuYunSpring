@@ -445,7 +445,7 @@ public class DynamicRecordService {
         if (id == null || id.isBlank()) {
             return new RecordPermissionAccess<>(null, false);
         }
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.MANAGE_PERMISSIONS,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.MANAGE_PERMISSIONS,
                 Criteria.of().eq("id", id));
         DynamicRecord record = access.withTenantScope(scope, () -> {
             boolean visible = !entityService(moduleAlias, entityAlias)
@@ -469,7 +469,8 @@ public class DynamicRecordService {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public List<DynamicRecord> aggregateChildrenForView(String moduleAlias, String parentId,
             String relationCode, String childId, PageRequest page) {
-        var scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", parentId));
+        var scope = access.readScope(moduleAlias, mainEntityAlias(moduleAlias), PlatformAction.VIEW,
+                Criteria.of().eq("id", parentId));
         return access.withTenantScope(scope, () -> {
             var parent = entityService(moduleAlias, mainEntityAlias(moduleAlias))
                     .listRaw(scope.criteria(), PageRequest.of(1, 1)).stream().findFirst().orElseThrow(() ->
@@ -496,7 +497,7 @@ public class DynamicRecordService {
     private List<DynamicRecord> aggregateChildrenForRead(String moduleAlias, String parentId,
                                                          String relationCode, boolean retained) {
         String parentAlias = mainEntityAlias(moduleAlias);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, parentAlias,
                 retained ? PlatformAction.RECYCLE_BIN_QUERY : PlatformAction.VIEW, Criteria.of().eq("id", parentId));
         return access.withTenantScope(scope, () -> {
             DynamicEntityService parentService = entityService(moduleAlias, parentAlias);
@@ -739,7 +740,7 @@ public class DynamicRecordService {
                                                       PageRequest pageRequest,
                                                       Sort... sorts) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
         return access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias)
                 .pageRecycleBin(scope.criteria(), pageRequest, sorts));
     }
@@ -748,7 +749,7 @@ public class DynamicRecordService {
     boolean canAccessRecycleBinSourceForAction(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
         if (id == null || id.isBlank()) return false;
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY,
                 Criteria.of().eq("id", id));
         return access.withTenantScope(scope, () -> !entityService(moduleAlias, entityAlias).getDao()
                 .query(entityService(moduleAlias, entityAlias).tenantCriteria(scope.criteria()), PageRequest.of(1, 1)).isEmpty());
@@ -757,7 +758,7 @@ public class DynamicRecordService {
     boolean canAccessRecycleBinRecordForAction(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
         if (id == null || id.isBlank()) return false;
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY,
                 Criteria.of().eq("id", id));
         return access.withTenantScope(scope, () -> !entityService(moduleAlias, entityAlias).getDao()
                 .query(entityService(moduleAlias, entityAlias).tenantCriteria(retainedCriteria(scope.criteria())), PageRequest.of(1, 1)).isEmpty());
@@ -767,7 +768,8 @@ public class DynamicRecordService {
     public <R> R withRecycleBinReadScope(String moduleAlias, Criteria criteria, Function<Criteria, R> reader) {
         String entityAlias = runtime.describe(moduleAlias).mainEntityAlias();
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, mainEntityAlias(moduleAlias),
+                PlatformAction.RECYCLE_BIN_QUERY, criteria);
         return access.withTenantScope(scope, () -> reader.apply(entityService(moduleAlias, entityAlias)
                 .recycleBinReadCriteria(scope.criteria())));
     }
@@ -880,7 +882,7 @@ public class DynamicRecordService {
 
     public List<String> ancestorIds(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -890,7 +892,7 @@ public class DynamicRecordService {
 
     public List<String> ancestorIdsAndSelf(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -900,7 +902,7 @@ public class DynamicRecordService {
 
     public List<String> descendantIds(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -936,7 +938,7 @@ public class DynamicRecordService {
 
     public boolean isEnabled(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.ENABLE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return false;
         }
@@ -987,7 +989,7 @@ public class DynamicRecordService {
     }
 
     private List<String> visibleTreeIds(String moduleAlias, String entityAlias, Collection<String> ids) {
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, access.idsCriteria(ids));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, access.idsCriteria(ids));
         return List.copyOf(access.visibleRecordIds(moduleAlias, entityAlias, scope, ids));
     }
 

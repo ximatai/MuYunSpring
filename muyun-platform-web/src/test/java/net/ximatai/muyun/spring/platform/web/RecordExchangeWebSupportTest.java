@@ -16,6 +16,8 @@ import net.ximatai.muyun.spring.common.model.standard.StandardEntity;
 import net.ximatai.muyun.spring.common.option.OptionSourceRegistry;
 import net.ximatai.muyun.spring.common.platform.*;
 import net.ximatai.muyun.spring.dynamic.metadata.*;
+import net.ximatai.muyun.spring.dynamic.runtime.DynamicEntityOperations;
+import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecord;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
 import net.ximatai.muyun.spring.platform.content.BusinessContentQueryService;
 import net.ximatai.muyun.spring.platform.exchange.*;
@@ -103,6 +105,51 @@ class RecordExchangeWebSupportTest {
                         new RecordExchangeService.Export("READING", "de", "UTC")));
         verify(fixture.exchange).export(any(), eq(List.of("chosen")), any());
         verify(fixture.web, times(1)).query(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void selectedExportRejectsTheWholeSelectionBeforeProducingAnyRows() {
+        var fixture = new Fixture(true);
+        var service = mock(DynamicEntityOperations.class);
+        when(fixture.web.service()).thenReturn(service);
+        var allowed = mock(DynamicRecord.class);
+        when(allowed.getId()).thenReturn("first");
+        PageResult<DynamicRecord> page = mock(PageResult.class);
+        when(page.getRecords()).thenReturn(List.of(allowed));
+        when(service.pageForAction(eq("export"), any(Criteria.class), any(PageRequest.class))).thenReturn(page);
+
+        var request = new RecordExchangeWebSupport.ExportRequest(List.of("first", "hidden"), null, null);
+        assertThatThrownBy(() -> fixture.support.export(fixture.web, request))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        verify(fixture.policies).requireAuthorized(argThat(context -> "export".equals(context.actionCode())));
+        verify(fixture.exchange, never()).export(any(), any(), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryExportIntersectsTheStaticExportScopeInOriginalQueryOrder() {
+        var fixture = new Fixture(true);
+        when(fixture.actions.resolveActionCode("test.exchange", "query", Set.of()))
+                .thenReturn(ActionExecutionContext.ofPlatformAction("test.exchange", PlatformAction.QUERY,
+                        Set.of(), Optional.empty()));
+        when(fixture.web.query(any())).thenReturn(WebPageResponse.fromList(
+                List.of(Map.of("id", "second"), Map.of("id", "hidden"), Map.of("id", "first"))));
+        DataScopeAbility<Sample> service = mock(DataScopeAbility.class);
+        when(fixture.web.service()).thenReturn(service);
+        var scope = DataScopeCriteriaResult.restricted(Criteria.of().in("id", List.of("first", "second")));
+        when(service.readScopeByPolicy(eq(PlatformAction.EXPORT.executionPolicy()), any())).thenReturn(scope);
+        when(service.withDataScopeTenant(eq(scope), any()))
+                .thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(1)).get());
+        var first = new Sample();
+        first.setId("first");
+        var second = new Sample();
+        second.setId("second");
+        when(service.list(eq(scope.criteria()), any(PageRequest.class))).thenReturn(List.of(first, second));
+
+        fixture.support.export(fixture.web, new RecordExchangeWebSupport.ExportRequest(null, null, null));
+
+        verify(fixture.exchange).export(any(), eq(List.of("second", "first")), any());
     }
 
     @Test
@@ -328,6 +375,9 @@ class RecordExchangeWebSupportTest {
         @SuppressWarnings("unchecked")
         Fixture(boolean enabled, boolean children, boolean tenantUnique) {
             when(web.webScopeName()).thenReturn("test.exchange");
+            when(actions.resolveActionCode("test.exchange", "export", Set.of()))
+                    .thenReturn(ActionExecutionContext.ofPlatformAction(
+                            "test.exchange", PlatformAction.EXPORT, Set.of(), Optional.empty()));
             var module = mock(StaticModuleDefinition.class);
             when(module.capabilities())
                     .thenReturn(enabled ? Set.of(EntityCapability.EXCHANGE) : Set.of());

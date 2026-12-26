@@ -654,18 +654,7 @@ it('role management enters the standard runner while keeping IAM scope and actio
   assert.match(roleAuthorizationViewSource, /角色组不独立授权/);
   assert.match(roleAuthorizationDrawerSurfaceSource, /:module-context="roleContext"/);
   assert.match(roleAuthorizationViewSource, /props\.moduleContext \?\? defaultRoleContext/);
-  assert.match(roleAuthorizationViewSource, /标准动作的数据范围模板/);
   assert.match(roleAuthorizationViewSource, /dataScopePolicyCatalog/);
-  assert.match(roleAuthorizationViewSource, /action\.dataScopePolicy = 'inheritDataGrant'/);
-  assert.match(roleAuthorizationViewSource, /function normalizeEmploymentDataScope/);
-  assert.match(roleAuthorizationViewSource, /action\.dataScopePolicy === 'none'/);
-  assert.match(roleAuthorizationViewSource, /dataScopePolicy: 'inheritDataGrant'/);
-  assert.match(
-    roleAuthorizationViewSource,
-    /record\.dataAuth && isEmploymentRole && Boolean\(record\.granted\)/,
-  );
-  assert.match(roleAuthorizationViewSource, /isEmploymentDataScopeColumn\(column, record\)/);
-  assert.match(roleAuthorizationViewSource, /displayedDataScopePolicy/);
   assert.match(roleAuthorizationViewSource, /referenceDependencyOptions/);
   assert.match(roleAuthorizationViewSource, /handlePlatformActionSuccess\(result/);
   assert.notMatch(roleAuthorizationViewSource, /presentPlatformMessage\('授权已保存'/);

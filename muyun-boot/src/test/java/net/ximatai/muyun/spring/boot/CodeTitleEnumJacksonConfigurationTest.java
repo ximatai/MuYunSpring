@@ -15,17 +15,17 @@ class CodeTitleEnumJacksonConfigurationTest {
     @Test
     void shouldSerializeCodeTitleEnumByCode() throws Exception {
         Role role = new Role();
-        role.setRoleKind(RoleKind.DATA_GRANT);
+        role.setRoleKind(RoleKind.GROUP);
 
         String json = objectMapper.writeValueAsString(role);
 
-        assertThat(json).contains("\"roleKind\":\"dataGrant\"");
+        assertThat(json).contains("\"roleKind\":\"group\"");
     }
 
     @Test
     void shouldDeserializeCodeTitleEnumByCode() throws Exception {
-        Role role = objectMapper.readValue("{\"roleKind\":\"dataGrant\"}", Role.class);
+        Role role = objectMapper.readValue("{\"roleKind\":\"group\"}", Role.class);
 
-        assertThat(role.getRoleKind()).isEqualTo(RoleKind.DATA_GRANT);
+        assertThat(role.getRoleKind()).isEqualTo(RoleKind.GROUP);
     }
 }

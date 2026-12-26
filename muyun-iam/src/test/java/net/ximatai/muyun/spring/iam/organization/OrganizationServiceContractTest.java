@@ -17,7 +17,6 @@ import net.ximatai.muyun.spring.iam.role.*;
 import net.ximatai.muyun.spring.iam.employee.EmployeeAccountService;
 import net.ximatai.muyun.spring.iam.employee.EmployeePositionService;
 import net.ximatai.muyun.spring.iam.employee.EmployeeService;
-import net.ximatai.muyun.spring.iam.role.RoleDataGrantActionDao;
 import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import java.util.concurrent.atomic.AtomicReference;
@@ -186,7 +185,6 @@ class OrganizationServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 organizations,
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
         var templates = mock(BuiltInRolePermissionTemplateService.class);

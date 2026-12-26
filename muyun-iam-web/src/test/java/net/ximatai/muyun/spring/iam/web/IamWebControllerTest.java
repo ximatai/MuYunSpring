@@ -797,10 +797,10 @@ class IamWebControllerTest {
         Role saved = new Role();
         saved.setId("role-1");
         saved.setTitle("Data Grant Role");
-        saved.setRoleKind(RoleKind.DATA_GRANT);
+        saved.setRoleKind(RoleKind.GROUP);
         when(roleService.insert(any())).thenAnswer(invocation -> {
             Role incoming = invocation.getArgument(0);
-            assertThat(incoming.getRoleKind()).isEqualTo(RoleKind.DATA_GRANT);
+            assertThat(incoming.getRoleKind()).isEqualTo(RoleKind.GROUP);
             return "role-1";
         });
         when(roleService.select("role-1")).thenReturn(saved);
@@ -811,12 +811,12 @@ class IamWebControllerTest {
                         .content("""
                                 {
                                   "title":"Data Grant Role",
-                                  "roleKind":"dataGrant"
+                                  "roleKind":"group"
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value("role-1"))
-                .andExpect(jsonPath("$.roleKind").value("dataGrant"));
+                .andExpect(jsonPath("$.roleKind").value("group"));
     }
 
     @Test
@@ -1399,7 +1399,7 @@ class IamWebControllerTest {
     @Test
     void shouldReplaceRolePermissionMatrixAtomically() throws Exception {
         currentUser = CurrentUser.tenantUser("user-1", "User", "tenant_a");
-        when(roleService.replacePermissionActions(any(), any())).thenReturn(2);
+        when(roleService.replacePermissionActions(any(), any(), any(), any())).thenReturn(2);
 
         mvc().perform(post("/iam.role/permissionMatrix/{roleId}/replace", "role-1")
                         .contentType("application/json")
@@ -1416,7 +1416,7 @@ class IamWebControllerTest {
                 .andExpect(jsonPath("$").value(2));
 
         ArgumentCaptor<List<RoleService.PermissionActionCommand>> actionsCaptor = ArgumentCaptor.captor();
-        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture());
+        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture(), any(), any());
         assertThat(actionsCaptor.getValue()).hasSize(2);
         assertThat(actionsCaptor.getValue().get(0).granted()).isTrue();
         assertThat(actionsCaptor.getValue().get(0).dataScopePolicy()).isEqualTo(DataScopePolicy.OWNER);
@@ -1491,7 +1491,7 @@ class IamWebControllerTest {
         currentUser = CurrentUser.tenantUser("user-1", "User", "tenant_a");
         when(roleService.dataScopePolicyCatalog("role-1", "sales.score"))
                 .thenReturn(new RoleDataScopePolicyCatalog("role-1",
-                        List.of(new RoleDataScopePolicyCatalog.Option(DataScopePolicy.INHERIT_DATA_GRANT, "继承数据授权"),
+                        List.of(new RoleDataScopePolicyCatalog.Option(DataScopePolicy.ROLE_DEFAULT, "使用角色默认范围"),
                                 new RoleDataScopePolicyCatalog.Option(DataScopePolicy.REFERENCE_DEPENDENCY,
                                         "引用依赖")),
                         List.of(new RoleDataScopePolicyCatalog.ReferenceDependency(
@@ -1500,7 +1500,7 @@ class IamWebControllerTest {
         mvc().perform(get("/iam.role/dataScopePolicyCatalog/{roleId}", "role-1")
                         .queryParam("moduleAlias", "sales.score"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.options[0].code").value("inheritDataGrant"))
+                .andExpect(jsonPath("$.options[0].code").value("roleDefault"))
                 .andExpect(jsonPath("$.referenceDependencies[0].referenceFieldId").value("score.studentId"))
                 .andExpect(jsonPath("$.referenceDependencies[0].referenceActionCode").value("view"));
     }

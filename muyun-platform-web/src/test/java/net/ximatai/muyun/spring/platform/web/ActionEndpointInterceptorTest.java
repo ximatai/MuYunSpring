@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.iam.role.TenantAdminImplicitGrantPolicy;
 import net.ximatai.muyun.spring.web.*;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -279,7 +280,8 @@ class ActionEndpointInterceptorTest {
         org.mockito.Mockito.doThrow(new ApplicationNotOpenedException("tenant_a", "iam"))
                 .when(tenantApplicationService).requireModuleAvailable("tenant_a", "iam.organization");
         ActionEndpointInterceptor interceptor = new ActionEndpointInterceptor(
-                new RoleActionExecutionPolicyService(roleService, tenantApplicationService),
+                new RoleActionExecutionPolicyService(roleService, tenantApplicationService,
+                        mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class)),
                 new ActionEndpointContextResolver());
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/iam.organization/query");
 

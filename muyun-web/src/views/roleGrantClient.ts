@@ -4,7 +4,7 @@ import type {
   EmploymentRoleGrant,
   EmploymentSelectorItem,
   RoleAuthorizationModule,
-  RoleDataGrantActionMatrix,
+  RoleScopeDefaults,
   RoleDataScopePolicyCatalog,
   RolePermissionMatrix,
   UserSelectorItem,
@@ -42,18 +42,13 @@ export interface RoleActionGrantRequest {
   moduleAlias: string;
   actionCode: string;
   dataScopePolicy?: DataScopePolicy;
+  tenantScopePolicy?: 'currentTenant' | 'allTenants';
   referenceFieldId?: string;
   referenceActionCode?: string;
 }
 
 export interface RolePermissionMatrixActionRequest extends RoleActionGrantRequest {
   granted: boolean;
-}
-
-export interface DataGrantActionRequest {
-  actionCode: string;
-  dataScopePolicy?: DataScopePolicy;
-  enabled: boolean;
 }
 
 export function createRoleGrantClient(http: HttpClient) {
@@ -139,29 +134,21 @@ export function createRoleGrantClient(http: HttpClient) {
         body: { moduleAlias, actionCode },
       });
     },
-    replacePermissionMatrix(roleId: string, actions: RolePermissionMatrixActionRequest[]) {
+    replacePermissionMatrix(
+      roleId: string,
+      actions: RolePermissionMatrixActionRequest[],
+      update?: { defaults: RoleScopeDefaults; version: number },
+    ) {
       return http.request<WebActionResultEnvelope<number> | number>({
         method: 'POST',
         path: `/iam.role/permissionMatrix/${encodeURIComponent(roleId)}/replace`,
-        body: { actions },
-      });
-    },
-    dataGrantActionMatrix(roleId: string) {
-      return http.request<RoleDataGrantActionMatrix>({
-        path: `/iam.role/dataGrantActionMatrix/${encodeURIComponent(roleId)}`,
+        body: { actions, ...update },
       });
     },
     dataScopePolicyCatalog(roleId: string, moduleAlias?: string) {
       return http.request<RoleDataScopePolicyCatalog>({
         path: `/iam.role/dataScopePolicyCatalog/${encodeURIComponent(roleId)}`,
         query: moduleAlias ? { moduleAlias } : undefined,
-      });
-    },
-    replaceDataGrantActions(roleId: string, actions: DataGrantActionRequest[]) {
-      return http.request<WebActionResultEnvelope<number> | number>({
-        method: 'POST',
-        path: `/iam.role/dataGrantActions/${encodeURIComponent(roleId)}`,
-        body: { actions },
       });
     },
   };

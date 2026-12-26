@@ -49,11 +49,11 @@ class IamBusinessLogReadScopeResolverTest {
         RoleService roleService = mock(RoleService.class);
         OrganizationService organizationService = mock(OrganizationService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", MODULE, ACTION)).thenReturn(List.of(
-                effectiveGrant(EffectiveRoleGrant.account("org-role", "user-1", ManagementScopeType.ORGANIZATION,
+                effectiveGrant(EffectiveRoleGrant.account(role("org-role"), "user-1", ManagementScopeType.ORGANIZATION,
                         "organization-main")),
-                effectiveGrant(EffectiveRoleGrant.account("branch-role", "user-1", ManagementScopeType.ORGANIZATION,
+                effectiveGrant(EffectiveRoleGrant.account(role("branch-role"), "user-1", ManagementScopeType.ORGANIZATION,
                         "organization-branch")),
-                effectiveGrant(EffectiveRoleGrant.employment("employment-role", "position-1", "organization-hidden",
+                effectiveGrant(EffectiveRoleGrant.employment(role("employment-role"), null, "position-1", "organization-hidden",
                         "department-hidden"))
         ));
         when(organizationService.selfAndDescendantIds("organization-main"))
@@ -84,7 +84,7 @@ class IamBusinessLogReadScopeResolverTest {
         RoleService roleService = mock(RoleService.class);
         OrganizationService organizationService = mock(OrganizationService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", MODULE, ACTION)).thenReturn(List.of(
-                effectiveGrant(EffectiveRoleGrant.account("org-role", "user-1", ManagementScopeType.ORGANIZATION,
+                effectiveGrant(EffectiveRoleGrant.account(role("org-role"), "user-1", ManagementScopeType.ORGANIZATION,
                         "organization-main"))
         ));
         when(organizationService.selfAndDescendantIds("organization-main"))
@@ -107,7 +107,7 @@ class IamBusinessLogReadScopeResolverTest {
         RoleService roleService = mock(RoleService.class);
         OrganizationService organizationService = mock(OrganizationService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", MODULE, "viewLogin")).thenReturn(List.of(
-                effectiveGrant(EffectiveRoleGrant.account("org-role", "user-1", ManagementScopeType.ORGANIZATION,
+                effectiveGrant(EffectiveRoleGrant.account(role("org-role"), "user-1", ManagementScopeType.ORGANIZATION,
                         "organization-main"))
         ));
         IamBusinessLogReadScopeResolver resolver = resolver(roleService, organizationService);
@@ -127,7 +127,7 @@ class IamBusinessLogReadScopeResolverTest {
     void shouldNotElevateATenantAccountToPlatformScope() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", MODULE, ACTION)).thenReturn(List.of(
-                effectiveGrant(EffectiveRoleGrant.account("platform-role", "user-1", ManagementScopeType.PLATFORM,
+                effectiveGrant(EffectiveRoleGrant.account(role("platform-role"), "user-1", ManagementScopeType.PLATFORM,
                         null))
         ));
         IamBusinessLogReadScopeResolver resolver = resolver(roleService, mock(OrganizationService.class));
@@ -146,9 +146,9 @@ class IamBusinessLogReadScopeResolverTest {
     void shouldGrantOnlyCurrentTenantForTenantScopedAccountGrant() {
         RoleService roleService = mock(RoleService.class);
         when(roleService.effectiveActionGrantsWithContext("user-1", MODULE, ACTION)).thenReturn(List.of(
-                effectiveGrant(EffectiveRoleGrant.account("tenant-role", "user-1", ManagementScopeType.TENANT,
+                effectiveGrant(EffectiveRoleGrant.account(role("tenant-role"), "user-1", ManagementScopeType.TENANT,
                         "tenant-a")),
-                effectiveGrant(EffectiveRoleGrant.account("other-tenant-role", "user-1", ManagementScopeType.TENANT,
+                effectiveGrant(EffectiveRoleGrant.account(role("other-tenant-role"), "user-1", ManagementScopeType.TENANT,
                         "tenant-b"))
         ));
         IamBusinessLogReadScopeResolver resolver = resolver(roleService, mock(OrganizationService.class));
@@ -195,5 +195,11 @@ class IamBusinessLogReadScopeResolverTest {
                 null, tenantId, "operator-1", organizationId, MODULE, ACTION),
                 new LoginLogDetails("password", LoginLogDetails.LoginOutcome.SUCCESS, null,
                         null, null, null));
+    }
+
+    private Role role(String id) {
+        Role role = new Role();
+        role.setId(id);
+        return role;
     }
 }
