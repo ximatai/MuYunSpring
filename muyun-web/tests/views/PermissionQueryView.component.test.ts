@@ -5,6 +5,7 @@ import { provideModuleContextConfig, provideLanguageContext, createLanguageConte
 import { UiInput, UiRadioGroup, UiSelect } from '@muyun/vue-ui-antdv';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
 import PermissionQueryView from '@/views/PermissionQueryView.vue';
+import PermissionDiagnosis from '@/views/PermissionDiagnosis.vue';
 import RoleTenantPicker from '@/views/RoleTenantPicker.vue';
 import {
   createWorkbenchRecordNavigation,
@@ -823,3 +824,104 @@ it('never shares the expired-response cooldown between accounts in the same tab'
     vi.useRealTimers();
   }
 });
+
+it('summarizes only contributing matches for the record, separately for view and export', async () => {
+  const data = overview();
+  const role = data.roles[0]!;
+  data.roles.push(
+    { ...role, id: 'own', title: '临时合同导出' },
+    { ...role, id: 'other', title: '普通查阅员' },
+  );
+  const result = explanation({
+    userId: data.userId,
+    moduleAlias: 'sales.m0',
+    actionCode: 'view',
+    recordId: 'contract',
+  });
+  const matched = result.scopes[0]!;
+  result.actionRoleIds = ['sales', 'own', 'other'];
+  result.scopes.push(
+    { ...matched, sourceId: 'another-job' },
+    { ...matched, roleId: 'other', effective: 'owner', matched: false },
+    { ...matched, roleId: 'own', contributes: false, matched: true },
+    { ...matched, roleId: 'own', matched: undefined },
+    { ...matched, roleId: 'own', actionCode: 'export', effective: 'owner' },
+  );
+  const wrapper = mount(PermissionDiagnosis, { props: { overview: data, result } });
+  cleanup.push(() => wrapper.unmount());
+  const summary = () => wrapper.get('.diagnosis').text();
+  expect(summary()).toContain('命中范围');
+  expect(summary().match(/销售负责人/g)).toHaveLength(1);
+  expect(summary()).toContain('本部门');
+  expect(summary()).not.toContain('临时合同导出');
+  expect(summary()).not.toContain('普通查阅员');
+  expect(wrapper.text()).toContain('普通查阅员');
+  await wrapper.setProps({ result: { ...result, actionCode: 'export' } });
+  const lines = wrapper.findAll('.matched').map((row) => row.text());
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toMatch(/查看范围.*销售负责人.*本部门/);
+  expect(lines[1]).toMatch(/导出范围.*临时合同导出.*本人归属/);
+  await wrapper.setProps({
+    result: {
+      ...result,
+      decision: 'ACTION_DEFAULT_GRANT',
+      scopes: [{ actionCode: 'view', defaultGrant: 'OWNER', contributes: true, matched: true }],
+    },
+  });
+  expect(summary()).toContain('动作默认规则');
+  expect(summary()).toContain('本人归属');
+  expect(summary()).not.toContain('普通查阅员');
+  await wrapper.setProps({
+    result: {
+      ...result,
+      decision: 'ACTION_DEFAULT_GRANT',
+      scopes: [
+        { actionCode: 'view', defaultGrant: 'OWNER', contributes: true, matched: false },
+        { ...matched, effective: 'all' },
+      ],
+    },
+  });
+  expect(summary()).toContain('通过动作的默认规则获得权限');
+  expect(summary()).toMatch(/销售负责人.*授权范围内的全部数据/);
+  expect(wrapper.text()).not.toContain('全部数据（当前租户）');
+  expect(summary()).not.toContain('动作默认规则');
+  await wrapper.setProps({ result: { ...result, decision: 'TENANT_ADMIN_GRANTED', scopes: [] } });
+  expect(summary()).toContain('租户管理员身份允许执行');
+  expect(summary()).not.toContain('销售负责人');
+  await wrapper.setProps({ result: { ...result, scopes: [] } });
+  expect(summary()).toContain('通过角色获得此动作');
+  expect(summary()).toContain('销售负责人');
+  await wrapper.setProps({ result: { ...result, scopes: [{ ...matched, matched: undefined }] } });
+  expect(summary()).not.toContain('命中范围');
+  expect(summary()).not.toContain('普通查阅员');
+  await wrapper.setProps({ result: { ...result, recordResult: 'NOT_REQUESTED' } });
+  expect(summary()).toContain('普通查阅员');
+  expect(summary()).not.toContain('命中范围');
+});
+
+it.each([
+  ['ASSIGNEE', '本人归属或负责', 'assignee', '本人负责'],
+  ['MEMBER', '本人归属、负责或参与', 'member', '本人参与'],
+] as const)(
+  'distinguishes the cumulative default %s from an explicit role policy',
+  (policy, label, effective, single) => {
+    const result = explanation({
+      userId: 'user1',
+      moduleAlias: 'sales.m0',
+      actionCode: 'view',
+      recordId: 'contract',
+    });
+    result.decision = 'ACTION_DEFAULT_GRANT';
+    result.scopes = [
+      { actionCode: 'view', defaultGrant: policy, contributes: true, matched: true },
+      { ...result.scopes[0]!, effective, matched: false },
+    ];
+    const wrapper = mount(PermissionDiagnosis, { props: { overview: overview(), result } });
+    cleanup.push(() => wrapper.unmount());
+    expect(wrapper.get('.matched').text()).toContain(label);
+    const rows = wrapper.findAll('.evidence');
+    expect(rows[0]!.text()).toContain(label);
+    expect(rows[1]!.text()).toContain(single);
+    expect(rows[1]!.text()).not.toContain(label);
+  },
+);

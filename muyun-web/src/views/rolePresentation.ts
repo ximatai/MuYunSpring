@@ -32,7 +32,7 @@ export function rolePresentation(language: LanguageContext) {
   const scopeTitle = (scope?: DataScopePolicy) => {
     switch (scope) {
       case 'all':
-        return t('platform.role.all-data', '全部数据（当前租户）');
+        return t('platform.role.all-data', '授权范围内的全部数据');
       case 'owner':
         return t('platform.role.owner', '本人归属');
       case 'assignee':

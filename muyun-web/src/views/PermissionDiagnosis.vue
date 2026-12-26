@@ -65,6 +65,48 @@ const records = computed(() => ({
 const recordChecked = computed(() =>
   ['MATCHED', 'OUTSIDE_SCOPE_OR_MISSING', 'UNSUPPORTED'].includes(props.result.recordResult),
 );
+// An action grant alone does not explain why a particular record matched.
+const matchedGroups = computed(() => {
+  const { actionAllowed, actionCode, recordResult, scopes } = props.result;
+  if (!actionAllowed || recordResult !== 'MATCHED') return [];
+  const actions = actionCode === 'export' ? ['view', 'export'] : [actionCode];
+  return actions.flatMap((code) => {
+    const matches = new Map<string, (typeof scopes)[number]>();
+    for (const term of scopes) {
+      if (term.actionCode !== code || !term.contributes || term.matched !== true || term.issue) continue;
+      if (!term.roleId && !term.defaultGrant) continue;
+      matches.set(JSON.stringify([term.roleId, term.effective]), term);
+    }
+    if (!matches.size) return [];
+    const title =
+      actionCode === 'export'
+        ? t('platform.role.action-scope', '{action}范围', { action: actionName(code) })
+        : t('platform.role.matched-scope', '命中范围');
+    return [{ code, title, terms: [...matches.values()] }];
+  });
+});
+const actionSources = computed(() => {
+  const { actionCode, decision, recordResult, actionRoleIds, scopes } = props.result;
+  if (
+    recordResult === 'MATCHED' &&
+    (decision !== 'ROLE_GRANTED' || scopes.some((s) => s.actionCode === actionCode))
+  )
+    return [];
+  return actionRoleIds;
+});
+function scopeLabel(term: RolePermissionExplanation['scopes'][number]) {
+  if (term.effective) return scopeTitle(term.effective);
+  if (term.roleId) return;
+  switch (term.defaultGrant) {
+    case 'OWNER':
+      return scopeTitle('owner');
+    // Action defaults are cumulative. A match does not identify the individual relationship.
+    case 'ASSIGNEE':
+      return t('platform.role.default-assignee', '本人归属或负责');
+    case 'MEMBER':
+      return t('platform.role.default-member', '本人归属、负责或参与');
+  }
+}
 const scopeVerdict = computed(() => {
   const { actionCode, recordResult, scopes } = props.result;
   if (actionCode !== 'export') return '';
@@ -129,14 +171,36 @@ function actionName(code: string) {
     >
       <strong v-if="recordChecked">{{ scopeVerdict || records[result.recordResult] }}</strong>
       <strong v-else>{{ result.actionAllowed ? t('platform.role.allowed', '功能权限通过') : reason }}</strong>
-      <div v-if="result.actionAllowed || result.actionRoleIds.length">
+      <div v-for="group in matchedGroups" :key="group.code" class="matched">
+        <span>{{ group.title }}</span>
+        <span v-for="(term, index) in group.terms.slice(0, 2)" :key="index">
+          <RoleSourceLink
+            v-if="term.roleId"
+            :role-id="term.roleId"
+            :origin="overview.roleOrigins?.[term.roleId]"
+            :tenant-id="tenantId"
+            :title="roleTitle(term.roleId)"
+          />
+          <template v-else>{{ t('platform.role.action-default', '动作默认规则') }}</template>
+          <template v-if="scopeLabel(term)">{{ ' · ' + scopeLabel(term) }}</template>
+        </span>
+        <span v-if="group.terms.length > 2">{{
+          t('platform.role.more-matches', '另 {count} 项', { count: group.terms.length - 2 })
+        }}</span>
+      </div>
+      <div
+        v-if="
+          actionSources.length ||
+          (result.actionAllowed && (!matchedGroups.length || result.decision !== 'ROLE_GRANTED'))
+        "
+      >
         <template v-if="result.actionAllowed">{{ reason }}</template>
-        <template v-if="result.actionRoleIds.length">
+        <template v-if="actionSources.length">
           <template v-if="result.actionAllowed"> · </template>
           <template v-if="result.decision !== 'ROLE_GRANTED'">
             {{ t('platform.role.grant-from', '授权角色') }} ·
           </template>
-          <template v-for="(id, i) in result.actionRoleIds" :key="id">
+          <template v-for="(id, i) in actionSources" :key="id">
             <template v-if="i"> / </template>
             <RoleSourceLink
               :role-id="id"
@@ -205,10 +269,10 @@ function actionName(code: string) {
             {{ job(overview.positions[s.sourceId]!) }}
           </div>
         </div>
-        <span v-if="s.effective">{{
+        <span v-if="scopeLabel(s)">{{
           s.configured === 'roleDefault'
-            ? t('platform.role.inherited', '{scope} · 默认', { scope: scopeTitle(s.effective) })
-            : scopeTitle(s.effective)
+            ? t('platform.role.inherited', '{scope} · 默认', { scope: scopeLabel(s) })
+            : scopeLabel(s)
         }}</span>
         <span v-if="s.issue || !s.contributes || typeof s.matched !== 'boolean'">{{
           s.issue
@@ -246,6 +310,12 @@ section {
   background: var(--muyun-selected);
   border-radius: 8px;
   padding: 14px 16px;
+}
+.matched {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: baseline;
 }
 .hit {
   color: var(--muyun-primary);
