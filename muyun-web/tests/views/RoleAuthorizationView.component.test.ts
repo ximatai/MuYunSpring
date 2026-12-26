@@ -62,7 +62,8 @@ it('keeps one reversible draft across tabs and saves a versioned subset after re
   );
   expect(dirty()).toBe(false);
   const scope = wrapper.get('[data-module="sales.m0"] [data-action="view"] .scope-link');
-  expect(scope.text()).toContain('本部门');
+  expect(scope.text()).toBe('本部门');
+  expect(scope.attributes('aria-label')).toBe('客户管理 · 查看 · 本部门 · 默认');
   await scope.trigger('click');
   await flushPromises();
   const editor = wrapper.getComponent(RoleScopeEditor);
@@ -483,4 +484,69 @@ it('sets a nonmatching editor aside without silently switching roles or discardi
   expect(wrapper.get('article').isVisible()).toBe(true);
   expect(wrapper.get(row).getComponent(UiCheckbox).props('checked')).toBe(true);
   expect(requests.some((req) => req.path.endsWith('/replace'))).toBe(false);
+});
+
+it('separates deselection from a reviewed grant reset including custom actions in the draft', async () => {
+  const data = workspace();
+  const action = data.matrix!.modules[0]!.actions.find((a) => a.actionCode === 'approve')!;
+  Object.assign(action, { granted: true, dataScopePolicy: 'owner' });
+  const { wrapper, dirty, button, requests } = await setup((req) =>
+    req.path.endsWith('/permissions') ? data : undefined,
+  );
+  const select = (id: string) =>
+    wrapper
+      .get('[data-module="' + id + '"] th.module')
+      .getComponent(UiCheckbox)
+      .vm.$emit('change', true);
+  select('sales.m0');
+  await flushPromises();
+  await button('取消选择').trigger('click');
+  expect(dirty()).toBe(false);
+  expect(confirmAction).not.toHaveBeenCalled();
+  select('sales.m0');
+  select('sales.m10');
+  await flushPromises();
+  await button('清空授权').trigger('click');
+  await flushPromises();
+  const review = vi.mocked(confirmAction).mock.lastCall![0];
+  expect(review.title).toBe('清空 1 个模块的 5 项授权？');
+  expect(review.details?.lines).toEqual(['销售管理 / 客户管理 · 菜单 / 查看 / 新增 / 修改 / 审核合同']);
+  expect(dirty()).toBe(false);
+  vi.mocked(confirmAction).mockResolvedValueOnce(true);
+  await button('清空授权').trigger('click');
+  await flushPromises();
+  expect(dirty()).toBe(true);
+  expect(button('清空授权').attributes('disabled')).toBeDefined();
+  expect(requests.some((req) => req.path.endsWith('/replace'))).toBe(false);
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  expect(wrapper.getComponent(RolePermissionReview).props('summary').actions).toHaveLength(5);
+});
+
+it('keeps cross-tenant inheritance visible even for two grants with the same effective scope', async () => {
+  const data = workspace();
+  data.catalog!.crossTenantAllowed = true;
+  for (const [index, policy] of ['roleDefault', 'department'].entries()) {
+    Object.assign(data.matrix!.modules[index]!.actions.find((a) => a.actionCode === 'view')!, {
+      dataScopePolicy: policy,
+      tenantScopePolicy: 'allTenants',
+    });
+  }
+  const { wrapper } = await setup((req) => (req.path.endsWith('/permissions') ? data : undefined));
+  const scope = (index: number) =>
+    wrapper.get('[data-module="sales.m' + index + '"] [data-action="view"] .scope-link').text();
+  expect(scope(0)).toBe('本部门 · 默认 · 跨租户');
+  expect(scope(1)).toBe('本部门 · 跨租户');
+});
+
+it('distinguishes namesakes in the visible matrix and keeps names stable when filtering', async () => {
+  const data = workspace();
+  data.modules[1]!.title = data.modules[0]!.title;
+  const { wrapper } = await setup((req) => (req.path.endsWith('/permissions') ? data : undefined));
+  const moduleLabel = (i: number) => wrapper.get('[data-module="sales.m' + i + '"] th.module').text();
+  expect(moduleLabel(0)).toContain('销售管理 / 客户管理 · sales.m0');
+  expect(moduleLabel(1)).toContain('销售管理 / 客户管理 · sales.m1');
+  wrapper.get('.matrix').getComponent(UiInput).vm.$emit('update:value', 'sales.m0');
+  await flushPromises();
+  expect(moduleLabel(0)).toContain('销售管理 / 客户管理 · sales.m0');
 });

@@ -27,6 +27,9 @@ const loading = ref(false);
 const failed = ref(false);
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+function memberTitle(person: RoleMemberPerson) {
+  return [person.title, person.employeeNo].filter(Boolean).join(' · ');
+}
 async function search(page = 1) {
   const request = ++revision;
   loading.value = true;
@@ -106,42 +109,31 @@ onBeforeUnmount(() => {
       "
       @update:value="schedule"
     />
-    <p v-if="type === 'employment'">
-      {{
-        t('platform.role.pick-job', '只有一条有效任职时，勾选职员即可。有多条任职时请选择需要授权的岗位。')
-      }}
-    </p>
     <div class="results">
       <UiSpin v-if="loading" :tip="t('platform.role.loading-members', '正在读取成员')" />
       <UiButton v-else-if="failed" @click="search()">{{ t('platform.role.retry', '重新加载') }}</UiButton>
       <template v-else>
         <div v-for="person in results" :key="person.id" class="person">
-          <template v-if="person.positions.length === 1">
-            <UiCheckbox
-              :checked="assigned.has(person.positions[0]!.id) || selection.has(person.positions[0]!.id)"
-              :disabled="assigned.has(person.positions[0]!.id) || !person.positions[0]!.active"
-              @change="check(person.positions[0]!, $event)"
+          <strong v-if="type === 'employment'">{{ memberTitle(person) }}</strong>
+          <small v-if="!person.positions.length">{{ t('platform.role.no-position', '暂无有效任职') }}</small>
+          <UiCheckbox
+            v-for="position in person.positions"
+            :key="position.id"
+            :aria-label="
+              type === 'employment' ? [memberTitle(person), job(position)].join(' · ') : memberTitle(person)
+            "
+            :checked="assigned.has(position.id) || selection.has(position.id)"
+            :disabled="assigned.has(position.id) || !position.active"
+            @change="check(position, $event)"
+          >
+            {{ type === 'employment' ? job(position) : memberTitle(person) }}
+            <small v-if="assigned.has(position.id)">
+              · {{ t('platform.role.already-assigned', '已在列表') }}</small
             >
-              {{ person.title }} <small>{{ person.employeeNo }}</small>
-            </UiCheckbox>
-            <small v-if="type === 'employment'">{{ job(person.positions[0]!) }}</small>
-            <small v-else>{{ person.positions[0]!.departmentTitle }}</small>
-          </template>
-          <template v-else>
-            <strong>{{ person.title }} · {{ person.employeeNo }}</strong>
-            <small v-if="!person.positions.length">{{
-              t('platform.role.no-position', '暂无有效任职')
-            }}</small>
-            <UiCheckbox
-              v-for="position in person.positions"
-              :key="position.id"
-              :checked="assigned.has(position.id) || selection.has(position.id)"
-              :disabled="assigned.has(position.id) || !position.active"
-              @change="check(position, $event)"
-            >
-              {{ job(position) }}
-            </UiCheckbox>
-          </template>
+          </UiCheckbox>
+          <small v-if="type === 'account' && person.positions[0]?.departmentTitle">{{
+            person.positions[0]?.departmentTitle
+          }}</small>
         </div>
         <UiEmpty v-if="!results.length" :description="t('platform.role.no-people', '没有匹配的人员')" />
       </template>
@@ -170,7 +162,6 @@ onBeforeUnmount(() => {
   margin-top: 12px;
   scrollbar-gutter: stable;
 }
-p,
 small {
   color: var(--muyun-text-muted);
   font-size: 13px;

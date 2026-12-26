@@ -2,7 +2,15 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useWorkspaceDetailSurface } from '@muyun/platform-components';
 import { useLanguageContext } from '@muyun/web-core';
-import { UiButton, UiCheckbox, UiEmpty, UiInput, UiModal, UiSelect } from '@muyun/vue-ui-antdv';
+import {
+  confirmAction,
+  UiButton,
+  UiCheckbox,
+  UiEmpty,
+  UiInput,
+  UiModal,
+  UiSelect,
+} from '@muyun/vue-ui-antdv';
 import type { RolePermissionAction } from '@muyun/web-contracts';
 import type { createRoleGrantClient } from './roleGrantClient';
 import {
@@ -20,7 +28,7 @@ import {
   type Shortcut,
   type ScopeKey,
 } from './rolePermissionDraft';
-import { rolePresentation } from './rolePresentation';
+import { permissionModuleLabels, rolePresentation } from './rolePresentation';
 import RoleScopeEditor from './RoleScopeEditor.vue';
 import RolePermissionCell from './RolePermissionCell.vue';
 
@@ -33,6 +41,7 @@ const props = defineProps<{
 }>();
 const matrix = ref<HTMLElement>();
 const narrow = useWorkspaceDetailSurface(matrix, 761);
+const moduleName = computed(() => permissionModuleLabels(props.draft.rows));
 const language = useLanguageContext();
 const t = language.t;
 const { scopeTitle, actionTitle, scopeLabel, defaultFields } = rolePresentation(language);
@@ -84,7 +93,7 @@ const shortcuts = computed(
       },
       {
         code: 'clear',
-        label: t('platform.role.clear', '清空'),
+        label: t('platform.role.clear', '清空授权'),
         help: t('platform.role.clear-info', '取消所选模块的全部权限，包括更多动作'),
       },
     ] as const,
@@ -152,6 +161,9 @@ function scroll() {
 const selectedRows = computed(() =>
   filtered.value.map((d) => d.row).filter((r) => selected.value.has(r.moduleAlias)),
 );
+const canClear = computed(() =>
+  selectedRows.value.some((row) => row.actions.some((action) => action.granted)),
+);
 watch([keyword, filter, application], () => {
   selected.value.clear();
   displayLimit.value = chunk;
@@ -174,9 +186,38 @@ function toggle(items: Set<string>, key: string, checked: boolean) {
 function selectVisible(value: boolean) {
   for (const { row } of filtered.value) toggle(selected.value, row.moduleAlias, value);
 }
-function shortcut(rows: PermissionRow[], code: Shortcut) {
+async function shortcut(rows: PermissionRow[], code: Shortcut) {
   if (props.disabled) return;
-  applyShortcut(props.draft, rows, code);
+  const draft = props.draft;
+  if (code === 'clear') {
+    const affected = rows
+      .map((row) => ({ row, actions: row.actions.filter((action) => action.granted) }))
+      .filter(({ actions }) => actions.length);
+    if (!affected.length) return;
+    const confirmed = await confirmAction(
+      {
+        title: t('platform.role.clear-title', '清空 {modules} 个模块的 {actions} 项授权？', {
+          modules: affected.length,
+          actions: affected.reduce((total, { actions }) => total + actions.length, 0),
+        }),
+        content: t('platform.role.clear-body', '包括更多动作中的授权。核对并保存后生效。'),
+        details: {
+          title: t('platform.role.clear-detail', '将移除的授权'),
+          expanded: affected.length <= 3,
+          lines: affected.map(({ row, actions }) =>
+            [moduleName.value(row.moduleAlias, true), actions.map(actionTitle).join(' / ')]
+              .filter(Boolean)
+              .join(' · '),
+          ),
+        },
+        okText: t('platform.role.clear', '清空授权'),
+        danger: true,
+      },
+      language,
+    );
+    if (!confirmed || props.disabled || draft !== props.draft) return;
+  }
+  applyShortcut(draft, rows, code);
 }
 function grant(row: PermissionRow, action: RolePermissionAction, checked: boolean) {
   if (props.disabled) return;
@@ -245,26 +286,20 @@ const countFor = (field: ScopeKey) =>
         <strong>{{
           t('platform.role.selected-modules', '选中 {count} 个模块', { count: selectedRows.length })
         }}</strong>
+        <UiButton class="deselect" type="link" size="small" @click="selected.clear()">
+          {{ t('platform.role.clear-selection', '取消选择') }}
+        </UiButton>
         <UiButton
           v-for="s in shortcuts"
           :key="s.code"
           size="small"
           :title="s.help"
           :danger="s.code === 'clear'"
-          :disabled="disabled"
+          :disabled="disabled || (s.code === 'clear' && !canClear)"
           @click="shortcut(selectedRows, s.code)"
         >
           {{ s.label }}
         </UiButton>
-        <UiButton type="link" size="small" @click="selected.clear()">
-          {{ t('platform.role.clear-selection', '取消选择') }}
-        </UiButton>
-        <small>{{
-          t(
-            'platform.role.shortcut-hint',
-            '只读添加菜单和查看，编辑再添加新增和修改。清空会移除选中模块的全部动作。',
-          )
-        }}</small>
       </div>
       <div v-if="filtered.length" ref="viewport" class="scroll" @scroll.passive="scroll">
         <table>
@@ -302,19 +337,21 @@ const countFor = (field: ScopeKey) =>
               <th scope="row" class="module" :style="{ '--indent': Math.min(3, row.depth) * 12 + 'px' }">
                 <UiCheckbox
                   class="module-check"
-                  :aria-label="t('platform.role.select-module', '选择模块 {name}', { name: row.title })"
+                  :aria-label="
+                    t('platform.role.select-module', '选择模块 {name}', { name: moduleName(row.moduleAlias) })
+                  "
                   :checked="selected.has(row.moduleAlias)"
                   :disabled="disabled"
                   @change="toggle(selected, row.moduleAlias, $event)"
                 >
-                  <span :title="row.moduleAlias">{{ row.title }}</span>
+                  <span :title="row.moduleAlias">{{ moduleName(row.moduleAlias) }}</span>
                 </UiCheckbox>
               </th>
               <td v-for="(action, j) in common" :key="columns[j]!.code" :class="{ blank: !action }">
                 <RolePermissionCell
                   :show-title="narrow"
                   :action="action"
-                  :module-title="row.title"
+                  :module-title="moduleName(row.moduleAlias)"
                   :draft="draft"
                   :disabled="disabled"
                   @grant="(a, checked) => grant(row, a, checked)"
@@ -325,7 +362,9 @@ const countFor = (field: ScopeKey) =>
                 <UiButton
                   type="text"
                   size="small"
-                  :aria-label="row.title + ' · ' + t('platform.role.more-actions', '更多动作')"
+                  :aria-label="
+                    moduleName(row.moduleAlias) + ' · ' + t('platform.role.more-actions', '更多动作')
+                  "
                   :icon-name="expanded.has(row.moduleAlias) ? 'up' : 'down'"
                   :aria-expanded="expanded.has(row.moduleAlias)"
                   @click="toggle(expanded, row.moduleAlias, !expanded.has(row.moduleAlias))"
@@ -373,7 +412,7 @@ const countFor = (field: ScopeKey) =>
                     :key="permissionKey(a)"
                     show-title
                     :action="a"
-                    :module-title="row.title"
+                    :module-title="moduleName(row.moduleAlias)"
                     :draft="draft"
                     :disabled="disabled"
                     @grant="(action, checked) => grant(row, action, checked)"
@@ -389,6 +428,7 @@ const countFor = (field: ScopeKey) =>
                     type="link"
                     :title="s.help"
                     :danger="s.code === 'clear'"
+                    :disabled="s.code === 'clear' && !row.actions.some((a) => a.granted)"
                     @click="shortcut([row], s.code)"
                   >
                     {{ s.label }}
@@ -453,7 +493,7 @@ const countFor = (field: ScopeKey) =>
       </p>
       <div v-for="{ row, action } in exceptions" :key="permissionKey(action)" class="exception">
         <div>
-          <strong>{{ row.title }}</strong> · {{ actionTitle(action) }}
+          <strong>{{ moduleName(row.moduleAlias) }}</strong> · {{ actionTitle(action) }}
         </div>
         <UiButton
           type="link"
@@ -549,6 +589,9 @@ const countFor = (field: ScopeKey) =>
   padding: 8px 12px;
   background: var(--muyun-selected);
   border-radius: 6px;
+}
+.deselect {
+  margin-inline-end: auto;
 }
 .shortcuts strong {
   color: var(--muyun-primary);

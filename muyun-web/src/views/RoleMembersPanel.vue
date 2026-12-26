@@ -61,24 +61,59 @@ const filters = computed(() => [
   { label: t('platform.role.directory', '目录同步'), value: 'directory' },
   { label: t('platform.role.managed', '系统维护'), value: 'managed' },
 ]);
+// A roster belongs to one tenant, role and assignment type. One employee can have several subjects.
+const groups = computed(() => {
+  const subjects = new Map<string, RoleAssignment[]>();
+  for (const row of [...additions.value, ...items.value]) {
+    const id = row.subject.id;
+    const existing = subjects.get(id);
+    if (existing) existing.push(row);
+    else subjects.set(id, [row]);
+  }
+  return Array.from(subjects.values(), (rows) => ({ subject: rows[0]!.subject, rows }));
+});
+const retained = computed(() => {
+  const sources = new Map<string, string>();
+  if (!removed.value.size) return sources;
+  for (const { subject, rows } of groups.value) {
+    if (!rows.some((r) => removed.value.has(r.grantId))) continue;
+    const remaining = rows.filter((r) => !removed.value.has(r.grantId));
+    if (remaining.length)
+      sources.set(
+        subject.id,
+        t('platform.role.retained-sources', '保留来源 {sources}', {
+          sources: remaining.map((r) => source(r)).join(' / '),
+        }),
+      );
+  }
+  return sources;
+});
 const visible = computed(() => {
   const q = keyword.value.trim().toLocaleLowerCase();
-  return [...additions.value, ...items.value].filter((row) => {
-    if (
-      (filter.value === 'direct' && !direct(row)) ||
-      (filter.value === 'group' && !row.groupId) ||
-      (filter.value === 'directory' && row.source !== 'directory') ||
-      (filter.value === 'managed' && !row.systemManaged)
-    )
-      return false;
-    return (
-      !q ||
-      [person(row.subject), job(row.subject), row.subject.employeeNo, row.groupTitle]
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(q)
+  return groups.value.flatMap(({ subject, rows }) => {
+    const matchesPerson =
+      !q || [person(subject), job(subject), subject.employeeNo].join(' ').toLocaleLowerCase().includes(q);
+    const matches = rows.filter(
+      (row) =>
+        (filter.value !== 'direct' || direct(row)) &&
+        (filter.value !== 'group' || !!row.groupId) &&
+        (filter.value !== 'directory' || row.source === 'directory') &&
+        (filter.value !== 'managed' || row.systemManaged) &&
+        (matchesPerson || row.groupTitle?.toLocaleLowerCase().includes(q)),
     );
+    if (!matches.length) return [];
+    const removing = matches.some((r) => removed.value.has(r.grantId));
+    return [{ subject, matches, removing, hiddenSources: matches.length !== rows.length }];
   });
+});
+const count = computed(() => {
+  const totals = {
+    count: visible.value.length,
+    grants: visible.value.reduce((n, m) => n + m.matches.length, 0),
+  };
+  return type.value === 'account'
+    ? t('platform.role.account-count', '{count} 个账号 · {grants} 条分配', totals)
+    : t('platform.role.job-count', '{count} 个任职 · {grants} 条分配', totals);
 });
 function reset() {
   pending.value = [];
@@ -115,6 +150,8 @@ async function load() {
 }
 async function save() {
   if (!dirty.value || props.readonly || busy.value || props.role.version == null || !ready.value) return;
+  const request = revision;
+  const version = props.role.version;
   const changes: RoleAssignmentChange[] = [
     ...pending.value.map((s) => ({ roleId: props.role.id, subjectId: s.id })),
     ...items.value.filter((r) => removed.value.has(r.grantId)).map(removal),
@@ -138,6 +175,7 @@ async function save() {
                 : t('platform.role.add-assignment', '添加'),
               person(r.subject),
               type.value === 'employment' ? job(r.subject) : '',
+              r.grantId ? retained.value.get(r.subject.id) : '',
             ]
               .filter(Boolean)
               .join(' · '),
@@ -149,12 +187,13 @@ async function save() {
     ))
   )
     return;
+  if (request !== revision || props.readonly || busy.value || version !== props.role.version) return;
   saving.value = true;
   try {
     const receipt = await props.client.saveMembers(
       props.role.id,
       type.value,
-      props.role.version,
+      version,
       changes,
       tenantId.value,
     );
@@ -231,69 +270,74 @@ onBeforeUnmount(() => {
           :description="t('platform.role.no-members', '没有符合条件的成员')"
         />
         <div
-          v-for="row in visible"
-          :key="[row.grantId, row.subject.id, row.groupId].join(':')"
+          v-for="{ subject, matches, removing, hiddenSources } in visible"
+          :key="subject.id"
           class="row"
-          :class="{ removed: removed.has(row.grantId) }"
+          :class="{ removed: removing && !retained.has(subject.id) }"
         >
           <div class="identity">
-            <strong>{{ person(row.subject) }}</strong>
-            <small v-if="type === 'employment'">{{ job(row.subject) }}</small>
-            <small v-if="!row.subject.active">{{
+            <strong>{{ person(subject) }}</strong>
+            <small v-if="type === 'employment'">{{ job(subject) }}</small>
+            <small v-if="!subject.active">{{
               t('platform.role.inactive-member', '该账号或任职已不可用')
             }}</small>
           </div>
-          <span>{{
-            !row.grantId
-              ? t('platform.role.pending-add', '待添加')
-              : removed.has(row.grantId)
-                ? t('platform.role.pending-remove', '待移除')
-                : source(row)
-          }}</span>
-          <div class="operations">
-            <UiButton
-              v-if="canInspect && canNavigate && row.subject.userId"
-              type="link"
-              size="small"
-              :disabled="busy"
-              @click="inspect(row.subject.userId, tenantId || role.tenantId)"
-            >
-              {{
-                dirty
-                  ? t('platform.role.saved-lookup', '查询已生效权限')
-                  : t('platform.role.inspection', '权限查询')
-              }}
-            </UiButton>
-            <UiButton
-              v-if="direct(row) && !readonly"
-              type="text"
-              size="small"
-              :danger="!!row.grantId && !removed.has(row.grantId)"
-              :disabled="busy"
-              @click="remove(row)"
-            >
-              {{
-                !row.grantId || removed.has(row.grantId)
-                  ? t('platform.role.undo', '撤销')
-                  : t('platform.role.detach', '移除')
-              }}
-            </UiButton>
+          <div class="sources">
+            <div v-for="row in matches" :key="row.grantId" class="origin">
+              <span :class="{ pending: !row.grantId, removing: removed.has(row.grantId) }">{{
+                !row.grantId
+                  ? t('platform.role.pending-add', '待添加')
+                  : removed.has(row.grantId)
+                    ? t('platform.role.pending-remove', '待移除')
+                    : source(row)
+              }}</span>
+              <UiButton
+                v-if="direct(row) && !readonly"
+                type="text"
+                size="small"
+                :danger="!!row.grantId && !removed.has(row.grantId)"
+                :disabled="busy"
+                @click="remove(row)"
+              >
+                {{
+                  !row.grantId || removed.has(row.grantId)
+                    ? t('platform.role.undo', '撤销')
+                    : t('platform.role.detach', '移除')
+                }}
+              </UiButton>
+            </div>
+            <small v-if="removing && hiddenSources && retained.has(subject.id)">{{
+              retained.get(subject.id)
+            }}</small>
           </div>
+          <UiButton
+            v-if="canInspect && canNavigate && subject.userId"
+            type="link"
+            size="small"
+            :disabled="busy"
+            @click="inspect(subject.userId, tenantId || role.tenantId)"
+          >
+            {{
+              dirty
+                ? t('platform.role.saved-lookup', '查询已生效权限')
+                : t('platform.role.inspection', '权限查询')
+            }}
+          </UiButton>
         </div>
       </div>
-      <footer v-if="!readonly && !failed">
+      <footer v-if="!failed && !loading">
         <span>{{
           dirty
             ? t('platform.role.members-draft', '新增 {added} · 移除 {removed}', {
                 added: pending.length,
                 removed: removed.size,
               })
-            : t('platform.role.member-count', '当前共有 {count} 条成员分配记录。', { count: items.length })
+            : count
         }}</span>
-        <UiButton :disabled="!dirty || busy" @click="reset">
+        <UiButton v-if="!readonly" :disabled="!dirty || busy" @click="reset">
           {{ t('platform.role.reset', '撤销修改') }}
         </UiButton>
-        <UiButton type="primary" :loading="saving" :disabled="!dirty || busy" @click="save">
+        <UiButton v-if="!readonly" type="primary" :loading="saving" :disabled="!dirty || busy" @click="save">
           {{ t('platform.role.save-members', '保存成员变更') }}
         </UiButton>
       </footer>
@@ -321,8 +365,8 @@ onBeforeUnmount(() => {
 }
 .tools,
 .target,
-.operations,
-.row,
+.sources,
+.origin,
 footer {
   display: flex;
   align-items: center;
@@ -363,6 +407,10 @@ footer {
   place-items: center;
 }
 .row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 6px 16px;
   padding: 12px 0;
   border-top: 1px solid var(--muyun-border);
   font-size: 14px;
@@ -370,10 +418,23 @@ footer {
 }
 .identity {
   display: grid;
-  flex: 1 1 165px;
   gap: 4px;
 }
-.row > span,
+.sources {
+  gap: 6px 0;
+}
+.origin {
+  gap: 2px;
+}
+.origin + .origin {
+  margin-inline-start: 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--muyun-border);
+}
+.sources small {
+  flex-basis: 100%;
+}
+.sources,
 small,
 footer span {
   color: var(--muyun-text-muted);
@@ -383,7 +444,10 @@ footer span {
   text-decoration: line-through;
   color: var(--muyun-text-muted);
 }
-.removed > span {
+.pending {
+  color: var(--muyun-primary);
+}
+.removing {
   color: var(--muyun-danger-text);
 }
 footer {
@@ -405,8 +469,18 @@ footer span {
     flex-basis: 100%;
     max-width: none;
   }
-  .operations {
-    margin-left: auto;
+  .row {
+    grid-template-columns: 1fr;
+    justify-items: start;
+  }
+  .sources {
+    flex-direction: column;
+    align-items: start;
+  }
+  .origin + .origin {
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 }
 </style>

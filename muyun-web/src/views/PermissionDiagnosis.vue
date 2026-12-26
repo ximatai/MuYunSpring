@@ -91,18 +91,21 @@ function actionName(code: string) {
           : t('platform.role.denied', '功能权限未通过')
       }}</strong>
       <span v-if="exportHint">{{ exportHint }}</span>
-      <span>{{
-        actionReasons[result.decision] || t('platform.role.other-decision', '请核对当前身份和模块配置')
-      }}</span>
-      <div v-if="result.actionRoleIds.length">
-        {{ t('platform.role.grant-from', '授权角色') }} ·
-        {{ result.actionRoleIds.map(roleTitle).join(' / ') }}
+      <div>
+        {{ actionReasons[result.decision] || t('platform.role.other-decision', '请核对当前身份和模块配置') }}
+        <template v-if="result.actionRoleIds.length">
+          ·
+          <template v-if="result.decision !== 'ROLE_GRANTED'">
+            {{ t('platform.role.grant-from', '授权角色') }} ·
+          </template>
+          {{ result.actionRoleIds.map(roleTitle).join(' / ') }}
+        </template>
       </div>
     </div>
     <p v-if="!recordChecked">{{ records[result.recordResult] }}</p>
     <template v-if="result.scopes.length">
       <h3>{{ t('platform.role.evidence', '范围来源') }}</h3>
-      <p>
+      <p v-if="result.actionCode === 'export' || result.scopes.length > 1">
         {{
           result.actionCode === 'export'
             ? t(
@@ -133,33 +136,29 @@ function actionName(code: string) {
             ? t('platform.role.inherited', '{scope} · 默认', { scope: scopeTitle(s.effective) })
             : scopeTitle(s.effective)
         }}</span>
-        <span>{{
+        <span v-if="s.issue || !s.contributes || typeof s.matched !== 'boolean'">{{
           s.issue
             ? issues[s.issue]
             : s.contributes
               ? t('platform.role.contributes', '参与计算')
               : t('platform.role.no-contribution', '未参与计算')
         }}</span>
-        <span v-if="s.contributes && typeof s.matched === 'boolean'">{{
+        <strong v-if="s.contributes && typeof s.matched === 'boolean'" :class="{ hit: s.matched }">{{
           s.matched ? t('platform.role.hit', '命中记录') : t('platform.role.miss', '未命中记录')
-        }}</span>
+        }}</strong>
       </div>
     </template>
     <p v-else-if="result.actionAllowed">
       {{ t('platform.role.no-evidence', '本次检查没有返回单独的范围规则，不能据此推断可访问全部记录。') }}
     </p>
     <p>
-      {{
-        t(
-          'platform.role.diagnosis-help',
-          '诊断仅检查权限，不执行业务动作。实际操作仍受记录状态和业务校验约束。',
-        )
-      }}
+      {{ t('platform.role.diagnosis-help', '仅检查权限。实际操作仍需通过业务校验。') }}
     </p>
   </section>
 </template>
 <style scoped>
 section {
+  container: diagnosis / inline-size;
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -170,7 +169,14 @@ section {
   background: var(--muyun-selected);
   border-radius: 8px;
   padding: 14px 16px;
+}
+.diagnosis > strong,
+.hit {
   color: var(--muyun-primary);
+}
+.denied > strong,
+.unsupported > strong {
+  color: inherit;
 }
 .unsupported {
   background: var(--muyun-page-bg);
@@ -198,5 +204,10 @@ p {
 }
 .evidence > div {
   flex: 1 1 190px;
+}
+@container diagnosis (max-width: 520px) {
+  .evidence > div {
+    flex-basis: 100%;
+  }
 }
 </style>

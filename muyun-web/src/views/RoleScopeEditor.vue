@@ -12,7 +12,7 @@ import {
   permissionKey,
   type PermissionDraft,
 } from './rolePermissionDraft';
-import { rolePresentation } from './rolePresentation';
+import { permissionModuleLabels, rolePresentation } from './rolePresentation';
 
 const props = defineProps<{
   draft: PermissionDraft;
@@ -21,6 +21,7 @@ const props = defineProps<{
   allowPick?: boolean;
 }>();
 const emit = defineEmits<{ close: [] }>();
+const moduleName = computed(() => permissionModuleLabels(props.draft.rows));
 const language = useLanguageContext();
 const t = language.t;
 const { scopeTitle, actionTitle } = rolePresentation(language);
@@ -38,12 +39,14 @@ const choices = computed(() =>
   props.draft.rows.flatMap((row) =>
     row.actions
       .filter((a) => a.granted && a.dataAuth && !isScopeException(a))
-      .map((a) => ({ label: row.title + ' · ' + actionTitle(a), value: permissionKey(a), action: a })),
+      .map((a) => ({
+        label: moduleName.value(row.moduleAlias) + ' · ' + actionTitle(a),
+        value: permissionKey(a),
+        action: a,
+      })),
   ),
 );
-const moduleTitle = computed(
-  () => props.draft.rows.find((r) => r.moduleAlias === selection.value?.moduleAlias)?.title,
-);
+const moduleTitle = computed(() => selection.value && moduleName.value(selection.value.moduleAlias));
 const key = computed(() => selection.value && defaultKey(selection.value));
 const options = computed(() =>
   (catalog.value ?? props.draft.catalog).options

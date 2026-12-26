@@ -7,7 +7,7 @@ import type {
   RolePermissionDefinition,
   RolePermissionAction,
 } from '@muyun/web-contracts';
-import { rolePresentation } from './rolePresentation';
+import { permissionModuleLabels, rolePresentation } from './rolePresentation';
 import { permissionKey } from './rolePermissionDraft';
 const props = defineProps<{
   roles: RolePermissionDefinition[];
@@ -15,6 +15,7 @@ const props = defineProps<{
   actions?: RolePermissionAction[];
 }>();
 const emit = defineEmits<{ diagnose: [action?: RolePermissionAction] }>();
+const moduleName = computed(() => permissionModuleLabels(props.modules));
 const language = useLanguageContext();
 const t = language.t;
 const { scopeLabel, actionTitle } = rolePresentation(language);
@@ -28,7 +29,7 @@ const groups = computed(() => {
       const items = role.actions
         .map((action) => {
           const module = modules.get(action.moduleAlias);
-          return { action, name: module?.title || action.moduleAlias, app: module?.applicationTitle };
+          return { action, name: moduleName.value(action.moduleAlias), app: module?.applicationTitle };
         })
         .filter(
           (item) =>
@@ -46,9 +47,15 @@ const groups = computed(() => {
               .toLocaleLowerCase()
               .includes(q),
         );
-      return { role, items };
+      const sections = new Map<string, { name: string; app?: string; actions: RolePermissionAction[] }>();
+      for (const { name, app, action } of items) {
+        const section = sections.get(action.moduleAlias);
+        if (section) section.actions.push(action);
+        else sections.set(action.moduleAlias, { name, app, actions: [action] });
+      }
+      return { role, count: items.length, sections };
     })
-    .filter(({ items, role }) => items.length || !q || role.title.toLocaleLowerCase().includes(q));
+    .filter(({ count, role }) => count || !q || role.title.toLocaleLowerCase().includes(q));
 });
 const suggestions = computed(() => {
   const q = keyword.value.trim().toLocaleLowerCase();
@@ -61,8 +68,7 @@ const suggestions = computed(() => {
   );
   if (matches.length > 3) return [];
   return matches.map((action) => {
-    const module = props.modules.find((item) => item.moduleAlias === action.moduleAlias);
-    const label = [module?.applicationTitle, module?.title || action.moduleAlias].filter(Boolean).join(' / ');
+    const label = moduleName.value(action.moduleAlias, true);
     return {
       action,
       label: t('platform.role.check-missing', '诊断「{module} · {action}」', {
@@ -85,7 +91,7 @@ function grantCount(count: number, total: number) {
       {{
         t(
           'platform.role.overview-help',
-          '按来源角色展示已配置的权限。可用范围按授权来源合并，字段、身份或应用不可用时部分范围可能不生效。',
+          '多个来源的范围可合并。字段、身份或应用不可用时，部分授权可能不生效。',
         )
       }}
     </p>
@@ -95,17 +101,34 @@ function grantCount(count: number, total: number) {
       type="search"
       :placeholder="t('platform.role.find-grant', '搜索角色、模块、动作或范围')"
     />
-    <details v-for="{ role, items } in groups" :key="role.id" open>
-      <summary>{{ role.title }} · {{ grantCount(items.length, role.actions.length) }}</summary>
-      <div v-for="{ action, name, app } in items" :key="permissionKey(action)" class="entry">
-        <span :title="app">{{ name }}</span>
-        <strong>{{ actionTitle(action) }}</strong>
-        <span>{{
-          scopeLabel(action, role.defaults) || t('platform.role.no-data-check', '此动作未启用数据权限')
-        }}</span>
-        <UiButton v-if="actions" type="link" size="small" @click="emit('diagnose', action)">
-          {{ t('platform.role.diagnose', '诊断') }}
-        </UiButton>
+    <details v-for="{ role, count, sections } in groups" :key="role.id" open>
+      <summary>{{ role.title }} · {{ grantCount(count, role.actions.length) }}</summary>
+      <div v-for="[alias, section] in sections" :key="alias" class="module">
+        <strong :title="section.app">{{ section.name }}</strong>
+        <div>
+          <div v-for="action in section.actions" :key="permissionKey(action)" class="entry">
+            <span>{{ actionTitle(action) }}</span>
+            <span v-if="action.dataAuth">{{ scopeLabel(action, role.defaults) }}</span>
+            <span
+              v-else
+              :title="t('platform.role.no-data-check', '此动作未启用数据权限')"
+              role="img"
+              :aria-label="t('platform.role.no-data-check', '此动作未启用数据权限')"
+              >—</span
+            >
+            <UiButton
+              v-if="actions"
+              type="link"
+              size="small"
+              :aria-label="
+                [t('platform.role.diagnose', '诊断'), section.name, actionTitle(action)].join(' · ')
+              "
+              @click="emit('diagnose', action)"
+            >
+              {{ t('platform.role.diagnose', '诊断') }}
+            </UiButton>
+          </div>
+        </div>
       </div>
     </details>
     <div v-if="!groups.length" class="no-results">
@@ -158,22 +181,33 @@ summary {
   padding: 12px;
   font-weight: 600;
 }
-.entry {
+.module {
   display: grid;
-  grid-template-columns: minmax(100px, 1fr) minmax(90px, 1fr) minmax(125px, 1.2fr) auto;
-  align-items: center;
-  padding: 10px 14px;
-  gap: 10px;
+  grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  padding: 6px 14px;
+  gap: 6px 16px;
   font-size: 13px;
   border-top: 1px solid var(--muyun-border);
   overflow-wrap: anywhere;
 }
-.entry > span:nth-child(3) {
+.module strong {
+  line-height: 32px;
+}
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  min-height: 32px;
+  gap: 8px;
+}
+.entry > span:nth-child(2) {
   color: var(--muyun-text-muted);
 }
 @container role-overview (max-width:520px) {
-  .entry {
-    grid-template-columns: 1fr 1fr;
+  .module {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 6px 8px;
   }
 }
 </style>

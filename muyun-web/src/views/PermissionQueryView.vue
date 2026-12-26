@@ -13,10 +13,11 @@ import {
   userReferencePickerColumns,
   presentPlatformError,
 } from '@muyun/platform-components';
+import { moduleDetailRecordId, tryPageDescriptorFromUrl } from '@muyun/platform-workbench';
 import { UiButton, UiEmpty, UiInput, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { createRoleGrantClient } from './roleGrantClient';
 import { membershipLabels } from './roleMembership';
-import { rolePresentation } from './rolePresentation';
+import { permissionModuleLabels, rolePresentation } from './rolePresentation';
 import RolePermissionOverviewPanel from './RolePermissionOverviewPanel.vue';
 import PermissionDiagnosis from './PermissionDiagnosis.vue';
 import { useAuthenticationScope, useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
@@ -61,6 +62,7 @@ const tabs = computed(() => [
 const moduleAlias = ref('');
 const actionCode = ref('');
 const recordId = ref('');
+const invalidRecordLink = ref(false);
 const inspecting = ref(false);
 const result = shallowRef<RolePermissionExplanation>();
 const scroll = ref<HTMLElement>();
@@ -91,9 +93,10 @@ const accounts = computed(() =>
     },
   }),
 );
+const moduleName = computed(() => permissionModuleLabels(overview.value?.modules ?? []));
 const moduleOptions = computed(() =>
   (overview.value?.modules ?? []).map((m) => ({
-    label: [m.applicationTitle, m.title].filter(Boolean).join(' / '),
+    label: moduleName.value(m.moduleAlias, true),
     value: m.moduleAlias,
   })),
 );
@@ -122,6 +125,50 @@ function chooseModule(value: unknown) {
   moduleAlias.value = String(value ?? '');
   actionCode.value = '';
   recordId.value = '';
+  invalidRecordLink.value = false;
+}
+function recordFromLink(text: string) {
+  let url: URL;
+  try {
+    url = new URL(text, window.location.origin);
+  } catch {
+    return;
+  }
+  // Only read standard, unscoped record links. Never follow a URL or adopt its query as request options.
+  if (
+    url.origin !== window.location.origin ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.searchParams.size !== 2 ||
+    !url.searchParams.has('mode') ||
+    !url.searchParams.has('recordId')
+  )
+    return;
+  const page = tryPageDescriptorFromUrl(url.pathname + url.search);
+  if (page?.pageType !== 'dynamic-module') return;
+  const id = moduleDetailRecordId(page);
+  if (!id || !moduleOptions.value.some((m) => m.value === page.target.moduleAlias)) return;
+  return { id, module: page.target.moduleAlias };
+}
+function changeRecord(value: string) {
+  const text = value.trim();
+  invalidRecordLink.value = false;
+  if (!/^(?:[a-z][a-z\d+.-]*:\/\/|https?:|\/)/i.test(text)) {
+    recordId.value = value;
+    return;
+  }
+  const record = recordFromLink(text);
+  if (!record) {
+    invalidRecordLink.value = true;
+    recordId.value = value;
+    return;
+  }
+  if (moduleAlias.value !== record.module) chooseModule(record.module);
+  recordId.value = record.id;
+}
+function recordKeydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.isComposing) void inspect();
 }
 watch([moduleAlias, actionCode, recordId], clearResult, { flush: 'sync' });
 async function chooseAccount(value: unknown) {
@@ -159,7 +206,14 @@ function diagnose(action?: RolePermissionAction) {
   void inspect();
 }
 async function inspect() {
-  if (!overview.value || !actionCode.value || !moduleAlias.value || inspecting.value) return;
+  if (
+    !overview.value ||
+    !actionCode.value ||
+    !moduleAlias.value ||
+    inspecting.value ||
+    invalidRecordLink.value
+  )
+    return;
   const request = ++inspectionRevision;
   inspecting.value = true;
   result.value = undefined;
@@ -331,31 +385,29 @@ onBeforeUnmount(() => {
                 @update:value="actionCode = String($event ?? '')"
             /></label>
             <label
-              >{{ t('platform.role.record-id', '记录标识（可选）')
+              >{{ t('platform.role.record-id', '记录（可选）')
               }}<UiInput
-                v-model:value="recordId"
+                :value="recordId"
                 allow-clear
-                :placeholder="t('platform.role.record-hint', '输入要检查的记录 ID')"
+                :invalid="invalidRecordLink"
+                :placeholder="t('platform.role.record-hint', '输入记录 ID 或粘贴详情链接')"
+                @update:value="changeRecord"
+                @keydown="recordKeydown"
             /></label>
             <UiButton
               type="primary"
               icon-name="search"
-              :disabled="!moduleAlias || !actionCode"
+              :disabled="!moduleAlias || !actionCode || invalidRecordLink"
               :loading="inspecting"
               @click="inspect"
             >
               {{ t('platform.role.diagnose', '诊断') }}
             </UiButton>
           </div>
-          <PermissionDiagnosis v-if="result" :result="result" :overview="overview" />
-          <p v-else>
-            {{
-              t(
-                'platform.role.diagnosis-prompt',
-                '选定动作查看功能权限和数据范围。填写记录标识后，还会检查该记录是否满足权限条件。',
-              )
-            }}
+          <p v-if="invalidRecordLink" role="alert">
+            {{ t('platform.role.invalid-record-link', '请粘贴本站的标准记录详情链接，或直接输入记录 ID。') }}
           </p>
+          <PermissionDiagnosis v-else-if="result" :result="result" :overview="overview" />
         </div>
       </div>
     </template>
@@ -437,6 +489,9 @@ small {
   align-items: end;
   padding: 0;
   margin-bottom: 22px;
+}
+[role='alert'] {
+  color: var(--muyun-danger-text);
 }
 .fields label {
   display: grid;

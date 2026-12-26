@@ -56,7 +56,8 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
   expect(positions).toHaveLength(3);
   expect(positions[0]!.props('disabled')).toBe(true);
   expect(positions[1]!.text()).toContain('渠道经理');
-  expect(positions[2]!.text()).toContain('李四');
+  expect(positions[2]!.props('ariaLabel')).toBe('李四 · B003 · 销售部 / 客户顾问');
+  expect(positions[2]!.text()).toBe('销售部 / 客户顾问');
   expect(document.body.textContent).toContain('暂无有效任职');
   positions[1]!.vm.$emit('change', true);
   positions[2]!.vm.$emit('change', true);
@@ -82,6 +83,50 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
     ],
   });
   expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
+});
+
+it('groups each position once and keeps hidden assignment sources in the removal review', async () => {
+  const { wrapper, requests } = await roster();
+  expect(wrapper.findAll('.row')).toHaveLength(1);
+  expect(wrapper.text()).toContain('1 个任职 · 3 条分配');
+  expect(wrapper.get('.row').text().match(/张三/g)).toHaveLength(1);
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'direct');
+  await flushPromises();
+  expect(wrapper.get('.row').text()).not.toContain('华东销售组');
+  expect(wrapper.text()).toContain('1 个任职 · 1 条分配');
+  await click(wrapper, '移除');
+  expect(wrapper.get('.row').text()).toContain('保留来源 目录同步 / 来自角色组「华东销售组」');
+  expect(wrapper.get('.row').classes()).not.toContain('removed');
+  wrapper.getComponent(UiInput).vm.$emit('update:value', '李四');
+  await flushPromises();
+  await click(wrapper, '保存成员变更');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines).toEqual([
+    '移除 · 张三 · zsan · 销售部 / 客户经理 · 保留来源 目录同步 / 来自角色组「华东销售组」',
+  ]);
+  expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
+    version: 4,
+    changes: [{ roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1' }],
+  });
+});
+
+it('keeps positions distinct for the same user and counts accounts separately from jobs', async () => {
+  const second = { ...assignment().subject, id: 'pos2', positionTitle: '渠道经理' };
+  const { wrapper } = await roster({}, (req) =>
+    req.path.endsWith('/employment-members')
+      ? [assignment(), assignment({ subject: second, grantId: 'other', source: 'directory' })]
+      : undefined,
+  );
+  expect(wrapper.text()).toContain('2 个任职 · 2 条分配');
+  await click(wrapper, '移除');
+  expect(wrapper.findAll('.row').map((row) => row.classes().includes('removed'))).toEqual([true, false]);
+  expect(wrapper.text()).not.toContain('保留来源');
+  const accounts = await roster({ assignmentType: 'account' }, (req) =>
+    req.path.endsWith('/account-members')
+      ? [assignment({ type: 'account', subject: { id: 'a', username: 'szhang', active: true } })]
+      : undefined,
+  );
+  expect(accounts.wrapper.text()).toContain('1 个账号 · 1 条分配');
+  expect(accounts.wrapper.text()).not.toContain('任职信息不可用');
 });
 
 it('requires the target tenant before requesting a shared roster and locks it while the draft is dirty', async () => {
@@ -325,7 +370,7 @@ it('keeps employee numbers in a mixed review for two namesakes without accounts'
   const picker = wrapper.getComponent(RoleMemberPicker);
   const targets = picker.findAllComponents(UiCheckbox);
   expect(targets[0]!.props('disabled')).toBe(true);
-  expect(targets[1]!.text()).toContain('B003');
+  expect(targets[1]!.props('ariaLabel')).toContain('张三 · B003');
   targets[1]!.vm.$emit('change', true);
   await flushPromises();
   picker.getComponent(UiModal).vm.$emit('confirm');

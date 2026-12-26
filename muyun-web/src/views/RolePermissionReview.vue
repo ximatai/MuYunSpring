@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { UiModal } from '@muyun/vue-ui-antdv';
 import { permissionKey, type PermissionSummary, type PermissionDraft } from './rolePermissionDraft';
-import { rolePresentation } from './rolePresentation';
-defineProps<{
+import { permissionModuleLabels, rolePresentation } from './rolePresentation';
+const props = defineProps<{
   summary: PermissionSummary;
   draft: PermissionDraft;
   saving: boolean;
@@ -12,6 +13,7 @@ defineProps<{
   platform?: boolean;
 }>();
 const emit = defineEmits<{ save: []; cancel: [] }>();
+const moduleName = computed(() => permissionModuleLabels(props.draft.rows));
 const language = useLanguageContext();
 const t = language.t;
 const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rolePresentation(language);
@@ -40,7 +42,7 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
       }}
     </p>
     <p v-if="memberCount !== undefined">
-      {{ t('platform.role.member-count', '当前共有 {count} 条成员分配记录。', { count: memberCount }) }}
+      {{ t('platform.role.member-count', '当前有 {count} 条成员分配。', { count: memberCount }) }}
     </p>
     <p v-else-if="platform">
       {{
@@ -48,12 +50,7 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
       }}
     </p>
     <p v-if="summary.sensitive" role="alert">
-      {{
-        t(
-          'platform.role.sensitive',
-          '包含敏感动作或可能扩大数据访问范围的调整。请先确认涉及的动作、范围和成员。',
-        )
-      }}
+      {{ t('platform.role.sensitive', '涉及敏感动作或可能扩大数据范围，请核对受影响的成员。') }}
     </p>
     <div v-for="key in summary.defaults" :key="key" class="change">
       <strong>{{ defaultFields()[key] }}</strong
@@ -63,12 +60,12 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
       <summary>{{ t('platform.role.show-affected', '查看跟随默认范围的模块') }}</summary>
       <ul>
         <li v-for="{ row, actions } in summary.inheritedModules" :key="row.moduleAlias">
-          {{ row.title }} · {{ actions.map(actionTitle).join(' / ') }}
+          {{ moduleName(row.moduleAlias) }} · {{ actions.map(actionTitle).join(' / ') }}
         </li>
       </ul>
     </details>
     <div v-for="{ row, action, before } in summary.changes" :key="permissionKey(action)" class="change">
-      <strong>{{ row.title }} · {{ actionTitle(action) }}</strong>
+      <strong>{{ moduleName(row.moduleAlias) }} · {{ actionTitle(action) }}</strong>
       <span
         ><b :class="{ risk: action.sensitive && action.granted }">{{
           !before.granted
@@ -83,12 +80,7 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rol
       </span>
     </div>
     <p>
-      {{
-        t(
-          'platform.role.only-role',
-          '这里只修改当前角色。成员可能还通过其他角色、角色组或系统身份获得权限，请用权限查询核实最终结果。',
-        )
-      }}
+      {{ t('platform.role.only-role', '仅修改当前角色。其他来源的授权仍可能生效。') }}
     </p>
   </UiModal>
 </template>

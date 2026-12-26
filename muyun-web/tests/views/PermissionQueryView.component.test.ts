@@ -422,3 +422,82 @@ it('invalidates account labels and late decisions when a retained lookup crosses
   expect(requests.filter((r) => r.path.endsWith('/accounts'))).toHaveLength(3);
   expect(requests.filter((r) => r.path.includes('/overview/'))).toHaveLength(2);
 });
+
+it('reads a workbench record link locally, clears a previous action on module change, and validates before Enter', async () => {
+  const { wrapper, requests } = await setup();
+  expect(
+    wrapper.findAll('.role-overview .module > strong').filter((node) => node.text() === '客户管理'),
+  ).toHaveLength(1);
+  await wrapper
+    .findAll('.entry')
+    .find((entry) => entry.text().includes('查看'))!
+    .get('button')
+    .trigger('click');
+  await flushPromises();
+  const fields = wrapper.get('.fields');
+  const input = fields.getComponent(UiInput);
+  const update = async (text: string) => {
+    input.vm.$emit('update:value', text);
+    await flushPromises();
+  };
+  const before = requests.length;
+  for (const invalid of [
+    'https://other.invalid/sales/m0?mode=detail&recordId=a',
+    '/sales/m0?mode=detail&recordId=x&tenantId=other',
+    '/sales/m0?mode=LIST&recordId=123',
+    '/sales/m0?mode=detail&recordId=1&recordId=2',
+    '/admin/unknown?mode=detail&recordId=123',
+  ]) {
+    await update(invalid);
+    expect(wrapper.get('[role=alert]').text()).toContain('标准记录详情链接');
+    expect(fields.get('button').attributes('disabled')).toBeDefined();
+    await input.get('input').trigger('keydown', { key: 'Enter' });
+    expect(requests).toHaveLength(before);
+  }
+  await update(window.location.origin + '/sales/m0?mode=detail&recordId=A%2B1');
+  expect(input.props('value')).toBe('A+1');
+  expect(requests).toHaveLength(before);
+  await input.get('input').trigger('keydown', { key: 'Enter' });
+  await flushPromises();
+  expect(requests.at(-1)?.body).toEqual({
+    userId: 'user1',
+    moduleAlias: 'sales.m0',
+    actionCode: 'view',
+    recordId: 'A+1',
+  });
+  expect(wrapper.text()).toContain('命中记录');
+  expect(wrapper.text()).not.toContain('参与计算');
+  await update('/sales/m1?mode=detail&recordId=A');
+  const [selectedModule, selectedAction] = fields.findAllComponents(UiSelect);
+  expect(selectedModule!.props('value')).toBe('sales.m1');
+  expect(selectedAction!.props('value')).toBeUndefined();
+  expect(input.props('value')).toBe('A');
+  expect(fields.get('button').attributes('disabled')).toBeDefined();
+  expect(wrapper.text()).not.toContain('命中记录');
+  expect(requests).toHaveLength(before + 1);
+});
+
+it('disambiguates duplicate module titles for grouped actions, diagnosis and assistive labels', async () => {
+  const data = overview();
+  const [one, two, three] = data.modules;
+  two!.title = one!.title;
+  three!.title = one!.title;
+  three!.applicationTitle = '财务管理';
+  const { wrapper } = await setup(false, { userId: 'user1' }, (req) =>
+    req.path.includes('/overview/') ? data : undefined,
+  );
+  const names = wrapper.findAll('.role-overview .module > strong').map((m) => m.text());
+  expect(names).toEqual([
+    '销售管理 / 客户管理 · sales.m0',
+    '销售管理 / 客户管理 · sales.m1',
+    '财务管理 / 客户管理',
+    '客户跟进',
+  ]);
+  const link = wrapper.get('.entry button');
+  expect(link.attributes('aria-label')).toBe('诊断 · 销售管理 / 客户管理 · sales.m0 · 菜单');
+  await link.trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.fields').getComponent(UiSelect).props('options')[0].label).toBe(
+    '销售管理 / 客户管理 · sales.m0',
+  );
+});

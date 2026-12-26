@@ -38,11 +38,13 @@ const scope = computed(() => (props.action ? scopeLabel(props.action, props.draf
       aria-haspopup="dialog"
       type="button"
       :disabled="disabled"
+      :title="scope"
       :aria-label="[moduleTitle, title, scope].join(' · ')"
       :class="{ missing: !validScope(action, draft), override: isScopeException(action) }"
       @click="emit('edit', action)"
     >
-      {{ scope }}<UiIcon v-if="!disabled" name="down" decorative />
+      {{ scopeLabel(action, draft.defaults, undefined, true)
+      }}<UiIcon v-if="!disabled" name="down" decorative />
     </button>
   </div>
   <span

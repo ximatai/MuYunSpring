@@ -208,13 +208,6 @@ onBeforeUnmount(() => {
         }}
       </UiButton>
     </header>
-    <p>
-      {{
-        type === 'account'
-          ? t('platform.role.reverse-account-help', '选择与任职无关的角色。岗位职责请在职员详情中分配。')
-          : t('platform.role.reverse-job-help', '每条任职独立分配，可以同时选择多个角色或角色组。')
-      }}
-    </p>
     <UiEmpty v-if="!value.subjects.length" :description="t('platform.role.no-position', '暂无有效任职')" />
     <label v-for="s in value.subjects" :key="s.id">
       <strong>{{ type === 'account' ? person(s) : job(s) }}</strong>
@@ -231,10 +224,7 @@ onBeforeUnmount(() => {
       />
     </label>
     <section v-if="assignedElsewhere.length">
-      <h3>{{ t('platform.role.other-sources', '其他来源的角色') }}</h3>
-      <p>
-        {{ t('platform.role.read-only-source', '以下分配只能在对应的账号、任职、角色组或同步来源中调整。') }}
-      </p>
+      <h3>{{ t('platform.role.other-sources', '其他来源（只读）') }}</h3>
       <div
         v-for="row in assignedElsewhere"
         :key="[row.roleId, row.subject.id, row.grantId, row.groupId].join(':')"
@@ -265,15 +255,11 @@ h3 {
   margin: 0;
   font-weight: 600;
 }
-p,
 small,
 .origin span {
   font-size: 13px;
   color: var(--muyun-text-muted);
   line-height: 1.6;
-}
-p {
-  margin: 8px 0 14px;
 }
 label {
   display: grid;

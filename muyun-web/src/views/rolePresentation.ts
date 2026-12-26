@@ -2,11 +2,30 @@ import type { LanguageContext } from '@muyun/web-core';
 import type {
   DataScopePolicy,
   Role,
+  RoleAuthorizationModule,
   RolePermissionAction,
   RoleScopeDefaults,
   RoleDataScopePolicyCatalog,
 } from '@muyun/web-contracts';
 import { resolvedScope, type PermissionSummary } from './rolePermissionDraft';
+
+/** Resolve names against the whole catalog so filtering never changes which module a label identifies. */
+export function permissionModuleLabels(modules: RoleAuthorizationModule[]) {
+  const counts = new Map<string, number>();
+  const labels = new Map<string, { title: string; full: string }>();
+  for (const m of modules) {
+    const title = m.title || m.moduleAlias;
+    const full = [m.applicationTitle, title].filter(Boolean).join(' / ');
+    labels.set(m.moduleAlias, { title, full });
+    for (const key of new Set([title, full])) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return (alias: string, includeApp = false) => {
+    const entry = labels.get(alias);
+    if (!entry) return alias;
+    if (!includeApp && counts.get(entry.title) === 1) return entry.title;
+    return counts.get(entry.full) === 1 ? entry.full : [entry.full, alias].join(' · ');
+  };
+}
 
 export function rolePresentation(language: LanguageContext) {
   const t = language.t;
@@ -42,6 +61,7 @@ export function rolePresentation(language: LanguageContext) {
     action: RolePermissionAction,
     defaults: Partial<RoleScopeDefaults>,
     catalog?: RoleDataScopePolicyCatalog,
+    compact = false,
   ) => {
     if (!action.granted || !action.dataAuth) return '';
     const scope = resolvedScope(action, defaults);
@@ -59,7 +79,7 @@ export function rolePresentation(language: LanguageContext) {
         ? t('platform.role.all-records', '全部数据')
         : scopeTitle(scope);
     const label =
-      action.dataScopePolicy === 'roleDefault'
+      action.dataScopePolicy === 'roleDefault' && (!compact || action.tenantScopePolicy === 'allTenants')
         ? t('platform.role.inherited', '{scope} · 默认', { scope: name })
         : name;
     if (action.tenantScopePolicy === 'allTenants')
