@@ -130,12 +130,17 @@ async function save() {
         ),
         details: {
           title: props.role.title ?? '',
+          expanded: changes.length <= 3,
           lines: [...additions.value, ...items.value.filter((r) => removed.value.has(r.grantId))].map((r) =>
             [
-              r.grantId ? '−' : '+',
+              r.grantId
+                ? t('platform.role.remove-assignment', '移除')
+                : t('platform.role.add-assignment', '添加'),
               person(r.subject),
               type.value === 'employment' ? job(r.subject) : '',
-            ].join(' '),
+            ]
+              .filter(Boolean)
+              .join(' · '),
           ),
         },
         okText: t('platform.role.save', '保存'),
@@ -252,7 +257,11 @@ onBeforeUnmount(() => {
               :disabled="busy"
               @click="inspect(row.subject.userId, tenantId || role.tenantId)"
             >
-              {{ t('platform.role.inspection', '权限查询') }}
+              {{
+                dirty
+                  ? t('platform.role.saved-lookup', '查询已生效权限')
+                  : t('platform.role.inspection', '权限查询')
+              }}
             </UiButton>
             <UiButton
               v-if="direct(row) && !readonly"

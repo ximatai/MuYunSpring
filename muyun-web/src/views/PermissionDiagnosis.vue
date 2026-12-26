@@ -29,6 +29,30 @@ const records = computed(() => ({
   OUTSIDE_SCOPE_OR_MISSING: t('platform.role.record.missing', '这条记录不在可访问范围内，或记录不存在。'),
   UNSUPPORTED: t('platform.role.record.unsupported', '此模块或动作不支持按记录诊断。'),
 }));
+const recordChecked = computed(() =>
+  ['MATCHED', 'OUTSIDE_SCOPE_OR_MISSING', 'UNSUPPORTED'].includes(props.result.recordResult),
+);
+const exportHint = computed(() => {
+  const { actionCode, recordResult, decision, scopes } = props.result;
+  if (actionCode !== 'export') return '';
+  if (decision === 'ACTION_DENIED') {
+    return t('platform.role.export-not-granted', '查看和导出分别授权，请核对这个模块的导出权限。');
+  }
+  if (recordResult !== 'OUTSIDE_SCOPE_OR_MISSING') return '';
+  // A failed check never establishes whether the record exists. Only describe conclusive scope evidence.
+  function covered(code: string) {
+    const terms = scopes.filter((term) => term.actionCode === code && term.contributes);
+    if (terms.some((term) => term.matched === true)) return true;
+    if (terms.length && terms.every((term) => term.matched === false)) return false;
+  }
+  const view = covered('view');
+  const exported = covered('export');
+  if (view && exported === false)
+    return t('platform.role.export-scope-miss', '查看范围已匹配，导出范围未匹配。');
+  if (exported && view === false)
+    return t('platform.role.view-scope-miss', '导出范围已匹配，查看范围未匹配。');
+  return '';
+});
 const issues = computed(() => ({
   NO_SCOPE: t('platform.role.issue.none', '没有配置可用的数据范围'),
   ROLE_DEFAULT_UNAVAILABLE: t('platform.role.issue.no-default', '角色默认范围缺失'),
@@ -53,12 +77,20 @@ function actionName(code: string) {
 
 <template>
   <section aria-live="polite">
-    <div class="diagnosis" :class="{ denied: !result.actionAllowed }">
-      <strong>{{
+    <div
+      class="diagnosis"
+      :class="{
+        denied: !result.actionAllowed || result.recordResult === 'OUTSIDE_SCOPE_OR_MISSING',
+        unsupported: result.recordResult === 'UNSUPPORTED',
+      }"
+    >
+      <strong v-if="recordChecked">{{ records[result.recordResult] }}</strong>
+      <strong v-else>{{
         result.actionAllowed
           ? t('platform.role.allowed', '功能权限通过')
           : t('platform.role.denied', '功能权限未通过')
       }}</strong>
+      <span v-if="exportHint">{{ exportHint }}</span>
       <span>{{
         actionReasons[result.decision] || t('platform.role.other-decision', '请核对当前身份和模块配置')
       }}</span>
@@ -67,16 +99,17 @@ function actionName(code: string) {
         {{ result.actionRoleIds.map(roleTitle).join(' / ') }}
       </div>
     </div>
-    <h3>{{ t('platform.role.record-result', '记录检查') }}</h3>
-    <p>{{ records[result.recordResult] }}</p>
+    <p v-if="!recordChecked">{{ records[result.recordResult] }}</p>
     <template v-if="result.scopes.length">
       <h3>{{ t('platform.role.evidence', '范围来源') }}</h3>
       <p>
         {{
-          t(
-            'platform.role.union',
-            '同一动作的有效范围取并集。导出还要同时满足查看范围，请以记录检查结果为准。',
-          )
+          result.actionCode === 'export'
+            ? t(
+                'platform.role.export-intersection',
+                '查看和导出都要覆盖这条记录。每个动作只需有一条有效来源匹配。',
+              )
+            : t('platform.role.union', '同一个动作有多个来源时，任一有效来源匹配即可。')
         }}
       </p>
       <div v-for="(s, i) in result.scopes" :key="i" class="evidence">
@@ -129,6 +162,7 @@ function actionName(code: string) {
 section {
   font-size: 14px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .diagnosis {
   display: grid;
@@ -137,6 +171,10 @@ section {
   border-radius: 8px;
   padding: 14px 16px;
   color: var(--muyun-primary);
+}
+.unsupported {
+  background: var(--muyun-surface-muted);
+  color: var(--muyun-text-muted);
 }
 .denied {
   background: var(--muyun-danger-bg);

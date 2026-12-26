@@ -31,8 +31,8 @@ async function click(wrapper: VueWrapper, name: string) {
   await button!.trigger('click');
   await flushPromises();
 }
-async function roster(fields: Role = {}) {
-  const { http, requests } = roleHttp();
+async function roster(fields: Role = {}, respond?: Parameters<typeof roleHttp>[0]) {
+  const { http, requests } = roleHttp(respond);
   const wrapper = mount(RoleMembersPanel, {
     props: {
       role: { version: 4, title: '销售负责人', assignmentType: 'employment', ...fields, id: 'sales' },
@@ -69,6 +69,10 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
   expect(wrapper.findAll('.row')).toHaveLength(1);
   expect(requests.filter((r) => r.method === 'POST' && r.path.endsWith('-members'))).toHaveLength(0);
   await click(wrapper, '保存成员变更');
+  const review = vi.mocked(confirmAction).mock.lastCall?.[0].details;
+  expect(review?.expanded).toBe(true);
+  expect(review?.lines).toHaveLength(3);
+  expect(review?.lines.at(-1)).toContain('移除 · 张三 · zsan · 销售部 / 客户经理');
   expect(requests.find((r) => r.method === 'POST' && r.path.endsWith('-members'))?.body).toEqual({
     version: 4,
     changes: [
@@ -108,13 +112,27 @@ it.each(['account', 'employment'] as const)(
       tenantId: 't',
       userId: 'user1',
       subjects: [subject],
+      roleOrigins: {
+        sales: {
+          ownerScopeType: 'organization',
+          assignmentType: type,
+          organizationTitle: '营业部',
+          organizationCode: 'EAST',
+        },
+        second: {
+          ownerScopeType: 'organization',
+          assignmentType: type,
+          organizationTitle: '营业部',
+          organizationCode: 'WEST',
+        },
+      },
       choices: [
-        { id: 'sales', title: '销售负责人', roleKind: 'standard', ownerScopeType: 'tenant' },
+        { id: 'sales', title: '销售负责人', roleKind: 'standard', ownerScopeType: 'organization' },
         {
           id: 'second',
-          title: '销售支持',
+          title: '销售负责人',
           roleKind: type === 'employment' ? 'group' : 'standard',
-          ownerScopeType: 'tenant',
+          ownerScopeType: 'organization',
         },
       ],
       assignments: [
@@ -131,9 +149,20 @@ it.each(['account', 'employment'] as const)(
         }),
         assignment({
           type: type === 'account' ? 'employment' : 'account',
+          roleId: 'other',
           roleTitle: '跨来源角色',
           grantId: 'alt',
         }),
+        ...(type === 'account'
+          ? [
+              assignment({
+                roleId: 'other-group',
+                roleTitle: '跨来源角色',
+                roleKind: 'group',
+                grantId: 'alt-group',
+              }),
+            ]
+          : []),
       ],
     };
     const { http, requests } = roleHttp((req) =>
@@ -155,7 +184,15 @@ it.each(['account', 'employment'] as const)(
     cleanup.push(() => wrapper.unmount());
     await flushPromises();
     expect(wrapper.getComponent(UiSelect).props('value')).toEqual(['sales']);
-    expect(wrapper.findAll('.origin')).toHaveLength(4);
+    const options = wrapper.getComponent(UiSelect).props('options')!;
+    expect(options[0]?.label).toContain('销售负责人 · 营业部 · EAST');
+    expect(options[1]?.label).toContain('销售负责人 · 营业部 · WEST');
+    expect(wrapper.findAll('.origin')).toHaveLength(type === 'account' ? 5 : 4);
+    if (type === 'account') {
+      const names = wrapper.findAll('.origin strong').map((r) => r.text());
+      expect(names).toContain('跨来源角色');
+      expect(names).toContain('跨来源角色（角色组）');
+    }
     for (const label of ['目录同步', '华东销售组', '系统维护', '跨来源角色'])
       expect(wrapper.text()).toContain(label);
     wrapper.getComponent(UiSelect).vm.$emit('update:value', ['second']);
@@ -174,6 +211,13 @@ it.each(['account', 'employment'] as const)(
         ],
       },
     ]);
+    const review = vi.mocked(confirmAction).mock.lastCall?.[0].details;
+    expect(review?.expanded).toBe(true);
+    expect(review?.lines[0]).toContain('移除 · 张三 · zsan');
+    expect(review?.lines[0]).toContain('营业部 · EAST');
+    expect(review?.lines[1]).toContain('添加 · 张三 · zsan');
+    expect(review?.lines[1]).toContain('营业部 · WEST');
+    if (type === 'employment') expect(review?.lines[1]).toContain('销售部 / 客户经理');
     expect(refresh).toHaveBeenCalledOnce();
     expect(block.mock.calls).toEqual([[true], [false]]);
     expect(await close.mock.lastCall?.[0]?.()).toBe(true);
@@ -191,7 +235,7 @@ it('opens an inspection tab in the selected membership tenant', async () => {
           h(RoleMembersPanel, {
             role: { id: 'sales', title: '销售负责人', assignmentType: 'employment', tenantId: 't1' },
             client: createRoleGrantClient(http),
-            readonly: true,
+            readonly: false,
             canInspect: true,
           });
       },
@@ -199,7 +243,9 @@ it('opens an inspection tab in the selected membership tenant', async () => {
   );
   cleanup.push(() => wrapper.unmount());
   await flushPromises();
-  await click(wrapper, '权限查询');
+  expect(wrapper.text()).toContain('权限查询');
+  await click(wrapper, '移除');
+  await click(wrapper, '查询已生效权限');
   expect(openPage).toHaveBeenCalledWith(
     expect.objectContaining({
       target: expect.objectContaining({
@@ -251,3 +297,48 @@ it.each(['iam.user', 'iam.employee'])(
     }
   },
 );
+
+it('keeps employee numbers in a mixed review for two namesakes without accounts', async () => {
+  const people = ['A011', 'B003'].map((employeeNo) => ({
+    id: employeeNo,
+    title: '张三',
+    employeeNo,
+    positions: [
+      {
+        ...assignment().subject,
+        id: 'job-' + employeeNo,
+        employeeId: employeeNo,
+        employeeNo,
+        username: undefined,
+        userId: undefined,
+      },
+    ],
+  }));
+  const { wrapper, requests } = await roster({}, (req) => {
+    if (req.path.endsWith('/employment-members/candidates')) return { pageNum: 1, pages: 1, records: people };
+    if (req.path.endsWith('/employment-members') && req.method !== 'POST')
+      return [assignment({ subject: people[0]!.positions[0]! })];
+  });
+  expect(wrapper.get('.row').text()).toContain('张三 · A011');
+  await click(wrapper, '移除');
+  await click(wrapper, '添加成员');
+  const picker = wrapper.getComponent(RoleMemberPicker);
+  const targets = picker.findAllComponents(UiCheckbox);
+  expect(targets[0]!.props('disabled')).toBe(true);
+  expect(targets[1]!.text()).toContain('B003');
+  targets[1]!.vm.$emit('change', true);
+  await flushPromises();
+  picker.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  expect(wrapper.text()).toContain('张三 · B003');
+  await click(wrapper, '保存成员变更');
+  expect(vi.mocked(confirmAction).mock.lastCall?.[0].details?.lines).toEqual([
+    '添加 · 张三 · B003 · 销售部 / 客户经理',
+    '移除 · 张三 · A011 · 销售部 / 客户经理',
+  ]);
+  expect(
+    requests.find((r) => r.method === 'POST' && r.path.endsWith('employment-members'))?.body,
+  ).toMatchObject({
+    changes: [{ subjectId: 'job-B003' }, { subjectId: 'job-A011', removeGrantId: 'grant1' }],
+  });
+});

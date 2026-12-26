@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
 import type { Role, RoleKind, RolePermissionWorkspace } from '@muyun/web-contracts';
 import {
   createModuleCrudClient,
@@ -27,7 +27,7 @@ export type RoleFormMode = 'standard' | 'group' | 'copy';
 export function useRoleManagement() {
   const language = useLanguageContext();
   const t = language.t;
-  const { assignment } = rolePresentation(language);
+  const { assignment, changesLabel } = rolePresentation(language);
   const moduleAlias = 'iam.role';
   const context = useModuleContext<Role>({ moduleAlias });
   const client = createRoleGrantClient(context.http);
@@ -39,6 +39,7 @@ export function useRoleManagement() {
   const current = ref<IdentifiedRole>();
   const tab = ref<RoleTab>('permissions');
   const filter = ref('');
+  const moduleFilters = reactive({ roleId: '', keyword: '', application: '', filter: 'all' });
   const loading = ref(false);
   const loadingRole = ref(false);
   const error = ref(false);
@@ -177,6 +178,7 @@ export function useRoleManagement() {
     );
   }
   function reset() {
+    if (moduleFilters.filter === 'modified') moduleFilters.filter = 'all';
     draft.value = definition.value && createPermissionDraft(definition.value);
     settings.value = { ...current.value };
     reviewing.value = false;
@@ -193,6 +195,9 @@ export function useRoleManagement() {
     const request = ++revision;
     clearRole();
     current.value = role;
+    if (moduleFilters.roleId !== role.id) {
+      Object.assign(moduleFilters, { roleId: role.id, keyword: '', application: '', filter: 'all' });
+    }
     loadingRole.value = true;
     try {
       context.invalidateRecordActions?.([role.id]);
@@ -204,6 +209,9 @@ export function useRoleManagement() {
         if (request !== revision) return;
         if (result.roleId !== role.id || result.version !== role.version) {
           throw new Error(t('platform.role.stale', '角色已变更，请刷新列表后重试。'));
+        }
+        if (!result.modules.some((m) => m.applicationAlias === moduleFilters.application)) {
+          moduleFilters.application = '';
         }
         definition.value = result;
         reset();
@@ -333,7 +341,7 @@ export function useRoleManagement() {
       const receipt = await operation();
       creating.value = undefined;
       reviewing.value = false;
-      filter.value = '';
+      if (!receipt.id || receipt.id !== current.value?.id) filter.value = '';
       compactList.value = !receipt.id;
       await handlePlatformActionSuccess(receipt.result, {
         language,
@@ -451,6 +459,8 @@ export function useRoleManagement() {
     tab,
     tabs,
     filter,
+    moduleFilters,
+    changesLabel,
     sections,
     settings,
     groupCandidates,

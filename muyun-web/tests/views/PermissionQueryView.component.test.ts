@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, KeepAlive, ref } from 'vue';
 import { afterEach, expect, it } from 'vitest';
 import { provideModuleContextConfig, provideLanguageContext, createLanguageContext } from '@muyun/web-core';
 import { UiInput, UiSelect } from '@muyun/vue-ui-antdv';
@@ -20,6 +20,7 @@ async function setup(
 ) {
   const { http, requests } = roleHttp(handle);
   const props = ref(initial);
+  const visible = ref(true);
   const language = createLanguageContext({ languageTag: 'zh-CN' });
   const wrapper = mount(
     defineComponent({
@@ -27,14 +28,14 @@ async function setup(
         provideModuleContextConfig({ http });
         provideLanguageContext(language);
         provideCurrentUserContext(ref({ userId: 'admin', system, tenantId: system ? undefined : 'tenant1' }));
-        return () => h(PermissionQueryView, props.value);
+        return () => h(KeepAlive, () => (visible.value ? h(PermissionQueryView, props.value) : null));
       },
     }),
     { attachTo: document.body, global: { stubs: { RoleTenantPicker: true } } },
   );
   cleanup.push(() => wrapper.unmount());
   await flushPromises();
-  return { wrapper, requests, language, props };
+  return { wrapper, requests, language, props, visible };
 }
 
 it('opens a person in the active tenant and inspects an action without executing it', async () => {
@@ -149,4 +150,223 @@ it('ignores late account and record responses, and shows a denial without leakin
   expect(wrapper.text()).toContain('没有可用的动作授权');
   expect(wrapper.text()).toContain('未检查记录');
   expect(wrapper.find('.evidence').exists()).toBe(false);
+});
+
+it('reloads a reopened person tab for its original account and discards the last diagnosis', async () => {
+  let revoked = false;
+  const { wrapper, visible, requests } = await setup(false, { userId: 'user1' }, (req) => {
+    if (revoked && req.path.endsWith('/overview/user1')) return { ...overview('user2'), userId: 'user1' };
+  });
+  expect(requests.filter((r) => r.path.endsWith('/overview/user1'))).toHaveLength(1);
+  await wrapper.get('.entry button').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('功能权限通过');
+  visible.value = false;
+  await flushPromises();
+  revoked = true;
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.find('.diagnosis').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('销售负责人');
+  expect(wrapper.text()).toContain('没有生效的角色分配');
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user2');
+  await flushPromises();
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(requests.filter((r) => r.path.includes('/overview/')).at(-1)?.path).toBe(
+    '/iam.permission_query/overview/user1',
+  );
+  expect(wrapper.getComponent(UiSelect).props('value')).toBe('user1');
+});
+
+it('refreshes a free lookup for its selected account and clears old permissions if the reload fails', async () => {
+  let fail = false;
+  const { wrapper, visible, requests } = await setup(false, {}, (req) => {
+    if (fail && req.path.endsWith('/overview/user1')) return Promise.reject(new Error('unavailable'));
+  });
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user1');
+  await flushPromises();
+  expect(wrapper.text()).toContain('销售负责人');
+  visible.value = false;
+  await flushPromises();
+  fail = true;
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('销售负责人');
+  expect(wrapper.text()).toContain('查询不可用');
+  expect(requests.filter((r) => r.path.endsWith('/overview/user1'))).toHaveLength(2);
+});
+
+it('restores the tenant of a person tab even after inspecting another tenant', async () => {
+  const { wrapper, visible, requests } = await setup(true);
+  wrapper.getComponent(RoleTenantPicker).vm.$emit('update:value', 'tenant2');
+  await flushPromises();
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user2');
+  await flushPromises();
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(requests.filter((r) => r.path.includes('/overview/')).at(-1)).toMatchObject({
+    path: '/iam.permission_query/overview/user1',
+    headers: { 'X-MuYun-Tenant-Id': 'tenant1' },
+  });
+  expect(wrapper.text()).toContain('销售负责人');
+});
+
+it('keeps ownership labels consistent in sources, configured grants and a diagnosis', async () => {
+  const data = overview();
+  const sameName = { ...data.roles[0]!, id: 'other' };
+  data.roles.push(sameName);
+  data.sources.push({ ...data.sources[0]!, roleId: 'other' });
+  data.roleOrigins = {
+    sales: {
+      ownerScopeType: 'organization',
+      assignmentType: 'employment',
+      organizationTitle: '营业部',
+      organizationCode: 'EAST',
+    },
+    other: {
+      ownerScopeType: 'organization',
+      assignmentType: 'employment',
+      organizationTitle: '营业部',
+      organizationCode: 'WEST',
+    },
+  };
+  const { wrapper } = await setup(false, { userId: 'user1' }, (req) =>
+    req.path.endsWith('/overview/user1') ? data : undefined,
+  );
+  expect(wrapper.findAll('.source').map((r) => r.text())).toEqual([
+    expect.stringContaining('EAST'),
+    expect.stringContaining('WEST'),
+  ]);
+  expect(wrapper.findAll('summary').map((r) => r.text())).toEqual([
+    expect.stringContaining('EAST'),
+    expect.stringContaining('WEST'),
+  ]);
+  await wrapper
+    .findAll('.entry')
+    .find((row) => row.text().includes('查看'))!
+    .get('button')
+    .trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.evidence').text()).toContain('营业部 · EAST');
+  expect(wrapper.get('.evidence').text()).not.toContain('WEST');
+});
+
+it('offers a direct check for an ungranted action on a known module without treating a search as a decision', async () => {
+  const data = overview();
+  data.roles[0]!.actions = data.roles[0]!.actions.filter((a) => a.moduleAlias === 'sales.m0');
+  const { wrapper, requests } = await setup(false, { userId: 'user1' }, (req) => {
+    if (req.path.endsWith('/overview/user1')) return data;
+    if (req.path.endsWith('/explain'))
+      return {
+        ...explanation({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'export' }),
+        actionAllowed: false,
+        decision: 'ACTION_DENIED',
+        actionRoleIds: [],
+      };
+  });
+  wrapper.getComponent(UiInput).vm.$emit('update:value', '导出');
+  await flushPromises();
+  expect(wrapper.get('.no-results').text()).toContain('诊断「销售管理 / 客户管理 · 导出」');
+  expect(requests.some((r) => r.path.endsWith('/explain'))).toBe(false);
+  await wrapper.get('.no-results button').trigger('click');
+  await flushPromises();
+  expect(requests.at(-1)?.body).toMatchObject({
+    moduleAlias: 'sales.m0',
+    actionCode: 'export',
+    userId: 'user1',
+  });
+  expect(wrapper.get('.diagnosis.denied strong').text()).toBe('功能权限未通过');
+  expect(wrapper.get('.diagnosis.denied').text()).toContain('查看和导出分别授权');
+});
+it('resets the previous record and diagnostic verdict when a search leads to a manual check', async () => {
+  const { wrapper, requests } = await setup();
+  await wrapper
+    .findAll('.entry')
+    .find((el) => el.text().includes('修改'))!
+    .get('button')
+    .trigger('click');
+  await flushPromises();
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'contract-1');
+  await flushPromises();
+  await wrapper.get('.fields button').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('这条记录在可访问范围内');
+  await wrapper.get('nav button').trigger('click');
+  await flushPromises();
+  wrapper.getComponent(UiInput).vm.$emit('update:value', '导出');
+  await flushPromises();
+  await wrapper.get('.no-results button').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.fields button').attributes('disabled')).toBeDefined();
+  expect(wrapper.find('[aria-live="polite"] .diagnosis').exists()).toBe(false);
+  expect(wrapper.getComponent(UiInput).props('value')).toBe('');
+  expect(requests.filter((r) => r.path.endsWith('/explain'))).toHaveLength(2);
+});
+
+it.each([
+  [true, false, '查看范围已匹配，导出范围未匹配。'],
+  [false, true, '导出范围已匹配，查看范围未匹配。'],
+  [false, false, undefined],
+  [true, undefined, undefined],
+] as const)(
+  'prioritizes the record verdict when view matches %s and export matches %s',
+  async (view, exported, hint) => {
+    const data = overview();
+    const action = data.actions.find((a) => a.actionCode === 'export')!;
+    data.roles[0]!.actions = [{ ...action, granted: true, dataScopePolicy: 'roleDefault' }];
+    const { wrapper } = await setup(false, { userId: 'user1' }, (req) => {
+      if (req.path.endsWith('/overview/user1')) return data;
+      if (req.path.endsWith('/explain') && (req.body as { recordId?: string }).recordId)
+        return {
+          ...explanation({ userId: 'user1', moduleAlias: action.moduleAlias, actionCode: 'export' }),
+          recordResult: 'OUTSIDE_SCOPE_OR_MISSING',
+          scopes: [
+            { actionCode: 'view', contributes: true, matched: false },
+            { actionCode: 'view', contributes: true, matched: view },
+            { actionCode: 'export', contributes: true, matched: exported },
+            { actionCode: 'export', contributes: false, matched: true },
+          ],
+        };
+    });
+    await wrapper.get('.entry button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.diagnosis strong').text()).toBe('功能权限通过');
+    wrapper.getComponent(UiInput).vm.$emit('update:value', 'contract-2');
+    await flushPromises();
+    await wrapper.get('.fields button').trigger('click');
+    await flushPromises();
+    const verdict = wrapper.get('.diagnosis.denied');
+    expect(verdict.get('strong').text()).toBe('这条记录不在可访问范围内，或记录不存在。');
+    expect(verdict.text()).not.toContain('功能权限通过');
+    if (hint) expect(verdict.text()).toContain(hint);
+    else expect(verdict.text()).not.toContain('范围已匹配');
+  },
+);
+
+it('matches granted actions by code and ignores an old response after a manual restart', async () => {
+  let resolve!: (value: ReturnType<typeof explanation>) => void;
+  const pending = new Promise<ReturnType<typeof explanation>>((done) => (resolve = done));
+  const { wrapper } = await setup(false, { userId: 'user1' }, (req) =>
+    req.path.endsWith('/explain') ? pending : undefined,
+  );
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'VIEW');
+  await flushPromises();
+  expect(wrapper.get('.entry').text()).toContain('查看');
+  await wrapper.get('.entry button').trigger('click');
+  await flushPromises();
+  await wrapper.get('nav button').trigger('click');
+  await flushPromises();
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'export');
+  await flushPromises();
+  await wrapper.get('.no-results button').trigger('click');
+  await flushPromises();
+  resolve(explanation({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' }));
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('功能权限通过');
+  expect(wrapper.get('.fields button').attributes('disabled')).toBeDefined();
 });

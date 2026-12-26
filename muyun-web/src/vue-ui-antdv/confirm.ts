@@ -54,7 +54,7 @@ export function createConfirmAction(confirm: typeof Modal.confirm) {
                 })
               : undefined,
             shown.details
-              ? h('details', [
+              ? h('details', { open: shown.details.expanded }, [
                   h('summary', shown.details.title),
                   h(
                     'div',

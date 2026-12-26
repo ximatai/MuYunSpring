@@ -2065,7 +2065,15 @@ export interface EffectiveRoleGrant {
   employeePositionId?: string;
 }
 
+export interface RoleOrigin {
+  ownerScopeType: RoleOwnerScopeType;
+  assignmentType: RoleAssignmentType;
+  organizationTitle?: string;
+  organizationCode?: string;
+}
+
 export interface RolePermissionOverview {
+  roleOrigins?: Record<string, RoleOrigin>;
   username?: string;
   userId: string;
   tenantAdministrator: boolean;
@@ -2145,6 +2153,7 @@ export interface RoleAssignmentChange {
   removeGrantId?: string;
 }
 export interface PersonRoles {
+  roleOrigins?: Record<string, RoleOrigin>;
   tenantId: string;
   userId?: string;
   subjects: RoleMemberSubject[];

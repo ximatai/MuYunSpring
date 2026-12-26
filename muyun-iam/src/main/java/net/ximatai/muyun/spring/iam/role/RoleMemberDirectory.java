@@ -12,6 +12,8 @@ import net.ximatai.muyun.spring.iam.employee.EmployeeAccountService;
 import net.ximatai.muyun.spring.iam.employee.EmployeePosition;
 import net.ximatai.muyun.spring.iam.employee.EmployeePositionService;
 import net.ximatai.muyun.spring.iam.employee.EmployeeService;
+import net.ximatai.muyun.spring.iam.organization.Organization;
+import net.ximatai.muyun.spring.iam.organization.OrganizationService;
 import net.ximatai.muyun.spring.iam.user.UserAccount;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -27,6 +30,7 @@ import java.util.stream.Collectors;
 /** Resolve only the identity and employment captions needed for a membership decision, in batches. */
 @Service
 public class RoleMemberDirectory {
+    private final OrganizationService organizations;
     private final EmployeeService employees;
     private final EmployeePositionService positions;
     private final EmployeeAccountService links;
@@ -34,7 +38,9 @@ public class RoleMemberDirectory {
     private final RoleAdministrationAccess access;
 
     public RoleMemberDirectory(EmployeeService employees, EmployeePositionService positions,
-                               EmployeeAccountService links, UserAccountService accounts, RoleAdministrationAccess access) {
+                               EmployeeAccountService links, UserAccountService accounts, RoleAdministrationAccess access,
+                               OrganizationService organizations) {
+        this.organizations = organizations;
         this.access = access;
         this.employees = employees;
         this.positions = positions;
@@ -55,6 +61,25 @@ public class RoleMemberDirectory {
     }
 
     public record Account(String id, String username) {}
+
+    /** Role ownership is independent of the job receiving the grant. Organization codes distinguish namesakes. */
+    Map<String, RoleOrigin> roleOrigins(Collection<Role> roles) {
+        var ids = roles.stream().filter(role -> role.getOwnerScopeType() == RoleOwnerScopeType.ORGANIZATION)
+                .map(Role::getOwnerScopeId).filter(Objects::nonNull).distinct().toList();
+        Map<String, Organization> owners = ids.isEmpty() ? Map.of()
+                : byId(organizations.list(Criteria.of().in("id", ids)));
+        var result = new LinkedHashMap<String, RoleOrigin>();
+        for (var role : roles) {
+            var owner = role.getOwnerScopeType() == RoleOwnerScopeType.ORGANIZATION
+                    ? owners.get(role.getOwnerScopeId()) : null;
+            result.put(role.getId(), new RoleOrigin(role.getOwnerScopeType(), role.getAssignmentType(),
+                    owner == null ? null : owner.getTitle(), owner == null ? null : owner.getCode()));
+        }
+        return result;
+    }
+
+    public record RoleOrigin(RoleOwnerScopeType ownerScopeType, RoleAssignmentType assignmentType,
+                             String organizationTitle, String organizationCode) {}
 
     /** Page people, never positions. A page boundary must not hide a second eligible position. */
     public PageResult<Person> people(String keyword, PageRequest page) {

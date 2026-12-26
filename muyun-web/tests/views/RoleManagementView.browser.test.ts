@@ -127,3 +127,25 @@ it('shows permission sources and a record check at desktop and phone widths', as
     host.remove();
   }
 });
+
+it('keeps a filtered-out role out of reach until the administrator returns to its draft', async () => {
+  const { app, host, visible, checkWidth } = await mountPage();
+  try {
+    const input = page.getByPlaceholder('搜索角色名称或说明');
+    await userEvent.click(app.get('[data-module="sales.m3"] [data-action="view"] input').element);
+    await input.fill('财务');
+    await expect.element(page.getByText(/当前角色「销售负责人」不在搜索结果中/)).toBeVisible();
+    expect(visible('article')).toBe(false);
+    checkWidth('.role-layout');
+    await page.getByRole('button', { name: '清除搜索并继续配置' }).click();
+    expect(visible('article')).toBe(true);
+    await expect.element(page.getByRole('button', { name: '核对并保存' })).toBeEnabled();
+    await page.viewport(390, 790);
+    await flushPromises();
+    checkWidth('article');
+    expect(visible('article')).toBe(true);
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});

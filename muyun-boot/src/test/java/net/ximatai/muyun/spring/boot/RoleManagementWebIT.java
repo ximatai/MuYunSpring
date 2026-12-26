@@ -209,6 +209,39 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void sameNamedRolesRetainTheirOrganizationInChoicesAndEffectiveSources() {
+        openTenant(this::insertActiveTenant);
+        String accountRoles = "/iam.user/" + account + "/roles";
+        var byCode = new java.util.LinkedHashMap<String, String>();
+        for (var code : List.of("EAST", "WEST")) {
+            var id = code + "_" + tenant;
+            insertOrganization(tenant, id, code, "Sales");
+            var scope = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + id);
+            var role = post("/iam.role/insert", Map.of("title", "Reviewer", "roleKind", "standard",
+                    "assignmentType", "account", "enabled", true), scope).path("data");
+            byCode.put(code, role.path("id").asText());
+        }
+        var hidden = create("Reviewer", "employment", "standard").path("id").asText();
+        var person = get(accountRoles);
+        assertThat(person.path("roleOrigins").has(hidden)).isFalse();
+        byCode.forEach((code, id) -> {
+            assertThat(find(person.path("choices"), "id", id).path("title").asText()).isEqualTo("Reviewer");
+            var origin = person.path("roleOrigins").path(id);
+            assertThat(origin.path("organizationTitle").asText()).isEqualTo("Sales");
+            assertThat(origin.path("organizationCode").asText()).isEqualTo(code);
+            assertThat(origin.path("ownerScopeType").asText()).isEqualTo("organization");
+            assertThat(origin.path("assignmentType").asText()).isEqualTo("account");
+        });
+        String selected = byCode.get("WEST");
+        post(accountRoles, Map.of("changes", List.of(add(selected, account))), admin);
+        var effective = get("/iam.permission_query/overview/" + account);
+        assertThat(effective.path("sources")).hasSize(1);
+        assertThat(effective.path("sources").get(0).path("roleId").asText()).isEqualTo(selected);
+        assertThat(effective.path("roleOrigins").size()).isEqualTo(1);
+        assertThat(effective.path("roleOrigins").path(selected)).isEqualTo(person.path("roleOrigins").path(selected));
+    }
+
+    @Test
     void personAndRoleEditsAreAtomicAndBoundToTheirTarget() {
         openTenant(this::insertActiveTenant);
         var role = create("Review", "account", "standard");

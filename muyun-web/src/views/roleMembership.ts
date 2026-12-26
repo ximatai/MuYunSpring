@@ -3,6 +3,7 @@ import type {
   RoleAssignmentChange,
   RoleAssignmentType,
   RoleMemberSubject,
+  RoleOrigin,
 } from '@muyun/web-contracts';
 import type { LanguageContext } from '@muyun/web-core';
 
@@ -35,21 +36,53 @@ export function changesForPerson(
 export function membershipLabels(language: LanguageContext) {
   const t = language.t;
   const person = (s: RoleMemberSubject) =>
-    [s.employeeTitle, s.username].filter(Boolean).join(' · ') ||
-    s.employeeNo ||
+    [s.employeeTitle, s.username || s.employeeNo].filter(Boolean).join(' · ') ||
     t('platform.role.unknown-person', '成员已不可用');
   const job = (s: Pick<RoleMemberSubject, 'organizationTitle' | 'departmentTitle' | 'positionTitle'>) =>
     [s.organizationTitle, s.departmentTitle, s.positionTitle].filter(Boolean).join(' / ') ||
     t('platform.role.unavailable-position', '任职信息不可用');
-  function source(row: RoleAssignment) {
+  function roleNames(roles: { id: string; title: string }[], origins?: Record<string, RoleOrigin>) {
+    const names = new Map(roles.map((role) => [role.id, role.title]));
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const title of names.values()) {
+      if (seen.has(title)) duplicates.add(title);
+      seen.add(title);
+    }
+    for (const [id, title] of names) {
+      const origin = origins?.[id];
+      if (!origin) continue;
+      const duplicate = duplicates.has(title);
+      const parts = [title];
+      if (origin.ownerScopeType === 'organization') {
+        const label = [origin.organizationTitle, origin.organizationCode].filter(Boolean).join(' · ');
+        parts.push(label || t('platform.role.missing-org', '机构不可用（角色 {id}）', { id }));
+      } else if (origin.ownerScopeType === 'platform') {
+        parts.push(t('platform.role.platform-owner', '平台'));
+      } else if (duplicate) parts.push(t('platform.role.tenant-owner', '当前租户'));
+      if (duplicate)
+        parts.push(
+          origin.assignmentType === 'account'
+            ? t('platform.role.by-account', '按账号分配')
+            : t('platform.role.by-job', '按任职分配'),
+        );
+      names.set(id, parts.join(' · '));
+    }
+    return names;
+  }
+  function source(row: RoleAssignment, names?: Map<string, string>) {
     const parts: string[] = [];
     if (row.groupId)
-      parts.push(t('platform.role.via-group', '来自角色组「{name}」', { name: row.groupTitle }));
+      parts.push(
+        t('platform.role.via-group', '来自角色组「{name}」', {
+          name: names?.get(row.groupId) ?? row.groupTitle,
+        }),
+      );
     if (row.systemManaged) parts.push(t('platform.role.managed', '系统维护'));
     if (row.source === 'directory') parts.push(t('platform.role.directory', '目录同步'));
     else if (row.source !== 'manual') parts.push(t('platform.role.external', '外部维护'));
     if (!parts.length) parts.push(t('platform.role.direct', '直接分配'));
     return parts.join(' · ');
   }
-  return { person, job, source };
+  return { person, job, source, roleNames };
 }

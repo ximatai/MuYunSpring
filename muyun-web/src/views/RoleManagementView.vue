@@ -23,6 +23,8 @@ const {
   tab,
   tabs,
   filter,
+  moduleFilters,
+  changesLabel,
   sections,
   settings,
   groupCandidates,
@@ -63,6 +65,14 @@ const {
   reset,
   assignment,
 } = useRoleManagement();
+const filteredOut = computed(
+  () => !!current.value && !sections.value.some((s) => s.items.some((role) => role.id === current.value?.id)),
+);
+function resumeCurrent() {
+  filter.value = '';
+  collapsed.value.clear();
+  compactList.value = false;
+}
 const collapsed = ref(new Set<string>());
 const formTitle = computed(() =>
   creating.value?.mode === 'group'
@@ -177,7 +187,7 @@ function collapse(key: string) {
           </section>
         </div>
       </aside>
-      <article v-if="current">
+      <article v-if="current" v-show="!filteredOut">
         <div class="role-heading">
           <UiButton class="go-back" type="text" icon-name="left" :disabled="busy" @click="compactList = true">
             {{ t('platform.role.back', '角色列表') }}
@@ -225,6 +235,9 @@ function collapse(key: string) {
           <RoleAuthorizationView
             v-if="permissionsTab && draft && summary"
             :key="current.id"
+            v-model:keyword="moduleFilters.keyword"
+            v-model:application="moduleFilters.application"
+            v-model:filter="moduleFilters.filter"
             class="body"
             :draft="draft"
             :summary="summary"
@@ -304,13 +317,7 @@ function collapse(key: string) {
               <span v-if="summary.invalid.length || summary.incomplete" class="problem">{{
                 t('platform.role.fix-scope', '请先在数据范围中补齐缺失的设置。')
               }}</span>
-              <span v-else-if="summary.dirty">{{
-                t('platform.role.draft-summary', '新增 {added} · 撤销 {removed} · 调整范围 {count}', {
-                  added: summary.added,
-                  removed: summary.removed,
-                  count: summary.modified + summary.defaults.length,
-                })
-              }}</span>
+              <span v-else-if="summary.dirty">{{ changesLabel(summary) }}</span>
               <span v-else>{{ t('platform.role.shared-draft', '功能权限与数据范围一起保存') }}</span>
             </p>
             <UiButton :disabled="!editable || !summary.dirty" @click="reset">
@@ -344,6 +351,18 @@ function collapse(key: string) {
       </article>
       <div v-else class="center">
         <UiEmpty v-if="!loading" :description="t('platform.role.select', '选择或新建一个角色')" />
+      </div>
+      <div v-if="current && filteredOut" class="center outside-filter">
+        <p>
+          {{
+            t(
+              'platform.role.outside-filter',
+              '当前角色「{name}」不在搜索结果中。请选择其他角色，或清除搜索继续配置。',
+              { name: current.title },
+            )
+          }}
+        </p>
+        <UiButton @click="resumeCurrent">{{ t('platform.role.resume', '清除搜索并继续配置') }}</UiButton>
       </div>
     </div>
     <UiModal
@@ -603,6 +622,14 @@ nav button:hover:not(.ant-btn) {
 .center {
   display: grid;
   place-items: center;
+}
+.outside-filter {
+  align-content: center;
+  gap: 12px;
+  padding: 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--muyun-text-muted);
 }
 .form-body {
   padding: 18px 20px;

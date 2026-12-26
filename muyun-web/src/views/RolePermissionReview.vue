@@ -14,7 +14,7 @@ defineProps<{
 const emit = defineEmits<{ save: []; cancel: [] }>();
 const language = useLanguageContext();
 const t = language.t;
-const { actionTitle, scopeTitle, scopeLabel, defaultFields } = rolePresentation(language);
+const { actionTitle, scopeTitle, scopeLabel, defaultFields, changesLabel } = rolePresentation(language);
 </script>
 <template>
   <UiModal
@@ -33,16 +33,10 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields } = rolePresentation(
   >
     <p>
       {{
-        t(
-          'platform.role.summary',
-          '涉及 {modules} 个模块，新增 {added} 项，撤销 {removed} 项，调整范围 {modified} 项。',
-          {
-            modules: summary.modules.size,
-            added: summary.added,
-            removed: summary.removed,
-            modified: summary.modified,
-          },
-        )
+        t('platform.role.summary', '涉及 {modules} 个模块，{changes}。', {
+          modules: summary.modules.size,
+          changes: changesLabel(summary),
+        })
       }}
     </p>
     <p v-if="memberCount !== undefined">
@@ -65,13 +59,6 @@ const { actionTitle, scopeTitle, scopeLabel, defaultFields } = rolePresentation(
       <strong>{{ defaultFields()[key] }}</strong
       ><span>{{ scopeTitle(draft.originalDefaults[key]) }} → {{ scopeTitle(draft.defaults[key]) }}</span>
     </div>
-    <p v-if="summary.defaults.length">
-      {{
-        t('platform.role.default-change', '保存后，{count} 个已授权动作将跟随修改后的默认范围。', {
-          count: summary.inherited,
-        })
-      }}
-    </p>
     <details v-if="summary.inheritedModules.length">
       <summary>{{ t('platform.role.show-affected', '查看跟随默认范围的模块') }}</summary>
       <ul>

@@ -3,7 +3,7 @@ import { Input } from 'ant-design-vue';
 import { vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { Modal } from 'ant-design-vue';
-import { defineComponent, nextTick, type VNode } from 'vue';
+import { nextTick, type VNode } from 'vue';
 import { expect, it } from 'vitest';
 import { createConfirmAction } from '@/vue-ui-antdv/confirm';
 
@@ -18,7 +18,7 @@ it('keeps the review summary visible and technical details collapsed without cha
     content: '新增「姓名」：必填\n警告：需要刷新生效',
     details: { title: '查看详细配置和影响', lines: ['字段 title', '建立索引'] },
   });
-  const wrapper = mount(defineComponent({ render: options.content as () => VNode }));
+  const wrapper = mount({ render: options.content as () => VNode });
   expect(wrapper.get('p').text()).toContain('姓名');
   expect(wrapper.get('p').text()).toContain('需要刷新生效');
   expect(wrapper.get('details').attributes('open')).toBeUndefined();
@@ -26,6 +26,24 @@ it('keeps the review summary visible and technical details collapsed without cha
   expect(wrapper.get('details').text()).toContain('建立索引');
   options.onCancel?.();
   expect(await result).toBe(false);
+  wrapper.unmount();
+});
+
+it('lets callers show short review details before confirming', async () => {
+  let options!: Parameters<typeof Modal.confirm>[0];
+  const confirm = createConfirmAction((value) => {
+    options = value;
+    return { destroy() {}, update() {} };
+  });
+  const result = confirm({
+    title: '核对成员',
+    details: { title: '分配明细', lines: ['添加 · 张三 · 客户经理'], expanded: true },
+  });
+  const wrapper = mount({ render: options.content as () => VNode });
+  expect(wrapper.get('details').element.open).toBe(true);
+  expect(wrapper.get('details').text()).toContain('添加 · 张三 · 客户经理');
+  options.onOk?.();
+  expect(await result).toBe(true);
   wrapper.unmount();
 });
 
@@ -53,7 +71,7 @@ it('updates display text in the supplied language while preserving the typed con
     },
     language,
   );
-  const wrapper = mount(defineComponent({ render: options.content as () => VNode }));
+  const wrapper = mount({ render: options.content as () => VNode });
   expect(options.title).toBe('Discard unsaved changes');
   expect(wrapper.text()).toContain('This record has unsaved changes');
   wrapper.findComponent(Input).vm.$emit('update:value', '原始');

@@ -124,3 +124,27 @@ it('does not conflate manual, inherited, managed and directory assignments for o
     { roleId: 'auditor', subjectId: 'pos1' },
   ]);
 });
+
+it('counts each direct edit once and separates the remaining effects of a changed default', () => {
+  const draft = createPermissionDraft(workspace())!;
+  const view = (id: number) =>
+    draft.rows
+      .find((row) => row.moduleAlias === 'sales.m' + id)!
+      .actions.find((action) => action.actionCode === 'view')!;
+  draft.defaults.read = 'all';
+  setGranted(draft, view(3), true);
+  setGranted(draft, view(1), false);
+  changeScope(view(0), 'owner');
+  const summary = summarizePermissions(draft);
+  expect(summary).toMatchObject({
+    added: 1,
+    removed: 1,
+    modified: 1,
+    defaults: ['read'],
+    inherited: 2,
+    sensitive: true,
+  });
+  expect(summary.inheritedModules.map(({ row }) => row.moduleAlias)).toEqual(['sales.m4', 'sales.m2']);
+  expect(summary.actions).toHaveLength(3);
+  expect(summary.modules.size).toBe(5);
+});

@@ -145,7 +145,7 @@ export interface UiConfirmOptions {
   layer?: 'standard' | 'notification';
   title: string;
   content?: string;
-  details?: { title: string; lines: readonly string[] };
+  details?: { title: string; lines: readonly string[]; expanded?: boolean };
   okText?: string;
   cancelText?: string;
   danger?: boolean;

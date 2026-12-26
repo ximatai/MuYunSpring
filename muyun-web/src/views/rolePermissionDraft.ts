@@ -203,13 +203,17 @@ export function summarizePermissions(draft: PermissionDraft) {
         key &&
         defaults.includes(key)
       );
+      const same = sameGrant(action, before);
       if (inheritsChange) {
-        modules.add(row.moduleAlias);
-        following.push(action);
-        inherited++;
-        if (action.sensitive) sensitive = true;
+        sensitive = true;
+        // Direct edits already have a before/after line. Only count unchanged grants as indirect effects.
+        if (same) {
+          modules.add(row.moduleAlias);
+          following.push(action);
+          inherited++;
+        }
       }
-      if (sameGrant(action, before)) continue;
+      if (same) continue;
       modules.add(row.moduleAlias);
       changes.push({ row, action, before });
       if (!before.granted) added++;
@@ -238,7 +242,7 @@ export function summarizePermissions(draft: PermissionDraft) {
     incomplete,
     modified: changes.length - added - removed,
     dirty: !!(changes.length || defaults.length),
-    sensitive: sensitive || !!(defaults.length && inherited),
+    sensitive,
     actions: changes.map(({ action }) => command(action)),
     update: {
       version: draft.version,

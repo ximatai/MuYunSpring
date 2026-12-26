@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useLanguageContext, useModuleHttpClient, withHttpHeaders } from '@muyun/web-core';
 import type {
   RolePermissionAction,
@@ -23,7 +23,7 @@ const system = computed(() => !!user?.value?.system);
 const tenant = ref(props.tenantId);
 const language = useLanguageContext();
 const t = language.t;
-const { job } = membershipLabels(language);
+const { job, roleNames } = membershipLabels(language);
 const client = createRoleGrantClient(
   withHttpHeaders(useModuleHttpClient(), () => ({
     'X-MuYun-Tenant-Id': system.value ? tenant.value : undefined,
@@ -36,7 +36,13 @@ const selected = ref('');
 const accountsLoading = ref(false);
 const unavailable = ref(false);
 const overviewError = ref(false);
-const overview = shallowRef<RolePermissionOverview>();
+const snapshot = shallowRef<RolePermissionOverview>();
+const overview = computed(() => {
+  const data = snapshot.value;
+  if (!data) return;
+  const names = roleNames(data.roles, data.roleOrigins);
+  return { ...data, roles: data.roles.map((role) => ({ ...role, title: names.get(role.id)! })) };
+});
 const loading = ref(false);
 const mode = ref<'overview' | 'diagnose'>('overview');
 const moduleAlias = ref('');
@@ -125,7 +131,7 @@ async function chooseAccount(value: unknown) {
   const userId = String(value ?? '');
   const request = ++accountRevision;
   selected.value = userId;
-  overview.value = undefined;
+  snapshot.value = undefined;
   overviewError.value = false;
   clearResult();
   chooseModule('');
@@ -135,7 +141,7 @@ async function chooseAccount(value: unknown) {
   if (!userId) return;
   try {
     const account = await client.overview(userId);
-    if (accountRevision === request && userId === account.userId) overview.value = account;
+    if (accountRevision === request && userId === account.userId) snapshot.value = account;
   } catch (cause) {
     if (accountRevision !== request) return;
     overviewError.value = true;
@@ -148,9 +154,10 @@ function changeMode(next: 'overview' | 'diagnose') {
   mode.value = next;
   if (scroll.value) scroll.value.scrollTop = 0;
 }
-function diagnose(action: RolePermissionAction) {
+function diagnose(action?: RolePermissionAction) {
   changeMode('diagnose');
-  chooseModule(action.moduleAlias);
+  chooseModule(action?.moduleAlias);
+  if (!action) return;
   actionCode.value = action.actionCode;
   void inspect();
 }
@@ -173,9 +180,18 @@ async function inspect() {
     if (request === inspectionRevision) inspecting.value = false;
   }
 }
+// A cached person tab belongs to its original account. A menu lookup belongs to the user's selection.
+const visible = ref(true);
+onDeactivated(() => {
+  visible.value = false;
+});
+onActivated(() => {
+  if (props.userId && props.tenantId) tenant.value = props.tenantId;
+  visible.value = true;
+});
 watch(
-  [() => props.userId, tenant, system],
-  async ([userId, value], _, onCleanup) => {
+  [() => props.userId, tenant, system, visible],
+  async ([userId, value, isSystem, shown], previous, onCleanup) => {
     let active = true;
     onCleanup(() => {
       active = false;
@@ -187,8 +203,21 @@ watch(
     keyword.value = '';
     users.value = [];
     nextPage = 0;
-    await chooseAccount(!system.value || (value && value === props.tenantId) ? userId : undefined);
-    if (active && (!system.value || value) && !overviewError.value) await list();
+    if (!shown) {
+      accountRevision++;
+      snapshot.value = undefined;
+      clearResult();
+      return;
+    }
+    const returning = previous[3] === false && previous[1] === value && previous[2] === isSystem;
+    const target =
+      userId && (!isSystem || (value && value === props.tenantId))
+        ? userId
+        : returning && !userId && !previous[0]
+          ? selected.value
+          : undefined;
+    await chooseAccount(target);
+    if (active && (!isSystem || value) && !overviewError.value) await list();
   },
   { immediate: true },
 );
@@ -279,7 +308,7 @@ onBeforeUnmount(() => {
           <section>
             <h3>{{ t('platform.role.configuration', '角色授予的功能与范围') }}</h3>
             <RolePermissionOverviewPanel
-              inspect
+              :actions="overview.actions"
               :roles="overview.roles"
               :modules="overview.modules"
               @diagnose="diagnose"

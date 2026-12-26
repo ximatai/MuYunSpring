@@ -117,11 +117,11 @@ public class RoleWorkspaceService {
             if (source.groupRoleId() != null) definitions.computeIfAbsent(source.groupRoleId(), roles::selectGrantedRole);
         }
         Catalogue catalogue = catalogue(tenant);
+        var effective = List.copyOf(definitions.values());
         return new Overview(account.userId(), account.username(), roles.hasTenantAdministratorAccess(account.userId(), tenant),
                 catalogue.modules(), catalogue.published(), sources,
                 members.positionTitles(sources.stream().map(EffectiveRoleGrant::employeePositionId).filter(Objects::nonNull)
-                        .collect(Collectors.toSet())), configuration(definitions.values().stream()
-                        .filter(Objects::nonNull).toList(), catalogue));
+                        .collect(Collectors.toSet())), configuration(effective, catalogue), members.roleOrigins(effective));
     }
 
     private List<Definition> configuration(List<Role> definitions, Catalogue catalogue) {
@@ -182,5 +182,6 @@ public class RoleWorkspaceService {
 
     public record Overview(String userId, String username, boolean tenantAdministrator, List<Module> modules,
                            List<GrantableAction> actions, List<EffectiveRoleGrant> sources,
-                           Map<String, RoleMemberDirectory.PositionTitle> positions, List<Definition> roles) {}
+                           Map<String, RoleMemberDirectory.PositionTitle> positions, List<Definition> roles,
+                           Map<String, RoleMemberDirectory.RoleOrigin> roleOrigins) {}
 }

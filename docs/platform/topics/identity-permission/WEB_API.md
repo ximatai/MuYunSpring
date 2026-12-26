@@ -194,7 +194,7 @@
 | `POST` | `/iam.employee/query`                                           | 查询职员。                                                                                  |
 | `GET`  | `/iam.employee/view/{id}`                                       | 查看职员。                                                                                  |
 | `POST` | `/iam.employee/insert`                                          | 新增职员；必须指定所属机构和部门。                                                          |
-| `POST` | `/iam.employee/update/{id}`                                     | 更新职员基础信息。                                                                          |
+| `POST` | `/iam.employee/update/{id}`                                     | 更新职员和随附的任职。                                                                          |
 | `POST` | `/iam.employee/delete/{id}`                                     | 删除职员。                                                                                  |
 | `POST` | `/iam.employee/enable/{id}`                                     | 启用职员。                                                                                  |
 | `POST` | `/iam.employee/disable/{id}`                                    | 停用职员。                                                                                  |
@@ -203,15 +203,6 @@
 | `POST` | `/iam.employee/{employeeId}/account`                            | 为职员绑定登录账号；一个职员最多绑定一个账号，一个账号最多绑定一个职员。                    |
 | `POST` | `/iam.employee/{employeeId}/account/provision`                  | 基于职员档案创建登录账号并自动绑定，适合职员侧“设置账号”流程。                              |
 | `POST` | `/iam.employee/{employeeId}/account/delete`                     | 删除职员账号绑定。                                                                          |
-| `GET`  | `/iam.employee/{employeeId}/positions`                          | 查询职员任岗关系。                                                                          |
-| `GET`  | `/iam.employee/{employeeId}/employment-view`                    | 查询包含职员、机构、部门、岗位展示信息的任职视图，供职员任职管理与列表子表使用。            |
-| `POST` | `/iam.employee/{employeeId}/positions`                          | 为职员新增任岗关系。                                                                        |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/update`      | 更新职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/delete`      | 删除职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/enable`      | 启用职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/disable`     | 停用职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/primary`     | 将指定任岗设为职员主岗，并降级同职员其他启用主岗。                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/sort`        | 调整职员任岗关系排序。                                                                      |
 | `GET`  | `/iam.employee/{employeeId}/delegations`                        | 查询职员作为委托人的业务代办关系。                                                          |
 | `GET`  | `/iam.employee/{employeeId}/delegated-to-me`                    | 查询职员作为受托人的业务代办关系。                                                          |
 | `POST` | `/iam.employee/{employeeId}/delegations`                        | 为职员新增业务代办关系；委托人由路径职员确定，可配置有效期、任岗、模块 scope 和动作 scope。 |
@@ -219,6 +210,10 @@
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/delete`  | 删除职员业务代办关系。                                                                      |
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/enable`  | 启用职员业务代办关系。                                                                      |
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/disable` | 停用职员业务代办关系。                                                                      |
+
+职员详情和编辑按机构定位，请求头 `X-MuYun-Page-Context` 携带 `{"organization":"机构 ID"}`。`GET /iam.employee/view/{id}` 的 `positions` 是职员任职列表。增删或调整任职时，通过职员保存入口提交完整的 `positions`，更新时带上职员和已有任职的 `version`。每条任职用自己的 `id` 标识，`enabled` 控制该任职是否启用。保留其他兼岗，避免把岗位标准项的 `positionId` 当成任职 ID。
+
+停用任职会使该来源失效，恢复后仍保留的分配可以重新生效。要永久收回某项手工授权，需在角色成员或职员的「管理角色」中明确移除该分配。账号角色单独核对。
 
 静态 Web 动作入口可通过请求头声明业务代办：
 
@@ -372,6 +367,8 @@
 
 人员侧要求管理员身份、人员记录的 `manageRoles` 权限及写入目标角色的对应分配权限。角色组继承、其他身份和非手工来源只读。人员侧返回的 `tenantId` 用于在正确租户内打开权限查询。
 
+人员侧的 `roleOrigins` 只包含可选角色和已有分配涉及的角色，以角色 ID 为键。每项给出归属类别 `ownerScopeType` 和分配方式 `assignmentType`。机构角色另附可解析的机构名称 `organizationTitle` 和机构编码 `organizationCode`，用来区分同名角色。角色归属与接受授权的任职是两件事，写入仍按角色 ID 和账号或任职 ID 核对。
+
 角色基础字段
 
 | 字段             | 说明                                                                                                                                                              |
@@ -434,7 +431,7 @@
 | 方法 | URL | 功能 |
 | --- | --- | --- |
 | `POST` | `/iam.permission_query/accounts` | 传 `keyword`、`page`，按账号名分页查询当前租户的启用账号。 |
-| `GET` | `/iam.permission_query/overview/{userId}` | 返回账号、管理员标记、有效角色来源 `sources`、按任职 ID 索引的组织、部门和职位名称 `positions`、按角色归集的授权 `roles`，以及可供诊断的 `modules` 和 `actions`。 |
+| `GET` | `/iam.permission_query/overview/{userId}` | 返回账号、管理员标记、有效角色来源 `sources`、按任职 ID 索引的组织、部门和职位名称 `positions`、按角色归集的授权 `roles`、仅包含生效角色及其来源组的 `roleOrigins`，以及可供诊断的 `modules` 和 `actions`。 |
 
 概览展示各来源的授权配置。判断具体操作能否执行时，应使用诊断接口核对动作资格和记录条件。
 

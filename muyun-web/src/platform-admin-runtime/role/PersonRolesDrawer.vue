@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
-import type { PersonRoles, RoleAssignmentType } from '@muyun/web-contracts';
+import type { PersonRoles, RoleAssignmentType, RoleKind } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { UiButton, UiEmpty, UiSelect, UiSpin, confirmAction } from '@muyun/vue-ui-antdv';
 import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
@@ -13,7 +13,7 @@ import { changesForPerson, direct, membershipLabels } from '../../views/roleMemb
 const props = defineProps<{ context: ModulePageDrawerContext }>();
 const language = useLanguageContext();
 const t = language.t;
-const { job, person, source } = membershipLabels(language);
+const { job, person, source, roleNames } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
 const module = props.context.module;
 const client = createRoleGrantClient(module.http);
@@ -23,13 +23,23 @@ const value = shallowRef<PersonRoles>();
 const chosen = ref(new Map<string, string[]>());
 const loading = ref(false);
 const saving = ref(false);
+const names = computed(() =>
+  roleNames(
+    [
+      ...(value.value?.assignments ?? []).map((r) => ({ id: r.roleId, title: r.roleTitle })),
+      ...(value.value?.choices ?? []),
+    ],
+    value.value?.roleOrigins,
+  ),
+);
+function displayName(id: string, title: string, kind: RoleKind) {
+  const name = names.value.get(id) ?? title;
+  return kind === 'group' ? t('platform.role.group-title', '{name}（角色组）', { name }) : name;
+}
 const choices = computed(() =>
   (value.value?.choices ?? []).map((c) => ({
     value: c.id,
-    label:
-      c.roleKind === 'group'
-        ? t('platform.role.group-title', '{name}（角色组）', { name: c.title })
-        : c.title,
+    label: displayName(c.id, c.title, c.roleKind),
   })),
 );
 const editableIds = computed(() => new Set(choices.value.map((c) => c.value)));
@@ -91,13 +101,19 @@ async function save() {
         ),
         details: {
           title: t('platform.role.assignment-review', '分配明细'),
+          expanded: changes.value.length <= 3,
           lines: changes.value.map((row) => {
             const target = value.value!.subjects.find((s) => s.id === row.subjectId)!;
             return [
-              row.removeGrantId ? '−' : '+',
+              row.removeGrantId
+                ? t('platform.role.remove-assignment', '移除')
+                : t('platform.role.add-assignment', '添加'),
+              person(target),
+              type === 'employment' ? job(target) : '',
               choices.value.find((o) => o.value === row.roleId)?.label,
-              type === 'account' ? person(target) : job(target),
-            ].join(' ');
+            ]
+              .filter(Boolean)
+              .join(' · ');
           }),
         },
         okText: t('platform.role.save', '保存'),
@@ -185,7 +201,11 @@ onBeforeUnmount(() => {
         :disabled="busy"
         @click="inspect(value.userId, value.tenantId)"
       >
-        {{ t('platform.role.inspection', '权限查询') }}
+        {{
+          dirty
+            ? t('platform.role.saved-lookup', '查询已生效权限')
+            : t('platform.role.inspection', '权限查询')
+        }}
       </UiButton>
     </header>
     <p>
@@ -219,8 +239,8 @@ onBeforeUnmount(() => {
         :key="[row.roleId, row.subject.id, row.grantId, row.groupId].join(':')"
         class="origin"
       >
-        <strong>{{ row.roleTitle }}</strong
-        ><span>{{ source(row) }}</span>
+        <strong>{{ displayName(row.roleId, row.roleTitle, row.roleKind) }}</strong
+        ><span>{{ source(row, names) }}</span>
         <small>{{ row.type === 'account' ? person(row.subject) : job(row.subject) }}</small>
       </div>
     </section>

@@ -175,8 +175,11 @@ public class RoleMembershipService {
                 }
             }
         }
+        var displayed = new LinkedHashMap<String, Role>();
+        candidates.forEach(choice -> displayed.put(choice.id(), available.get(choice.id())));
+        assignments.forEach(row -> displayed.put(row.roleId(), available.get(row.roleId())));
         return new PersonRoles(tenant, account != null && Boolean.TRUE.equals(account.getEnabled()) ? userId : null,
-                subjects, candidates, assignments);
+                subjects, candidates, assignments, directory.roleOrigins(displayed.values()));
     }
 
     @Transactional
@@ -265,5 +268,6 @@ public class RoleMembershipService {
                              Subject subject, String grantId, String source, boolean systemManaged,
                              String groupId, String groupTitle) {}
     public record Choice(String id, String title, RoleKind roleKind, RoleOwnerScopeType ownerScopeType) {}
-    public record PersonRoles(String tenantId, String userId, List<Subject> subjects, List<Choice> choices, List<Assignment> assignments) {}
+    public record PersonRoles(String tenantId, String userId, List<Subject> subjects, List<Choice> choices,
+                              List<Assignment> assignments, Map<String, RoleMemberDirectory.RoleOrigin> roleOrigins) {}
 }

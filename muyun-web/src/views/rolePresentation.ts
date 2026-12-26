@@ -6,7 +6,7 @@ import type {
   RoleScopeDefaults,
   RoleDataScopePolicyCatalog,
 } from '@muyun/web-contracts';
-import { resolvedScope } from './rolePermissionDraft';
+import { resolvedScope, type PermissionSummary } from './rolePermissionDraft';
 
 export function rolePresentation(language: LanguageContext) {
   const t = language.t;
@@ -84,5 +84,19 @@ export function rolePresentation(language: LanguageContext) {
       delete: t('platform.role.delete-default', '删除范围'),
     };
   }
-  return { actionTitle, assignment, defaultFields, scopeTitle, scopeLabel };
+  function changesLabel(summary: PermissionSummary) {
+    return [
+      summary.added && t('platform.role.added-count', '新增授权 {count} 项', { count: summary.added }),
+      summary.removed && t('platform.role.removed-count', '撤销授权 {count} 项', { count: summary.removed }),
+      summary.modified &&
+        t('platform.role.modified-count', '调整动作范围 {count} 项', { count: summary.modified }),
+      summary.defaults.length &&
+        t('platform.role.defaults-count', '调整默认范围 {count} 项', { count: summary.defaults.length }),
+      summary.inherited &&
+        t('platform.role.inherited-count', '另有 {count} 项原有授权随之变化', { count: summary.inherited }),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return { actionTitle, assignment, defaultFields, scopeTitle, scopeLabel, changesLabel };
 }
