@@ -1069,7 +1069,33 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void groupCannotSupplyParticipantsWithoutAnActiveMemberInTheTenant() {
+        var roles = mock(RoleDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class),
+                mock(RoleActionDao.class));
+        var group = employmentRole("group", RoleKind.GROUP);
+        group.setMemberRoleIds("member");
+        var member = employmentRole("member", RoleKind.STANDARD);
+        when(roles.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(group), List.of(member), List.of(group), List.of(member),
+                        List.of(group), List.of(member), List.of(group));
+        try (var tenant = TenantContext.use("tenant_a")) {
+            var selected = List.of(group.getId());
+            assertThat(service.effectiveAssignmentSources(selected))
+                    .containsOnlyKeys("group").containsEntry("group", RoleAssignmentType.EMPLOYMENT);
+            member.setEnabled(false);
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+            member.setEnabled(true);
+            member.setTenantId("tenant_b");
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+            group.setEnabled(false);
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+        }
+    }
+
+    @Test
     void shouldAuthorizeThroughEmploymentRoleGroupMembers() {
+        TenantContext.setTenantId("tenant_a");
         RoleDao roleDao = mock(RoleDao.class);
         EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
         RoleActionDao actionDao = mock(RoleActionDao.class);

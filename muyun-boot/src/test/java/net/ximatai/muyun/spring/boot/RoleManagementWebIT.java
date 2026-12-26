@@ -11,6 +11,8 @@ import net.ximatai.muyun.spring.iam.role.DefaultOrganizationRoleProvisioner;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
 import net.ximatai.muyun.spring.platform.exchange.RecordExchangeReceipts;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowIdentityResolver;
+import net.ximatai.muyun.spring.platform.workflow.WorkflowParticipantRule;
 import net.ximatai.muyun.spring.web.CurrentUserWebFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +45,9 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
 
     @MockitoSpyBean
     private RecordExchangeReceipts receipts;
+
+    @Autowired
+    private WorkflowIdentityResolver workflowIdentities;
 
     private HttpHeaders admin;
     private HttpHeaders selection;
@@ -1161,6 +1166,13 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(recordResult(module, "view", colleague)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
     }
 
+    private List<String> approvers(String roleId, String organization) {
+        try (var scope = TenantContext.use(tenant)) {
+            return workflowIdentities.resolve(new WorkflowParticipantRule("ROLE", List.of(roleId), null, null, 0, false),
+                    account, organization);
+        }
+    }
+
     @Test
     void expiryRemovesOnlyTheDepartmentsFromTheGroupWithoutChangingSession() {
         var sales = salesWithTwoPositions();
@@ -1176,6 +1188,10 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
                         "expiresAt", until.toString(), "reason", "Weekend cover"))), admin);
         doReturn(until.minusMillis(1)).when(grantTime).now();
         assertContractAccess(sales.module(), sales.user(), sales.own(), sales.colleague());
+        String org = "o_" + tenant;
+        assertThat(approvers(id, org)).containsExactly(account);
+        assertThat(approvers(groupId, org)).containsExactly(account);
+        assertThat(approvers(id, "another")).isEmpty();
         var inherited = find(get(members), "groupId", groupId);
         assertThat(inherited.path("expired").asBoolean(true)).isFalse();
         assertThat(Instant.parse(inherited.path("expiresAt").asText())).isEqualTo(until);
@@ -1192,6 +1208,8 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
                 .doesNotContain(inherited.path("grantId").asText());
         assertThat(get(members + "/count").asInt()).isEqualTo(2);
         assertThat(find(get(members), "groupId", groupId).path("expired").asBoolean()).isTrue();
+        assertThat(approvers(id, org)).containsExactly(account);
+        assertThat(approvers(groupId, org)).isEmpty();
         var renewal = Map.of("roleId", id, "subjectId", sales.second(), "expectedUserId", account,
                 "updateGrantId", inherited.path("grantId").asText(), "grantVersion", inherited.path("grantVersion").asInt(),
                 "expiresAt", until.plusSeconds(60).toString());
@@ -1207,7 +1225,11 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         String query = "/" + sales.module() + "/query";
         assertThat(post(query, Map.of(), sales.user()).path("records").findValuesAsText("id"))
                 .containsExactly(sales.colleague());
+        assertThat(approvers(id, org)).containsExactly(account);
+        assertThat(approvers(groupId, org)).containsExactly(account);
         doReturn(until.plusSeconds(60)).when(grantTime).now();
+        assertThat(approvers(id, org)).isEmpty();
+        assertThat(approvers(groupId, org)).isEmpty();
         assertThat(recordResult(sales.module(), "view", sales.colleague())).isEqualTo("ACTION_DENIED");
         var denied = restTemplate.exchange(query, HttpMethod.POST, new HttpEntity<>(Map.of(), sales.user()), JsonNode.class);
         assertThat(denied.getStatusCode()).as("%s", denied.getBody()).isEqualTo(HttpStatus.FORBIDDEN);

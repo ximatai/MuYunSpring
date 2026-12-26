@@ -1134,12 +1134,50 @@ public class RoleService extends TenantActiveScopedService<Role>
         }
     }
 
-    /** Only shared role definitions cross the tenant boundary. Member assignments stay tenant-scoped. */
+    /** Inverse of effectiveRoleIds. A group assignment supplies its members, never the reverse. */
+    public Map<String, RoleAssignmentType> effectiveAssignmentSources(List<String> roleIds) {
+        var sources = new LinkedHashMap<String, RoleAssignmentType>();
+        for (String id : roleIds) {
+            var role = selectGrantedRole(id);
+            if (!activeDefinition(role)) continue;
+            if (role.getRoleKind() == RoleKind.GROUP) {
+                if (role.getAssignmentType() != RoleAssignmentType.EMPLOYMENT
+                        || enabledMembers(role).findAny().isEmpty()) continue;
+            } else if (role.getAssignmentType() == RoleAssignmentType.EMPLOYMENT) {
+                for (var group : employmentGroupsFor(role, Criteria.of())) {
+                    sources.put(group.getId(), RoleAssignmentType.EMPLOYMENT);
+                }
+            }
+            sources.put(id, role.getAssignmentType());
+        }
+        return sources;
+    }
+
+    private boolean activeDefinition(Role role) {
+        return role != null && Boolean.TRUE.equals(role.getEnabled()) &&
+                (Objects.equals(role.getTenantId(), TenantContext.currentTenantId().orElse(null))
+                        || role.getTenantId() == null && role.getOwnerScopeType() == RoleOwnerScopeType.PLATFORM
+                        && role.getSharePolicy() == RoleSharePolicy.PLATFORM);
+    }
+
+    private java.util.stream.Stream<Role> enabledMembers(Role group) {
+        return parseRoleIds(group.getMemberRoleIds()).stream().map(this::selectGrantedRole)
+                .filter(this::activeDefinition)
+                .filter(member -> member.getRoleKind() == RoleKind.STANDARD
+                        && member.getAssignmentType() == RoleAssignmentType.EMPLOYMENT);
+    }
+
     List<Role> employmentGroupsFor(Role member) {
-        var criteria = Criteria.of().eq("roleKind", RoleKind.GROUP).eq("enabled", true);
         var scope = ActionExecutionContextHolder.current().filter(context -> MODULE_ALIAS.equals(context.moduleAlias()))
-                .map(context -> readScopeByPolicy(context.actionPolicy(), criteria).criteria()).orElse(criteria);
-        var groups = new ArrayList<>(list(scope, ALL));
+                .map(context -> readScopeByPolicy(context.actionPolicy(), Criteria.of()).criteria()).orElseGet(Criteria::of);
+        return employmentGroupsFor(member, scope);
+    }
+
+    /** Only shared role definitions cross the tenant boundary. Member assignments stay tenant-scoped. */
+    private List<Role> employmentGroupsFor(Role member, Criteria scope) {
+        var criteria = Criteria.of().eqNullable("tenantId", TenantContext.currentTenantId().orElse(null))
+                .eq("assignmentType", RoleAssignmentType.EMPLOYMENT).eq("roleKind", RoleKind.GROUP).eq("enabled", true);
+        var groups = new ArrayList<>(list(criteria.and(scope), ALL));
         if (member.getOwnerScopeType() == RoleOwnerScopeType.PLATFORM && TenantContext.currentTenantId().isPresent()) {
             try (var ignored = TenantContext.bypassTenantFilter("resolve shared employment groups")) {
                 groups.addAll(getDao().query(activeCriteria(Criteria.of().isNull("tenantId")
@@ -1714,15 +1752,9 @@ public class RoleService extends TenantActiveScopedService<Role>
             return;
         }
         if (role.getRoleKind() == RoleKind.GROUP) {
-            for (String memberRoleId : parseRoleIds(role.getMemberRoleIds())) {
-                Role member = selectGrantedRole(memberRoleId);
-                if (member != null && member.getRoleKind() == RoleKind.STANDARD
-                        && member.getAssignmentType() == RoleAssignmentType.EMPLOYMENT
-                        && Boolean.TRUE.equals(member.getEnabled())) {
-                    effective.add(EffectiveRoleGrant.employment(member, role.getId(), position.getId(),
-                            position.getOrganizationId(), position.getDepartmentId()).from(grant));
-                }
-            }
+            enabledMembers(role).forEach(member -> effective.add(EffectiveRoleGrant.employment(
+                    member, role.getId(), position.getId(), position.getOrganizationId(), position.getDepartmentId())
+                    .from(grant)));
         } else if (role.getRoleKind() == RoleKind.STANDARD) {
             effective.add(EffectiveRoleGrant.employment(role, null, position.getId(),
                     position.getOrganizationId(), position.getDepartmentId()).from(grant));

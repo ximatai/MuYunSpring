@@ -35,7 +35,6 @@ class IamWorkflowIdentityResolverTest {
     private final List<EmployeeAccount> bindings = new ArrayList<>();
     private final Map<String, Department> departmentRows = new LinkedHashMap<>();
     private final Map<String, Organization> organizationRows = new LinkedHashMap<>();
-    private final Map<String, Role> roleRows = new LinkedHashMap<>();
     private final List<AccountRoleGrant> grantRows = new ArrayList<>();
     private final Map<String, EmployeePosition> positionRows = new LinkedHashMap<>();
     private final List<EmploymentRoleGrant> employmentGrantRows = new ArrayList<>();
@@ -48,7 +47,6 @@ class IamWorkflowIdentityResolverTest {
         when(employees.select(any())).thenAnswer(call -> employeeRows.get(call.getArgument(0)));
         when(departments.select(any())).thenAnswer(call -> departmentRows.get(call.getArgument(0)));
         when(organizations.select(any())).thenAnswer(call -> organizationRows.get(call.getArgument(0)));
-        when(roles.select(any())).thenAnswer(call -> roleRows.get(call.getArgument(0)));
         when(positions.select(any())).thenAnswer(call -> positionRows.get(call.getArgument(0)));
         when(accounts.list(any(Criteria.class), any(PageRequest.class))).thenAnswer(call -> {
             Criteria criteria = call.getArgument(0); PageRequest page = call.getArgument(1);
@@ -171,12 +169,12 @@ class IamWorkflowIdentityResolverTest {
         }
     }
     @Test void roleGrantsUseExactTenantPartitionAndFilterDisabledOrForeignAccountsAtParticipantBoundary() {
-        var role = new Role(); role.setId("role"); role.setTenantId("tenant-a"); role.setEnabled(true); roleRows.put("role", role);
+        when(roles.effectiveAssignmentSources(List.of("role"))).thenReturn(Map.of("role", RoleAssignmentType.ACCOUNT));
         user("global", null, true); user("foreign", "tenant-b", true); user("disabled", "tenant-a", false);
         grant("tenant-a", "origin"); grant("tenant-a", "global"); grant("tenant-a", "foreign"); grant("tenant-a", "disabled"); grant("tenant-b", "second");
         var rule = new WorkflowParticipantRule("ROLE", List.of("role"), null, null, 0, false);
         assertThat(participants(rule)).containsExactly("origin", "global");
-        role.setTenantId(null); grant(null, "global");
+        grant(null, "global");
         try (var system = TenantContext.system("global role grant contract")) { assertThat(participants(rule)).containsExactly("global"); }
         var criteria = org.mockito.ArgumentCaptor.forClass(Criteria.class); verify(grants, times(2)).query(criteria.capture(), any(PageRequest.class));
         assertThat(criteria.getAllValues().getLast().getClauses()).anySatisfy(clause -> {
@@ -184,7 +182,7 @@ class IamWorkflowIdentityResolverTest {
         });
     }
     @Test void accountRoleManagementScopeUsesItsTypeAndRequiresAnExplicitMatchingOrganization() {
-        var role = new Role(); role.setId("role"); role.setTenantId("tenant-a"); role.setEnabled(true); roleRows.put("role", role);
+        when(roles.effectiveAssignmentSources(List.of("role"))).thenReturn(Map.of("role", RoleAssignmentType.ACCOUNT));
         var parent = new Organization(); parent.setId("parent-org"); parent.setTenantId("tenant-a"); parent.setEnabled(true);
         organizationRows.put(parent.getId(), parent); organizationRows.get("org").setParentId(parent.getId());
         grant("tenant-a", "origin");
@@ -204,7 +202,7 @@ class IamWorkflowIdentityResolverTest {
     }
 
     @Test void employmentRoleGrantsRejectDisabledOrForeignPositionsAndEmployees() {
-        var role = new Role(); role.setId("role"); role.setTenantId("tenant-a"); role.setEnabled(true); roleRows.put("role", role);
+        when(roles.effectiveAssignmentSources(List.of("role"))).thenReturn(Map.of("role", RoleAssignmentType.EMPLOYMENT));
         var position = new EmployeePosition(); position.setId("position"); position.setEmployeeId("first-employee");
         position.setTenantId("tenant-a"); position.setOrganizationId("org"); position.setEnabled(true); positionRows.put(position.getId(), position);
         var grant = new EmploymentRoleGrant(); grant.setTenantId("tenant-a"); grant.setRoleId("role");

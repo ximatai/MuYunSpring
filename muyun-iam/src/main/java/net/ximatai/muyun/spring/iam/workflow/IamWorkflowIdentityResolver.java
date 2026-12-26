@@ -68,12 +68,14 @@ public class IamWorkflowIdentityResolver implements WorkflowIdentityResolver {
     private List<String> roleUsers(List<String> roleIds, String organizationId) {
         var now = PlatformAbilityRuntime.timeService().now();
         Set<String> ids = new LinkedHashSet<>();
-        Set<String> expanded = new LinkedHashSet<>();
-        for (String id : roleIds) expandRole(id, expanded);
-        for (String roleId : expanded) {
-            var direct = accountGrants.query(tenantCriteria().eq("roleId", roleId).eq("enabled", true), ALL);
-            direct.stream().filter(grant -> grant.effectiveAt(now) && matchesManagementScope(grant, organizationId))
-                    .forEach(grant -> ids.add(grant.getUserId()));
+        for (var source : roles.effectiveAssignmentSources(roleIds).entrySet()) {
+            String roleId = source.getKey();
+            if (source.getValue() == RoleAssignmentType.ACCOUNT) {
+                accountGrants.query(tenantCriteria().eq("roleId", roleId).eq("enabled", true), ALL).stream()
+                        .filter(grant -> grant.effectiveAt(now) && matchesManagementScope(grant, organizationId))
+                        .forEach(grant -> ids.add(grant.getUserId()));
+                continue;
+            }
             for (var grant : employmentGrants.query(tenantCriteria().eq("roleId", roleId).eq("enabled", true), ALL)) {
                 if (!grant.effectiveAt(now)) continue;
                 var position = tenantRecord(positions.select(grant.getEmployeePositionId()));
@@ -99,16 +101,6 @@ public class IamWorkflowIdentityResolver implements WorkflowIdentityResolver {
                         grant.getManagementScopeId()).contains(organizationId);
             }
         };
-    }
-
-    private void expandRole(String id, Set<String> expanded) {
-        if (!expanded.add(id)) return;
-        var role = tenantRecord(roles.select(id));
-        if (role == null || !Boolean.TRUE.equals(role.getEnabled())) { expanded.remove(id); return; }
-        if (role.getMemberRoleIds() != null && !role.getMemberRoleIds().isBlank()) {
-            String text = role.getMemberRoleIds().replace("[", "").replace("]", "").replace("\"", "");
-            for (String member : text.split("[,;]")) if (!member.isBlank()) expandRole(member.trim(), expanded);
-        }
     }
 
     private List<String> scopeUsers(List<String> scopeIds, boolean department, boolean headOnly) {
