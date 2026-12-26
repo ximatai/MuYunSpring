@@ -7,8 +7,8 @@ import java.util.Optional;
 
 public interface DataScopeCriteriaService {
     /** Resolve an implicit standard action for this module. Explicit policies are already resolved. */
-    default ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action) {
-        return action.executionPolicy();
+    default ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action, boolean supportsDataScope) {
+        return ActionExecutionPolicy.standard(action, supportsDataScope);
     }
 
     DataScopeCriteriaResult resolveReadScope(String moduleAlias,

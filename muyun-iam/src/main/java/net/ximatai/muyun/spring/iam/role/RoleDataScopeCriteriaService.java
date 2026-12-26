@@ -74,9 +74,10 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
     }
 
     @Override
-    public ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action) {
+    public ActionExecutionPolicy standardPolicy(String moduleAlias, PlatformAction action, boolean supportsDataScope) {
         // A source action cannot supply the policy of a different reference target.
-        return actionPolicies.declaredPolicy(moduleAlias, action).orElseGet(action::executionPolicy);
+        return actionPolicies.declaredPolicy(moduleAlias, action)
+                .orElseGet(() -> ActionExecutionPolicy.standard(action, supportsDataScope));
     }
 
     @Override
@@ -210,7 +211,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
     private ActionExecutionPolicy policyOf(String moduleAlias, String actionCode) {
         Optional<PlatformAction> platformAction = PlatformAction.fromCode(actionCode);
         if (platformAction.isPresent()) {
-            return standardPolicy(moduleAlias, platformAction.get());
+            return standardPolicy(moduleAlias, platformAction.get(), true);
         }
         return new ActionExecutionPolicy(
                 actionCode,

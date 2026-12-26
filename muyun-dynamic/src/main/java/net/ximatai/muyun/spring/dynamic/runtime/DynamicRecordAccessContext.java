@@ -302,6 +302,11 @@ final class DynamicRecordAccessContext {
     // Standard reads and writes share the published entity policy.
     // Some internal relation reads have no standalone action. Keep the restrictive standard policy there.
     ActionExecutionPolicy standardPolicy(String moduleAlias, String entityAlias, PlatformAction action) {
+        // Retained reads have dedicated endpoints and are excluded from the generic action descriptor.
+        if (action == PlatformAction.RECYCLE_BIN_QUERY) {
+            return dataScopeCriteriaService.standardPolicy(moduleAlias, action,
+                    supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE));
+        }
         return entityDescriptor(moduleAlias, entityAlias).actions().stream()
                 .filter(candidate -> action.code().equals(candidate.code()))
                 .findFirst().map(this::actionPolicy).orElseGet(action::executionPolicy);

@@ -313,13 +313,14 @@ abstract class ApplicationHttpFixture {
                     actions.add(PlatformAction.QUERY);
                     actions.add(PlatformAction.EXPORT);
                 }
+                boolean dataScope = capabilities.getOrDefault(EntityCapability.DATA_SCOPE, true);
                 moduleActionRegistrar.registerAll(actions.stream()
-                        .map(action -> dynamicStandardAction(moduleAlias, entityAlias, action))
+                        .map(action -> dynamicStandardAction(moduleAlias, entityAlias, action, dataScope))
                         .toList());
 
                 ModuleMainMetadataCreationResult main = metadataOrchestrationService.createMainMetadata(moduleAlias,
                         new ModuleMainMetadataCreateCommand(entityAlias, "Dynamic reference target", null,
-                                applicationAlias + "_" + entityAlias, true));
+                                applicationAlias + "_" + entityAlias, dataScope));
                 if (capabilities.containsKey(EntityCapability.RECYCLE_BIN)) {
                     metadataOrchestrationService.createChildMetadata(moduleAlias, main.relation().getId(),
                             new net.ximatai.muyun.spring.platform.metadata.ModuleChildMetadataCreateCommand(
@@ -335,8 +336,10 @@ abstract class ApplicationHttpFixture {
                 title.setRequired(Boolean.FALSE);
                 title.setTitleField(Boolean.TRUE);
                 title.setEnabled(Boolean.TRUE);
+                var mutableCapabilities = new java.util.LinkedHashMap<>(capabilities);
+                mutableCapabilities.remove(EntityCapability.DATA_SCOPE);
                 MetadataRelationChangeSetPreviewCommand proposal = new MetadataRelationChangeSetPreviewCommand(
-                        main.metadata().getVersion(), capabilities, List.of(new MetadataFieldChangeSetDraft(
+                        main.metadata().getVersion(), mutableCapabilities, List.of(new MetadataFieldChangeSetDraft(
                                 MetadataFieldChangeSetDraft.Operation.ADD, null, null, title)));
                 MetadataRelationChangeSetPreview preview = metadataChangeSetPreviewService.preview(moduleAlias,
                         main.relation().getId(), proposal);
@@ -396,9 +399,8 @@ abstract class ApplicationHttpFixture {
         }
     }
 
-    ModuleActionContribution dynamicStandardAction(String moduleAlias,
-                                                            String entityAlias,
-                                                            PlatformAction action) {
+    private ModuleActionContribution dynamicStandardAction(String moduleAlias, String entityAlias,
+                                                            PlatformAction action, boolean dataScope) {
         return new ModuleActionContribution(
                 moduleAlias,
                 entityAlias,
@@ -409,7 +411,7 @@ abstract class ApplicationHttpFixture {
                 null,
                 null,
                 action.actionAuth(),
-                action.dataAuth(),
+                action.dataAuthFor(dataScope),
                 action.defaultGrantPolicy(),
                 null,
                 null,

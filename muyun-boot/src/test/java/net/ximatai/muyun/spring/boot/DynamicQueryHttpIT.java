@@ -308,6 +308,82 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void unscopedRecycleBinPublishesOnlyActionGrantsAndKeepsTenantIsolation() {
+        String suffix = Long.toUnsignedString(System.nanoTime(), 36);
+        String application = "noscopedyn" + suffix, module = application + ".record";
+        String tenant = insertActiveTenant("recycle_" + suffix);
+        String other = insertActiveTenant("away_" + suffix);
+        String operator = "operator_" + suffix;
+        installDynamicReferenceTarget(application, module, "target",
+                Map.of(EntityCapability.RECYCLE_BIN, true, EntityCapability.DATA_SCOPE, false));
+        openTenantApplication(tenant, application);
+        insertUser(tenant, operator, operator);
+        jdbcTemplate.update("update iam_user set password_status = 'NORMAL' where id = ?", operator);
+        var actions = applicationContext.getBean(net.ximatai.muyun.spring.platform.module.PlatformModuleActionService.class);
+        var query = actions.requireExecutionPolicy(module, "recycleBinQuery");
+        assertThat(query.actionAuth()).isTrue();
+        assertThat(query.requiresDataScope()).isFalse();
+        var ids = new java.util.HashMap<String, String>();
+        var operations = new java.util.HashMap<String, String>();
+        for (String targetTenant : List.of(tenant, other)) {
+            try (var actor = CurrentUserContext.use(CurrentUser.systemUser("fixture", "Fixture"));
+                 var ignored = TenantContext.use(targetTenant)) {
+                var row = dynamicRecordService.newRecord(module, "target").setValue("title", targetTenant);
+                var service = dynamicRecordService.mainEntity(module);
+                ids.put(targetTenant, service.create(row));
+                service.delete(ids.get(targetTenant));
+                operations.put(targetTenant, recycleBinFacade.list(service, ALL).getFirst().sourceDeleteOperationId());
+            }
+        }
+        var headers = bearerHeaders(issueActiveSessionToken(tenant, operator, "recycle"));
+        var request = new HttpEntity<>(Map.of(), headers);
+        String root = "/" + module + "/recycle-bin/";
+        assertThat(restTemplate.exchange(root + "query", HttpMethod.POST, request, JsonNode.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        grantTenantScopedEmploymentAction(tenant, operator, suffix, module, PlatformAction.RECYCLE_BIN_QUERY);
+        try (var ignored = TenantContext.use(tenant)) {
+            assertThatThrownBy(() -> roleService.grantAction("rv_act_role_" + suffix, module, "recycleBinQuery",
+                    DataScopePolicy.OWNER, TenantScopePolicy.CURRENT_TENANT))
+                    .hasFieldOrPropertyWithValue("code", "iam.role.scope-disabled");
+        }
+        var page = restTemplate.exchange(root + "query", HttpMethod.POST, request, JsonNode.class);
+        assertThat(page.getStatusCode()).as("%s", page.getBody()).isEqualTo(HttpStatus.OK);
+        assertThat(page.getBody().path("records")).hasSize(1);
+        var item = page.getBody().path("records").get(0);
+        assertThat(item.toString()).contains(tenant).doesNotContain(other);
+        var view = restTemplate.exchange(root + "view/" + ids.get(tenant), HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+        assertThat(view.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(view.getBody().path("values").path("title").asText()).isEqualTo(tenant);
+        assertThat(restTemplate.exchange(root + "view/" + ids.get(other), HttpMethod.GET, new HttpEntity<>(headers),
+                JsonNode.class).getStatusCode().is4xxClientError()).isTrue();
+        String restore = root + item.path("sourceDeleteOperationId").asText() + "/restore";
+        assertThat(restTemplate.exchange(restore, HttpMethod.POST, request, JsonNode.class).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        try (var ignored = TenantContext.use(tenant)) {
+            roleService.grantAction("rv_act_role_" + suffix, module, "recycleBinRestore");
+        }
+        assertThat(restTemplate.exchange(restore, HttpMethod.POST, request, JsonNode.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        try (var actor = CurrentUserContext.use(CurrentUser.systemUser("fixture", "Fixture"));
+             var ignored = TenantContext.use(tenant)) {
+            var service = dynamicRecordService.mainEntity(module);
+            service.delete(ids.get(tenant));
+            String purge = root + recycleBinFacade.list(service, ALL).getFirst().sourceDeleteOperationId() + "/purge";
+            assertThat(restTemplate.exchange(purge, HttpMethod.POST, request, JsonNode.class).getStatusCode())
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+            roleService.grantAction("rv_act_role_" + suffix, module, "recycleBinPurge");
+            assertThat(restTemplate.exchange(purge, HttpMethod.POST, request, JsonNode.class).getStatusCode())
+                    .isEqualTo(HttpStatus.OK);
+        }
+        for (var action : List.of("restore", "purge")) {
+            assertThat(restTemplate.exchange(root + operations.get(other) + "/" + action, HttpMethod.POST,
+                    request, JsonNode.class).getStatusCode().is4xxClientError()).isTrue();
+        }
+        assertThat(jdbcTemplate.queryForList("select id from " + application + "_target where deleted", String.class))
+                .containsExactly(ids.get(other));
+    }
+
+    @Test
     void dynamicRecycleBinMustUsePublishedCapabilitiesRealStorageAndIndependentPermissions() {
         String suffix = Long.toUnsignedString(System.nanoTime(), 36);
         String application = "recdyn" + suffix;

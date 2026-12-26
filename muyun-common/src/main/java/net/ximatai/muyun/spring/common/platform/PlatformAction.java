@@ -168,9 +168,9 @@ public enum PlatformAction {
         return dataAuth;
     }
 
-    /** Standard declarations follow the model's data-scope capability. Retained rows have their own read gate. */
+    /** All standard declarations, including retained reads, follow the model's data-scope capability. */
     public boolean dataAuthFor(boolean supportsDataScope) {
-        return dataAuth && (supportsDataScope || this == RECYCLE_BIN_QUERY);
+        return dataAuth && supportsDataScope;
     }
 
     public ActionDefaultGrantPolicy defaultGrantPolicy() {

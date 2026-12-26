@@ -5,6 +5,7 @@ import net.ximatai.muyun.spring.common.i18n.TextReference;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
@@ -279,6 +280,12 @@ public class PlatformModuleActionService extends AbstractAbilityService<Platform
         }
         if (action.getDataAuth() == null) {
             action.setDataAuth(false);
+        }
+        if (PlatformAction.RECYCLE_BIN_QUERY.matches(action.getActionCode())
+                && !action.getDataAuth() && Boolean.TRUE.equals(action.getDataAuthOverride())) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.rejection.platform-module-action.recycle-scope-unavailable",
+                    "The recycle bin cannot enforce a record scope on module {value1}"), Map.of("value1", moduleAlias));
         }
         if (action.getDefaultGrantPolicy() == null) {
             action.setDefaultGrantPolicy(net.ximatai.muyun.spring.common.platform.ActionDefaultGrantPolicy.NONE);

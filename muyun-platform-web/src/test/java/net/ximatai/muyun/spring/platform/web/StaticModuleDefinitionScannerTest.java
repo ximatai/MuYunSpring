@@ -338,6 +338,11 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
                                 "sort", "enable", "disable", "recycleBinQuery", "recycleBinRestore", "reference");
+                assertThat(definition.actions()).filteredOn(action -> "recycleBinQuery".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> {
+                            assertThat(action.actionAuth()).isTrue();
+                            assertThat(action.dataAuth()).isFalse();
+                        });
             });
             assertThat(byAlias.get("iam.organization")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isTrue();
@@ -374,6 +379,8 @@ class StaticModuleDefinitionScannerTest {
                                 "recycleBinQuery", "recycleBinRestore");
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .doesNotContain("recycleBinPurge");
+                assertThat(definition.actions()).filteredOn(action -> "recycleBinQuery".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> assertThat(action.dataAuth()).isTrue());
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("employeeAccounts"))
                         .singleElement()
                         .satisfies(action -> assertCustomRecordAction(action, "employeeAccounts", "职员账号"));
@@ -486,8 +493,9 @@ class StaticModuleDefinitionScannerTest {
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
                                 "sort", "enable", "disable", "reference", "accountRoleGrants", "employmentRoleGrants",
                                 "rolePermissions", "explainPermissions");
-                assertThat(definition.actions()).filteredOn(action -> List.of("view", "query", "update", "delete")
-                        .contains(action.actionCode())).hasSize(4).allMatch(action -> !action.dataAuth());
+                assertThat(definition.actions()).filteredOn(action -> List.of("view", "query", "update", "delete",
+                                "sort", "enable", "disable", "reference").contains(action.actionCode()))
+                        .hasSize(8).allMatch(StaticModuleActionDefinition::dataAuth);
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("accountRoleGrants"))
                         .singleElement()
                         .satisfies(action -> assertCustomRecordAction(action, "accountRoleGrants", "账号角色授权"));
