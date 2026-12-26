@@ -621,7 +621,7 @@ footer p {
   font-size: 13px;
 }
 .problem {
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
 }
 .scope-tree {
   height: min(460px, 58vh);

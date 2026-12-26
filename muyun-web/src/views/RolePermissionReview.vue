@@ -108,7 +108,7 @@ summary {
   background: var(--muyun-danger-bg);
   border-radius: 6px;
   padding: 10px 12px;
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-text));
 }
 .change {
   display: flex;
@@ -125,6 +125,6 @@ b {
   margin-inline-end: 6px;
 }
 .risk {
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-text));
 }
 </style>

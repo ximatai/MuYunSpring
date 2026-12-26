@@ -95,7 +95,7 @@ const scope = computed(() => (props.action ? scopeLabel(props.action, props.draf
   color: var(--muyun-primary);
 }
 .scope-link.missing {
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
   font-weight: 600;
 }
 .unsupported {

@@ -119,6 +119,13 @@ it('adds only server-declared shortcuts, keeps scope exceptions and preserves ed
   const row = wrapper.get('[data-module="sales.m5"]');
   row.getComponent(UiCheckbox).vm.$emit('change', true);
   await flushPromises();
+  const columns = () =>
+    wrapper
+      .findAll('thead th')
+      .slice(1, 7)
+      .map((cell) => cell.text());
+  expect(columns()).toEqual(['菜单访问', '查看', '新建', '编辑', '删除', '导出']);
+  expect(button('添加编辑').attributes('title')).toContain('菜单访问、查看、新建和编辑');
   await button('添加编辑').trigger('click');
   const checked = () =>
     row
@@ -130,6 +137,8 @@ it('adds only server-declared shortcuts, keeps scope exceptions and preserves ed
   language.setLanguage('en');
   await flushPromises();
   expect(wrapper.get('nav').text()).toContain('Data scope');
+  expect(columns()).toEqual(['Menu access', 'View', 'Create', 'Edit', 'Delete', 'Export']);
+  expect(button('Add edit access').attributes('title')).toContain('Menu access, View, Create and Edit');
   expect(checked()).toEqual(['menu', 'view', 'create', 'update']);
   language.setLanguage('zh-CN');
   await flushPromises();
@@ -544,7 +553,7 @@ it('separates deselection from a reviewed grant reset including custom actions i
   const review = vi.mocked(confirmAction).mock.lastCall![0];
   expect(review.title).toBe('清空 1 个模块的 5 项授权？');
   expect(review.content).toContain('包括更多动作中的授权');
-  expect(review.details?.lines).toEqual(['销售管理 / 客户管理 · 菜单 / 查看 / 新增 / 修改 / 审核合同']);
+  expect(review.details?.lines).toEqual(['销售管理 / 客户管理 · 菜单访问 / 查看 / 新建 / 编辑 / 审核合同']);
   expect(dirty()).toBe(false);
   vi.mocked(confirmAction).mockResolvedValueOnce(true);
   await button('清空授权').trigger('click');

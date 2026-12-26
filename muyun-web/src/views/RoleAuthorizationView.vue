@@ -53,14 +53,15 @@ const expanded = ref(new Set<string>());
 const editing = shallowRef<RolePermissionAction>();
 const addException = ref(false);
 const exportView = shallowRef<RolePermissionAction>();
-const columns = computed(() => [
-  { code: 'menu', title: t('platform.role.menu', '菜单') },
-  { code: 'view', title: t('platform.role.view', '查看') },
-  { code: 'create', title: t('platform.role.create', '新增') },
-  { code: 'update', title: t('platform.role.update', '修改') },
-  { code: 'delete', title: t('platform.role.delete', '删除') },
-  { code: 'export', title: t('platform.role.export', '导出') },
-]);
+const actionLabels = computed(() => ({
+  menu: t('platform.action.menu', '菜单访问'),
+  view: t('platform.action.view', '查看'),
+  create: t('platform.action.create', '新建'),
+  update: t('platform.action.update', '编辑'),
+  delete: t('platform.action.delete', '删除'),
+  export: t('platform.action.export', '导出'),
+}));
+const columns = computed(() => Object.entries(actionLabels.value).map(([code, title]) => ({ code, title })));
 const filters = computed(() => [
   { value: 'all', label: t('platform.role.all-modules', '全部模块') },
   { value: 'granted', label: t('platform.role.granted', '已授权') },
@@ -84,12 +85,16 @@ const shortcuts = computed(
       {
         code: 'read',
         label: t('platform.role.add-read', '添加只读'),
-        help: t('platform.role.add-read-info', '勾选菜单和查看，保留其他选择'),
+        help: t('platform.role.add-read-info', '勾选{menu}和{view}，保留其他选择', actionLabels.value),
       },
       {
         code: 'edit',
         label: t('platform.role.add-edit', '添加编辑'),
-        help: t('platform.role.add-edit-info', '勾选菜单、查看、新增和修改，保留其他选择'),
+        help: t(
+          'platform.role.add-edit-info',
+          '勾选{menu}、{view}、{create}和{update}，保留其他选择',
+          actionLabels.value,
+        ),
       },
       {
         code: 'clear',

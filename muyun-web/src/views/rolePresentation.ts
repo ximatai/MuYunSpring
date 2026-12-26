@@ -100,7 +100,7 @@ export function rolePresentation(language: LanguageContext) {
   function defaultFields() {
     return {
       read: t('platform.role.read-default', '读取范围'),
-      update: t('platform.role.update-default', '修改范围'),
+      update: t('platform.role.update-default', '编辑范围'),
       delete: t('platform.role.delete-default', '删除范围'),
     };
   }

@@ -235,4 +235,7 @@ p {
   margin: 0;
   line-height: 1.65;
 }
+p[role='alert'] {
+  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
+}
 </style>

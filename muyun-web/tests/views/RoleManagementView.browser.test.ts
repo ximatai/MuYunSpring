@@ -10,7 +10,9 @@ import {
 } from '@muyun/web-core';
 import PermissionQueryView from '@/views/PermissionQueryView.vue';
 import RoleManagementView from '@/views/RoleManagementView.vue';
-import { roleHttp } from './roleFixtures';
+import { UiThemeProvider, uiThemeSkins } from '@muyun/vue-ui-antdv';
+import PermissionDiagnosis from '@/views/PermissionDiagnosis.vue';
+import { explanation, overview, roleHttp } from './roleFixtures';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
@@ -266,3 +268,37 @@ it('keeps a retry reachable when an already saved role fails to reload on a phon
     host.remove();
   }
 });
+
+it.each(uiThemeSkins)(
+  'uses the readable verdict color and keeps evidence in body text in $id',
+  ({ theme }) => {
+    const result = explanation({
+      userId: 'user1',
+      moduleAlias: 'sales.m0',
+      actionCode: 'view',
+      recordId: 'outside',
+    });
+    result.recordResult = 'OUTSIDE_SCOPE_OR_MISSING';
+    result.scopes.forEach((source) => {
+      source.matched = false;
+    });
+    const wrapper = mount(UiThemeProvider, {
+      attachTo: document.body,
+      props: { theme },
+      slots: { default: () => h(PermissionDiagnosis, { result, overview: overview() }) },
+    });
+    try {
+      const panel = wrapper.get('.diagnosis.denied');
+      const color = (value: string) => {
+        const sample = document.createElement('span');
+        sample.style.color = value;
+        return sample.style.color;
+      };
+      expect(getComputedStyle(panel.element).backgroundColor).toBe(color(theme.danger.soft));
+      expect(getComputedStyle(panel.get('strong').element).color).toBe(color(theme.danger.softText));
+      expect(getComputedStyle(panel.get('div').element).color).toBe(color(theme.support.text));
+    } finally {
+      wrapper.unmount();
+    }
+  },
+);

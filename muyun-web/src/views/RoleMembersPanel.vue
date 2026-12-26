@@ -437,7 +437,7 @@ footer span {
   color: var(--muyun-primary);
 }
 .removing {
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
 }
 footer {
   border-top: 1px solid var(--muyun-border);

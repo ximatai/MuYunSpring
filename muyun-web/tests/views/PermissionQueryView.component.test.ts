@@ -289,7 +289,7 @@ it('resets the previous record and diagnostic verdict when a search leads to a m
   const { wrapper, requests } = await setup();
   await wrapper
     .findAll('.entry')
-    .find((el) => el.text().includes('修改'))!
+    .find((el) => el.text().includes('编辑'))!
     .get('button')
     .trigger('click');
   await flushPromises();
@@ -494,7 +494,7 @@ it('disambiguates duplicate module titles for grouped actions, diagnosis and ass
     '客户跟进',
   ]);
   const link = wrapper.get('.entry button');
-  expect(link.attributes('aria-label')).toBe('诊断 · 销售管理 / 客户管理 · sales.m0 · 菜单');
+  expect(link.attributes('aria-label')).toBe('诊断 · 销售管理 / 客户管理 · sales.m0 · 菜单访问');
   await link.trigger('click');
   await flushPromises();
   expect(wrapper.get('.fields').getComponent(UiSelect).props('options')[0].label).toBe(

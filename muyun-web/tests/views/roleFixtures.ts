@@ -91,20 +91,34 @@ export function workspace(roleId = 'sales'): RolePermissionWorkspace {
   }));
   function actions(moduleAlias: string, i: number): RolePermissionAction[] {
     const definitions: RolePermissionAction[] = [
-      { moduleAlias, actionCode: 'menu', title: '菜单', shortcut: 'read' },
+      {
+        moduleAlias,
+        actionCode: 'menu',
+        title: '菜单访问',
+        titleKey: 'platform.action.menu',
+        shortcut: 'read',
+      },
       {
         moduleAlias,
         actionCode: 'view',
         title: '查看',
+        titleKey: 'platform.action.view',
         dataAuth: true,
         defaultScopeCategory: 'READ',
         shortcut: 'read',
       },
-      { moduleAlias, actionCode: 'create', title: '新增', shortcut: 'edit' },
+      {
+        moduleAlias,
+        actionCode: 'create',
+        title: '新建',
+        titleKey: 'platform.action.create',
+        shortcut: 'edit',
+      },
       {
         moduleAlias,
         actionCode: 'update',
-        title: '修改',
+        title: '编辑',
+        titleKey: 'platform.action.update',
         dataAuth: true,
         defaultScopeCategory: 'UPDATE',
         shortcut: 'edit',
@@ -113,6 +127,7 @@ export function workspace(roleId = 'sales'): RolePermissionWorkspace {
         moduleAlias,
         actionCode: 'delete',
         title: '删除',
+        titleKey: 'platform.action.delete',
         dataAuth: true,
         defaultScopeCategory: 'DELETE',
         sensitive: true,
@@ -121,6 +136,7 @@ export function workspace(roleId = 'sales'): RolePermissionWorkspace {
         moduleAlias,
         actionCode: 'export',
         title: '导出',
+        titleKey: 'platform.action.export',
         dataAuth: true,
         defaultScopeCategory: 'READ',
         sensitive: true,

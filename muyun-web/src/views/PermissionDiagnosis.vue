@@ -170,11 +170,15 @@ section {
   border-radius: 8px;
   padding: 14px 16px;
 }
-.diagnosis > strong,
 .hit {
   color: var(--muyun-primary);
 }
-.denied > strong,
+.diagnosis > strong {
+  color: var(--muyun-theme-soft-text, var(--muyun-primary));
+}
+.denied > strong {
+  color: var(--muyun-danger-soft-text, var(--muyun-text));
+}
 .unsupported > strong {
   color: inherit;
 }
@@ -184,7 +188,6 @@ section {
 }
 .denied {
   background: var(--muyun-danger-bg);
-  color: var(--muyun-danger-text);
 }
 h3 {
   font-size: 15px;

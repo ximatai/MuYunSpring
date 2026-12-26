@@ -491,7 +491,7 @@ small {
   margin-bottom: 22px;
 }
 [role='alert'] {
-  color: var(--muyun-danger-text);
+  color: var(--muyun-danger-soft-text, var(--muyun-danger-text));
 }
 .fields label {
   display: grid;
