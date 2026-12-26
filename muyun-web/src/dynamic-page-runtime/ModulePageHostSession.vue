@@ -7,6 +7,7 @@ import {
   ModuleHttpProvider,
   useAssistantSurfaceHost,
   useModuleContext,
+  createRecordViewContext,
   type AssistantInvocationToken,
 } from '@muyun/web-core';
 import {
@@ -59,9 +60,11 @@ const emit = defineEmits<{
   'record-only-close': [];
   'record-only-ready': [record: QueryListRecord];
 }>();
-const controlContext = useModuleContext<QueryListRecord>({
-  moduleAlias: props.descriptor.target.moduleAlias,
-});
+const controlHttp = useModuleHttpClientSource(props.descriptor.target.moduleAlias);
+const standalone = props.recordOnly?.surface === 'workspace' && !props.recordOnly.pageSelection;
+const controlContext = standalone
+  ? { moduleAlias: props.descriptor.target.moduleAlias }
+  : useModuleContext<QueryListRecord>({ moduleAlias: props.descriptor.target.moduleAlias });
 const blocked = ref(false);
 const interaction = ref({ dirty: false, busy: false });
 useWorkspaceViewUnsavedState(
@@ -83,7 +86,6 @@ function reloadConfigurationWhenIdle() {
   configurationChanged.value = false;
   startBusinessSession();
 }
-const controlHttp = useModuleHttpClientSource(props.descriptor.target.moduleAlias);
 const tenantController = useTenantScopeController(
   controlContext,
   controlHttp,
@@ -93,6 +95,17 @@ const tenantController = useTenantScopeController(
     ? props.descriptor.params.tenantScopeId
     : undefined,
 );
+// The tenant controller cancels the previous transport on identity or client replacement.
+const directRecord = computed(() => {
+  const owner = tenantController.context.value;
+  if (!standalone || !owner) return;
+  return createRecordViewContext<QueryListRecord>(
+    owner.http,
+    props.descriptor.target.moduleAlias,
+    () => props.recordOnly?.recordId,
+    language,
+  );
+});
 const tenantScope = tenantController.selected;
 const inheritedAssistantScope = inject(assistantBusinessScopeKey, undefined);
 const effectiveAssistantScope = computed(() =>
@@ -119,7 +132,7 @@ interface TenantScopeSettlement {
 const tenantScopeSettlements = new Set<TenantScopeSettlement>();
 const sessionHttp = computed(() =>
   props.recordOnly
-    ? controlHttp.value
+    ? (directRecord.value?.http ?? controlHttp.value)
     : (tenantController.session.value?.http ?? tenantController.context.value!.http),
 );
 const businessTenantPolicy = computed(() => {
@@ -383,6 +396,7 @@ defineExpose({
     :descriptor="descriptor"
     :require-configured-page="requireConfiguredPage"
     :record-only="recordOnly"
+    :direct-record="directRecord"
     :tenant-scope="tenantScope"
     :tenant-controller="businessTenantPolicy"
     :http="recordOnly ? undefined : sessionHttp"

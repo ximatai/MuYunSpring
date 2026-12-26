@@ -25,6 +25,7 @@ import type {
   WorkbenchAccountMenuOptions,
   WorkbenchAccountCommandGuard,
 } from '../platform-workbench/workbenchAccountMenu';
+import { createWorkbenchRecordNavigation } from '../platform-workbench/recordNavigation';
 import {
   provideWorkbenchNavigation,
   routeUrlWithOpenOptions,
@@ -85,6 +86,8 @@ const props = withDefaults(
     loadMenus?: () => Promise<MenuTreeNode[]>;
     /** The consumer router's current full path, including search and hash. */
     location: string;
+    /** Browser history base for shareable links. Internal locations remain base-relative. */
+    workbenchBase?: string;
     resolveOptions?: PageDescriptorResolveOptions;
     /** Employee name from the host-owned current-user profile. */
     currentUserEmployeeName?: string;
@@ -107,6 +110,7 @@ const props = withDefaults(
     skinId: undefined,
     workbenchTheme: undefined,
     currentUserEmployeeName: undefined,
+    workbenchBase: '/',
     resolveOptions: () => ({}),
     loadMenus: undefined,
     loading: false,
@@ -175,6 +179,11 @@ let lockedTabPreferenceWrite = Promise.resolve();
 let isMounted = false;
 
 provideWorkbenchNavigation({
+  records: createWorkbenchRecordNavigation(
+    () => props.startup.menus,
+    () => props.resolveOptions,
+    () => props.workbenchBase,
+  ),
   refreshMenus: props.loadMenus
     ? async () => {
         const session = props.startup.session;

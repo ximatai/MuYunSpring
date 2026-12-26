@@ -556,6 +556,9 @@ export default defineComponent({
             editorMode === 'create' || selectedRecord?.id == null ? undefined : String(selectedRecord.id)
           "
           :actions="flatManagementDetailActions"
+          :record-link="
+            flatManagementRecycleBin.active.value || listMode === 'recycleBin' ? undefined : recordLink
+          "
           @action="handleFlatManagementAction"
         />
       </template>
@@ -854,6 +857,7 @@ export default defineComponent({
         </template>
         <template v-if="businessVisible" #actions>
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"
@@ -1209,6 +1213,7 @@ export default defineComponent({
             @changed="refreshList"
           />
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"
@@ -1519,6 +1524,7 @@ export default defineComponent({
           #operation
         >
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"

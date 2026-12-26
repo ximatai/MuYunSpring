@@ -9,6 +9,7 @@ export interface OpenRouteOptions {
 }
 
 export interface WorkbenchNavigation {
+  records?: ReturnType<typeof import('./recordNavigation').createWorkbenchRecordNavigation>;
   /** Reloads visible menus without resetting open pages or their edits. */
   refreshMenus?(): Promise<MenuTreeNode[]>;
   canOpenMenu?(menu: MenuRecord): boolean;

@@ -34,6 +34,8 @@ const props = withDefaults(
     managedActions?: boolean;
     /** A workspace is a secondary navigation action, not a business operation. */
     workspaceAvailable?: boolean;
+    /** The host can restore this record with just its module alias and ID. */
+    recordLink?: string;
     /** Tree cards may add a child from the selected parent. */
     createChildAvailable?: boolean;
     createChildDisabled?: boolean;
@@ -55,6 +57,7 @@ const props = withDefaults(
     showStandardViewActions: true,
     managedActions: false,
     workspaceAvailable: false,
+    recordLink: undefined,
     createChildAvailable: false,
     createChildDisabled: false,
   },
@@ -73,6 +76,17 @@ const emit = defineEmits<{
 
 const formActive = computed(() => props.mode === 'create' || props.mode === 'edit');
 const recordId = computed(() => (props.record?.id == null ? undefined : String(props.record.id)));
+const visibleRecordLink = computed(() =>
+  props.mode === 'view' &&
+  props.showStandardViewActions &&
+  recordId.value &&
+  !props.recycleBinActive &&
+  !props.detailLoading &&
+  !props.detailLoadFailed &&
+  !props.saveNeedsCheck
+    ? props.recordLink
+    : undefined,
+);
 const saveAvailable = computed(() => {
   if (
     !formActive.value ||
@@ -228,7 +242,8 @@ function handleAction(action: RecordActionItem) {
 
 <template>
   <RecordActionBar
-    v-if="headerActions.length"
+    v-if="headerActions.length || visibleRecordLink"
+    :record-link="visibleRecordLink"
     :context="context"
     :record-id="recordId"
     :actions="headerActions"

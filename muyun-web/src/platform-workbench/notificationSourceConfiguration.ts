@@ -2,13 +2,7 @@ import { computed, inject, provide, ref, shallowRef, watch, type InjectionKey } 
 import type { MenuRecord, MenuTreeNode, SessionContext, WebActionResultEnvelope } from '@muyun/web-contracts';
 import { actionResultData, normalizeError, platformErrorCodes, type HttpClient } from '@muyun/web-core';
 import type { UiIconName } from '@muyun/vue-ui-antdv';
-import {
-  getMenuNavigationTarget,
-  pageDescriptorToUrl,
-  resolvePageDescriptor,
-  tryPageDescriptorFromUrl,
-  type PageDescriptorResolveOptions,
-} from './menuNavigation';
+import { getMenuNavigationTarget, type PageDescriptorResolveOptions } from './menuNavigation';
 import type {
   NotificationSection,
   NotificationSectionCount,
@@ -16,6 +10,7 @@ import type {
   NotificationSectionRequest,
   NotificationRecordTarget,
 } from './notificationSections';
+import { moduleRecordDescriptor } from './recordNavigation';
 import { useWorkbenchNavigation } from './workbenchNavigation';
 import { createWorkspaceViewDescriptor, resolveWorkspaceRecordTab } from './workspaceViews';
 
@@ -216,25 +211,7 @@ function createNotificationConfigurationScope(options: {
       const entry = resolveWorkspaceRecordTab(target.moduleAlias, target.workspaceView, target.recordId);
       return entry && createWorkspaceViewDescriptor(entry.view, entry.input);
     }
-    const resolveOptions = options.resolveOptions?.();
-    const descriptor = resolvePageDescriptor(
-      {
-        menuType: 'module',
-        openMode: 'tab',
-        moduleAlias: target.moduleAlias,
-        pageMode: 'DETAIL',
-        query: { recordId: target.recordId },
-      },
-      resolveOptions,
-    );
-    if (descriptor.pageType !== 'dynamic-module') return undefined;
-    const restored = tryPageDescriptorFromUrl(
-      pageDescriptorToUrl(descriptor, resolveOptions),
-      resolveOptions,
-    );
-    if (restored?.pageType !== 'dynamic-module' || restored.target.moduleAlias !== target.moduleAlias)
-      return undefined;
-    return { ...descriptor, tabPolicy: { ...descriptor.tabPolicy, identity: 'by-params' as const } };
+    return moduleRecordDescriptor(target.moduleAlias, target.recordId, options.resolveOptions?.());
   }
   if (options.connected) {
     watch(options.connected, (connected) => {

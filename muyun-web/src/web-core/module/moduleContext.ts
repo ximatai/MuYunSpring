@@ -1,5 +1,5 @@
 import { computed, defineComponent, inject, provide, toRaw, type InjectionKey, type PropType } from 'vue';
-import type { HttpClient } from '../http';
+import { withHttpHeaders, type HttpClient } from '../http';
 import { createModuleAbilities, type ModuleAbilities } from './abilities';
 import {
   createModuleRuntimeContextState,
@@ -94,6 +94,37 @@ export function createModuleContext<TRecord>(options: ModuleContextOptions): Mod
     options.navigatorReference,
     options.language ?? defaultModuleContextConfig?.language,
   );
+}
+
+// A standalone detail identifies its own record. Authorization and persisted scope
+// resolution stay with the target's VIEW endpoint, independent of any source menu.
+export function createRecordViewContext<TRecord>(
+  http: HttpClient,
+  moduleAlias: string,
+  recordId: () => string | undefined,
+  language: LanguageContext,
+) {
+  return createModuleContext<TRecord>({
+    moduleAlias,
+    language,
+    runtimeAccess: 'VIEW',
+    http: withHttpHeaders(
+      http,
+      () => {
+        const id = recordId();
+        const identity = id
+          ? JSON.stringify({ moduleAlias, recordId: id }).replace(
+              /[^\x20-\x7e]/g,
+              (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+            )
+          : undefined;
+        return { 'X-MuYun-Record-Context': identity };
+      },
+      (request) =>
+        request.path.startsWith('/' + encodeURIComponent(moduleAlias) + '/') &&
+        !Object.keys(request.headers ?? {}).some((key) => key.toLowerCase() === 'x-muyun-record-context'),
+    ),
+  });
 }
 
 export function createModuleTreeContext<TRecord>(options: ModuleContextOptions): ModuleTreeContext<TRecord> {

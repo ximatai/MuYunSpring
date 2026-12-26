@@ -147,9 +147,7 @@ it('shows permission sources and a record check at desktop and phone widths', as
     const view = app.findAll('.entry').find((row) => row.text().includes('查看'))!;
     await userEvent.click(view.get('button').element);
     await expect.element(page.getByText('功能权限通过')).toBeVisible();
-    await page
-      .getByPlaceholder('输入记录 ID 或粘贴详情链接')
-      .fill('/sales/m0?mode=detail&recordId=HT-2026-1020');
+    await page.getByPlaceholder('粘贴记录详情链接').fill('/sales/m0?mode=detail&recordId=HT-2026-1020');
     await userEvent.click(app.get('.fields button').element);
     await expect.element(page.getByText('命中记录', { exact: true })).toBeVisible();
     await page.viewport(390, 790);

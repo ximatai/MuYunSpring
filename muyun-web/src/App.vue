@@ -134,6 +134,7 @@ import {
   restoreWorkbenchSessionTabs,
   saveWorkbenchSessionTabs,
 } from './app/workbenchSessionTabs';
+import { createWorkbenchRecordNavigation } from './platform-workbench/recordNavigation';
 import {
   provideWorkbenchNavigation,
   routeUrlWithOpenOptions,
@@ -472,6 +473,11 @@ useWorkbenchMenuRefresh({
   refresh: refreshWorkbenchMenus,
 });
 provideWorkbenchNavigation({
+  records: createWorkbenchRecordNavigation(
+    () => startup.value?.menus ?? [],
+    () => platformAdminRouteResolveOptions,
+    () => import.meta.env.BASE_URL,
+  ),
   refreshMenus: refreshWorkbenchMenus,
   canOpenMenu: (menu) => {
     const target = getMenuNavigationTarget(menu);

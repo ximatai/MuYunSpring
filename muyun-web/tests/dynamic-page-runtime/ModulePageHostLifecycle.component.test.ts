@@ -1,8 +1,11 @@
 import { appDataChangeDispatcher } from '@/platform-admin-runtime/realtime';
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
-import { computed, defineComponent, h, onMounted, provide, ref } from 'vue';
+import { computed, defineComponent, h, markRaw, onMounted, provide, ref } from 'vue';
 import { assistantBusinessScopeKey } from '@/dynamic-page-runtime/assistantBusinessScope';
+import { createRouter, createMemoryHistory } from 'vue-router';
+import StaticRoutePageHost from '@/app/StaticRoutePageHost.vue';
+import DynamicModuleRouteView from '@/views/DynamicModuleRouteView.vue';
 import ModulePageHost from '@/dynamic-page-runtime/ModulePageHost.vue';
 import WorkbenchOutlet from '@/platform-workbench/WorkbenchOutlet.vue';
 import { hasWorkspaceViewDiscardProtection } from '@/platform-workbench/workspaceViewDiscardGuard';
@@ -10,6 +13,7 @@ import { tabKeyOf } from '@/platform-workbench/menuNavigation';
 import ModuleBusinessPreview from '@/views/ModuleBusinessPreview.vue';
 import {
   configureModuleContext,
+  ModuleHttpProvider,
   createLanguageContext,
   provideLanguageContext,
   displayModuleRuntime,
@@ -1341,3 +1345,79 @@ it.each([false, true])(
     }
   },
 );
+
+it('loads a directly linked detail using VIEW and the target record context without requesting menu access', async () => {
+  const requests: HttpRequestOptions[] = [];
+  configureModuleContext({
+    http: {
+      async request(options) {
+        requests.push(options);
+        if (options.path.startsWith('/crm.customer/view/')) return { id: '中文-A', title: '客户' } as never;
+        return runtime('crm.customer') as never;
+      },
+    },
+  });
+  const page = descriptor('crm.customer', { pageMode: 'DETAIL', params: { recordId: '中文-A' } });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/crm/customer', component: DynamicModuleRouteView, meta: { moduleAlias: 'crm.customer' } },
+    ],
+  });
+  await router.push('/crm/customer?mode=detail&recordId=中文-A');
+  const wrapper = mount(StaticRoutePageHost, {
+    props: {
+      route: router.currentRoute.value,
+      component: markRaw(DynamicModuleRouteView),
+      pageDescriptor: page,
+    },
+    global: { plugins: [router], stubs: hostStubs },
+  });
+  try {
+    await flushPromises();
+    const view = requests.find((r) => r.path.startsWith('/crm.customer/view/'));
+    const header = view?.headers?.['X-MuYun-Record-Context'];
+    expect(header).toMatch(/^[\x20-\x7e]+$/);
+    expect(JSON.parse(header!)).toEqual({ moduleAlias: 'crm.customer', recordId: '中文-A' });
+    expect(view?.headers?.['X-MuYun-Menu-Id']).toBeUndefined();
+    expect(requests.some((r) => r.path === '/platform.module/crm.customer/view-context')).toBe(true);
+    expect(requests.some((r) => r.path === '/platform.module/crm.customer/context')).toBe(false);
+    expect(requests.some((r) => r.path === '/crm.customer/query')).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('replaces a linked detail’s VIEW transport and record when the same tab changes identity', async () => {
+  const requests: string[] = [];
+  function client(name: string): HttpClient {
+    return {
+      async request({ path }) {
+        requests.push(name + path);
+        if (path.startsWith('/crm.customer/view/')) return { id: '1', title: name } as never;
+        return runtime('crm.customer') as never;
+      },
+    };
+  }
+  const target = descriptor('crm.customer', { pageMode: 'DETAIL', params: { recordId: '1' } });
+  const wrapper = mount(ModuleHttpProvider, {
+    props: { http: client('A') },
+    slots: { default: () => h(WorkbenchOutlet, { descriptor: target }) },
+    global: { stubs: hostStubs },
+  });
+  try {
+    await flushPromises();
+    expect(requests).toContain('A/crm.customer/view/1');
+    requests.length = 0;
+    await wrapper.setProps({ http: client('B') });
+    await flushPromises();
+    expect(requests).toContain('B/platform.module/crm.customer/view-context');
+    expect(requests).toContain('B/crm.customer/view/1');
+    expect(requests.some((item) => item.startsWith('A'))).toBe(false);
+    expect(
+      wrapper.findComponent({ name: 'ModulePageHostRuntime' }).props('session').selectedRecord.title,
+    ).toBe('B');
+  } finally {
+    wrapper.unmount();
+  }
+});

@@ -1,11 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h, KeepAlive, ref } from 'vue';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { provideModuleContextConfig, provideLanguageContext, createLanguageContext } from '@muyun/web-core';
-import { UiInput, UiSelect } from '@muyun/vue-ui-antdv';
+import { UiInput, UiRadioGroup, UiSelect } from '@muyun/vue-ui-antdv';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
 import PermissionQueryView from '@/views/PermissionQueryView.vue';
 import RoleTenantPicker from '@/views/RoleTenantPicker.vue';
+import {
+  createWorkbenchRecordNavigation,
+  provideWorkbenchNavigation,
+  type WorkbenchNavigation,
+} from '@/platform-workbench';
+import { ReferencePicker } from '@/platform-components';
 import { roleHttp, overview, explanation } from './roleFixtures';
 
 const cleanup: (() => void)[] = [];
@@ -17,6 +23,7 @@ async function setup(
   system = false,
   initial: { userId?: string; tenantId?: string } = { userId: 'user1', tenantId: 'tenant1' },
   handle?: Parameters<typeof roleHttp>[0],
+  records?: WorkbenchNavigation['records'],
 ) {
   const { http, requests } = roleHttp(handle);
   const props = ref(initial);
@@ -28,6 +35,7 @@ async function setup(
     defineComponent({
       setup() {
         provideModuleContextConfig({ http });
+        if (records) provideWorkbenchNavigation({ records } as WorkbenchNavigation);
         provideLanguageContext(language);
         provideCurrentUserContext(principal, session);
         return () => h(KeepAlive, () => (visible.value ? h(PermissionQueryView, props.value) : null));
@@ -56,6 +64,8 @@ it('opens a person in the active tenant and inspects an action without executing
   expect(wrapper.text()).toContain('未指定记录');
   expect(wrapper.text()).toContain('本部门 · 默认');
   expect(wrapper.get('.evidence').text()).toContain('华东分公司 / 销售部 / 客户经理');
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+  await flushPromises();
   wrapper.getComponent(UiInput).vm.$emit('update:value', ' record-5 ');
   await flushPromises();
   expect(wrapper.text()).not.toContain('通过角色获得此动作');
@@ -141,6 +151,8 @@ it('ignores late account and record responses, and shows a denial without leakin
   await flushPromises();
   await wrapper.get('.entry button').trigger('click');
   await flushPromises();
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+  await flushPromises();
   wrapper.getComponent(UiInput).vm.$emit('update:value', 'new');
   await flushPromises();
   await wrapper.get('.fields button').trigger('click');
@@ -149,7 +161,7 @@ it('ignores late account and record responses, and shows a denial without leakin
     explanation({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view', recordId: 'old' }),
   );
   await flushPromises();
-  expect(wrapper.text()).toContain('没有可用的动作授权');
+  expect(wrapper.text()).toContain('未获得「查看」权限');
   expect(wrapper.text()).toContain('未检查记录');
   expect(wrapper.find('.evidence').exists()).toBe(false);
 });
@@ -282,7 +294,7 @@ it('offers a direct check for an ungranted action on a known module without trea
     actionCode: 'export',
     userId: 'user1',
   });
-  expect(wrapper.get('.diagnosis.denied strong').text()).toBe('功能权限未通过');
+  expect(wrapper.get('.diagnosis.denied strong').text()).toBe('未获得「导出」权限');
   expect(wrapper.get('.diagnosis.denied').text()).toContain('查看和导出分别授权');
 });
 it('resets the previous record and diagnostic verdict when a search leads to a manual check', async () => {
@@ -292,6 +304,8 @@ it('resets the previous record and diagnostic verdict when a search leads to a m
     .find((el) => el.text().includes('编辑'))!
     .get('button')
     .trigger('click');
+  await flushPromises();
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
   await flushPromises();
   wrapper.getComponent(UiInput).vm.$emit('update:value', 'contract-1');
   await flushPromises();
@@ -315,6 +329,7 @@ it.each([
   [false, true, '导出范围已匹配，查看范围未匹配。'],
   [false, false, undefined],
   [true, undefined, undefined],
+  [true, 'invalid', '查看范围已匹配，导出没有可用的数据范围。'],
 ] as const)(
   'prioritizes the record verdict when view matches %s and export matches %s',
   async (view, exported, hint) => {
@@ -330,20 +345,27 @@ it.each([
           scopes: [
             { actionCode: 'view', contributes: true, matched: false },
             { actionCode: 'view', contributes: true, matched: view },
-            { actionCode: 'export', contributes: true, matched: exported },
-            { actionCode: 'export', contributes: false, matched: true },
+            ...(exported === 'invalid'
+              ? [{ actionCode: 'export', contributes: false, matched: false, issue: 'NO_SCOPE' }]
+              : [
+                  { actionCode: 'export', contributes: true, matched: exported },
+                  { actionCode: 'export', contributes: false, matched: true },
+                ]),
           ],
         };
     });
     await wrapper.get('.entry button').trigger('click');
     await flushPromises();
     expect(wrapper.get('.diagnosis strong').text()).toBe('功能权限通过');
+    wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+    await flushPromises();
     wrapper.getComponent(UiInput).vm.$emit('update:value', 'contract-2');
     await flushPromises();
     await wrapper.get('.fields button').trigger('click');
     await flushPromises();
     const verdict = wrapper.get('.diagnosis.denied');
-    expect(verdict.get('strong').text()).toBe('这条记录不在可访问范围内，或记录不存在。');
+    expect(verdict.get('strong').text()).toBe(hint ?? '这条记录不在可访问范围内，或记录不存在。');
+    if (hint) expect(verdict.text()).not.toContain('记录不存在');
     expect(verdict.text()).not.toContain('功能权限通过');
     if (hint) expect(verdict.text()).toContain(hint);
     else expect(verdict.text()).not.toContain('范围已匹配');
@@ -442,6 +464,7 @@ it('reads a workbench record link locally, clears a previous action on module ch
   };
   const before = requests.length;
   for (const invalid of [
+    '同部门合同',
     'https://other.invalid/sales/m0?mode=detail&recordId=a',
     '/sales/m0?mode=detail&recordId=x&tenantId=other',
     '/sales/m0?mode=LIST&recordId=123',
@@ -455,7 +478,7 @@ it('reads a workbench record link locally, clears a previous action on module ch
     expect(requests).toHaveLength(before);
   }
   await update(window.location.origin + '/sales/m0?mode=detail&recordId=A%2B1');
-  expect(input.props('value')).toBe('A+1');
+  expect(input.props('value')).toContain('recordId=A%2B1');
   expect(requests).toHaveLength(before);
   await input.get('input').trigger('keydown', { key: 'Enter' });
   await flushPromises();
@@ -471,7 +494,7 @@ it('reads a workbench record link locally, clears a previous action on module ch
   const [selectedModule, selectedAction] = fields.findAllComponents(UiSelect);
   expect(selectedModule!.props('value')).toBe('sales.m1');
   expect(selectedAction!.props('value')).toBeUndefined();
-  expect(input.props('value')).toBe('A');
+  expect(input.props('value')).toContain('recordId=A');
   expect(fields.get('button').attributes('disabled')).toBeDefined();
   expect(wrapper.text()).not.toContain('命中记录');
   expect(requests).toHaveLength(before + 1);
@@ -501,3 +524,125 @@ it('disambiguates duplicate module titles for grouped actions, diagnosis and ass
     '销售管理 / 客户管理 · sales.m0',
   );
 });
+
+it('requires an explicit ID mode for opaque IDs, and never sends a record name as an ID in link mode', async () => {
+  const { wrapper, requests } = await setup();
+  await wrapper.get('.entry button').trigger('click');
+  await flushPromises();
+  const input = wrapper.getComponent(UiInput);
+  const before = requests.length;
+  input.vm.$emit('update:value', '合同中文主键');
+  await flushPromises();
+  await input.get('input').trigger('keydown', { key: 'Enter' });
+  expect(requests).toHaveLength(before);
+  expect(wrapper.getComponent(UiRadioGroup).props('options')).toHaveLength(2);
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+  await flushPromises();
+  expect(input.props('value')).toBe('');
+  input.vm.$emit('update:value', '合同中文主键');
+  await flushPromises();
+  await input.get('input').trigger('keydown', { key: 'Enter' });
+  expect(requests.at(-1)?.body).toMatchObject({ recordId: '合同中文主键' });
+});
+
+it.each([true, false])(
+  'only searches the operator’s visible standard module list on demand (authorized %s)',
+  async (allowed) => {
+    const records = createWorkbenchRecordNavigation(
+      () => [
+        {
+          record: {
+            id: 'list',
+            schemeId: 'default',
+            title: '客户管理',
+            moduleAlias: 'sales.m0',
+            entryType: 'module',
+            openMode: 'tab',
+          },
+          children: [],
+        },
+      ],
+      () => ({}),
+    );
+    const { wrapper, requests, session } = await setup(
+      true,
+      { userId: 'user1', tenantId: 'tenant1' },
+      (req) => {
+        if (req.path === '/platform.menu/list/entry')
+          return {
+            entry: {
+              menuId: 'list',
+              moduleAlias: 'sales.m0',
+              pageMode: 'LIST',
+              defaultUiConfigId: 'published-list',
+            },
+          };
+        if (req.path === '/sales.m0/query/schema')
+          return { quickSearch: { enabled: true, fields: ['title'] }, externalCriteria: [] };
+        if (req.path.startsWith('/platform.module/sales.m0/'))
+          return {
+            moduleAlias: 'sales.m0',
+            abilities: ['crud'],
+            actions: ['query', 'view'].map((actionCode) => ({ actionCode, authorized: allowed })),
+          };
+        if (req.path === '/sales.m0/query')
+          return { records: [{ id: 'contract', title: '同部门合同', enabled: false }], total: 1 };
+      },
+      records,
+    );
+    await wrapper.get('.entry button').trigger('click');
+    await flushPromises();
+    expect(requests.some((r) => r.path.includes('/sales.m0'))).toBe(false);
+    const radio = wrapper.getComponent(UiRadioGroup);
+    expect(radio.props('options')).toHaveLength(3);
+    radio.vm.$emit('update:value', 'lookup');
+    await flushPromises();
+    expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+    if (allowed) {
+      const picker = wrapper.get('.record-field').getComponent(ReferencePicker);
+      const dropdown = picker.getComponent(UiSelect);
+      dropdown.vm.$emit('search', '同部门');
+      await vi.waitFor(() =>
+        expect(
+          requests.some(
+            (r) =>
+              r.path === '/sales.m0/query' && (r.body as { quickSearch?: string }).quickSearch === '同部门',
+          ),
+        ).toBe(true),
+      );
+      await flushPromises();
+      const listRequest = requests.filter((r) => r.path === '/sales.m0/query').at(-1);
+      expect(listRequest?.body).toMatchObject({
+        quickSearch: '同部门',
+        quickSearchFields: ['title'],
+        uiConfigId: 'published-list',
+      });
+      expect(listRequest?.headers?.['X-MuYun-Menu-Id']).toBe('list');
+      expect(dropdown.props('options')).toEqual([
+        expect.objectContaining({ value: 'contract', label: '同部门合同', disabled: false }),
+      ]);
+      expect(listRequest?.headers?.['X-MuYun-Tenant-Id']).toBe('tenant1');
+      dropdown.vm.$emit('update:value', 'contract');
+      await flushPromises();
+      await wrapper.get('.fields > button').trigger('click');
+      await flushPromises();
+      expect(requests.at(-1)?.body).toMatchObject({ userId: 'user1', recordId: 'contract' });
+      await wrapper.get('nav button').trigger('click');
+      await flushPromises();
+      await wrapper.findAll('nav button')[1]!.trigger('click');
+      await flushPromises();
+      expect(wrapper.get('.record-field').findComponent(ReferencePicker).exists()).toBe(false);
+      expect(wrapper.get('.record-field').getComponent(UiInput).props('value')).toBe('');
+      expect(wrapper.find('.diagnosis [aria-live]').exists()).toBe(false);
+      wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'lookup');
+      await flushPromises();
+      session.value = Symbol();
+      await flushPromises();
+      expect(wrapper.find('.record-field').exists()).toBe(false);
+    } else {
+      expect(wrapper.get('.record-field').findComponent(ReferencePicker).exists()).toBe(false);
+      expect(wrapper.text()).toContain('无法搜索此列表');
+      expect(requests.some((r) => r.path === '/sales.m0/query')).toBe(false);
+    }
+  },
+);

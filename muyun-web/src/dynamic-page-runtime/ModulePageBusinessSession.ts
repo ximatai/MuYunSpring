@@ -13,6 +13,7 @@ export default defineComponent({
     generation: { type: Number, required: true },
     descriptor: { type: Object as PropType<ModulePageSessionProps['descriptor']>, required: true },
     requireConfiguredPage: Boolean,
+    directRecord: { type: Object as PropType<ModulePageSessionProps['directRecord']>, default: undefined },
     recordOnly: Object as PropType<ModulePageSessionProps['recordOnly']>,
     tenantScope: Object as PropType<ModulePageSessionProps['tenantScope']>,
     tenantController: {

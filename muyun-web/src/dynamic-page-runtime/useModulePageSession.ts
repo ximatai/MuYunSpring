@@ -1,6 +1,6 @@
 import { formCreateDefaults } from './formCreateDefaults';
 import { isRecordSaveRejection } from './recordSaveFeedback';
-import { recordPresentationLabel } from '@muyun/web-core';
+import { moduleRecordTitle, recordPresentationLabel } from '@muyun/web-core';
 import { usePageDataChangeHandler } from '../platform-admin-runtime/pageRealtime';
 import { displayModuleRuntime, useLanguageContext, presentationLabel } from '@muyun/web-core';
 import { createRelationDraftRegistry } from './relationDraftController';
@@ -204,6 +204,7 @@ export interface ModulePageSessionProps {
   requireConfiguredPage?: boolean;
   /** Renders one target record through the standard detail lifecycle without a menu/list session. */
   recordOnly?: ModuleRecordOnlyOptions;
+  directRecord?: ModuleContext<QueryListRecord>;
   /** Frozen selection for one disposable business session. */
   tenantScope?: QueryListRecord;
   http?: HttpClient;
@@ -232,9 +233,11 @@ export function useModulePageSession(
     disposed = true;
   });
   const currentUser = useCurrentUserContext();
-  const baseContext = useModuleContext<QueryListRecord>({
-    moduleAlias: props.descriptor.target.moduleAlias,
-  });
+  const baseContext =
+    props.directRecord ??
+    useModuleContext<QueryListRecord>({
+      moduleAlias: props.descriptor.target.moduleAlias,
+    });
   const moduleRequestPrefix = `/${props.descriptor.target.moduleAlias}`;
   /** The outer Host freezes this value together with the business client. */
   const tenantScopeId = computed(() => (props.tenantScope?.id == null ? '' : String(props.tenantScope.id)));
@@ -2009,6 +2012,21 @@ export function useModulePageSession(
     if (!type) return undefined;
     return pageEnhancement.value?.workspaceViews?.find((view) => view.type === type);
   });
+  // A resource row or a scoped page selection cannot be restored from the host alias and ID alone.
+  const recordLink = computed(() =>
+    selectedRecord.value?.id != null &&
+    editorMode.value === 'view' &&
+    !detailLoading.value &&
+    !detailLoadFailed.value &&
+    !recycleBinDetailActive.value &&
+    !treeResource.value &&
+    !pageSelectionHeader.value &&
+    !(tenantScopeRequired.value && currentUser?.value?.system) &&
+    !props.descriptor.entryParamsJson &&
+    !pageBootstrap.value?.entry.entryParamsJson
+      ? modulePageNavigation?.recordLink?.(context.moduleAlias, String(selectedRecord.value.id))
+      : undefined,
+  );
   const detailWorkspaceAvailable = computed(() =>
     Boolean(
       modulePageNavigation &&
@@ -5611,15 +5629,7 @@ export function useModulePageSession(
   }
 
   function recordTitle(record: QueryListRecord | undefined) {
-    const labelField = context.runtime.snapshot()?.uiDescriptor?.recordLabelField;
-    const titleValue =
-      record &&
-      ((labelField ? recordPresentationLabel(record, labelField, language) : undefined) ??
-        recordPresentationLabel(record, 'title', language) ??
-        recordPresentationLabel(record, 'name', language) ??
-        record.code ??
-        record.id);
-    return titleValue == null ? undefined : String(titleValue);
+    return moduleRecordTitle(record, context.runtime.snapshot()?.uiDescriptor?.recordLabelField, language);
   }
 
   return {
@@ -5699,6 +5709,7 @@ export function useModulePageSession(
     openFlatManagementRecord,
     resetFlatManagementSelection,
     navigatorScopeUnavailableDescription,
+    recordLink,
     detailWorkspaceAvailable,
     openDetailWorkspaceView,
     flatManagementDetailActions,

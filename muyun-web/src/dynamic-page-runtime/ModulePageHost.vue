@@ -31,6 +31,7 @@ const controlSessionKey = computed(() =>
     recordOnly: props.recordOnly
       ? {
           recordId: props.recordOnly.recordId,
+          surface: props.recordOnly.surface,
           pageSelection: props.recordOnly.pageSelection,
         }
       : undefined,

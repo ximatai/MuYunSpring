@@ -109,6 +109,7 @@ export {
   readonlyReferenceNameProjection,
   readonlyReferenceSummaryOf,
 } from './readonlyReferenceDisplay';
+export { createListRecordPickerProvider } from './listRecordPickerProvider';
 export { createQueryReferencePickerProvider } from './queryReferencePickerProvider';
 export {
   createSourceReferencePickerProvider,

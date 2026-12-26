@@ -6,6 +6,7 @@ import { ModuleContextProvider, useLanguageContext } from '@muyun/web-core';
 import { providePageLayout } from '@muyun/platform-components';
 import type { BusinessRoutePageDescriptor, PageDescriptor, PageLayoutMode } from '@muyun/web-contracts';
 import {
+  moduleDetailRecordId,
   createWorkspaceViewDescriptor,
   resolveWorkspaceView,
   syncModulePageWorkspaceViewContributions,
@@ -24,7 +25,12 @@ const props = defineProps<{
   refreshRevision?: number;
 }>();
 
-const moduleAlias = computed(() => String(props.route.meta.moduleAlias ?? ''));
+const moduleAlias = computed(() => {
+  // Direct details own a record-scoped VIEW session, including on routes also registered to a menu.
+  if (props.pageDescriptor?.pageType === 'dynamic-module' && moduleDetailRecordId(props.pageDescriptor))
+    return '';
+  return String(props.route.meta.moduleAlias ?? '');
+});
 // Keep an undeclared route layout absent until the workspace view is resolved.
 // Otherwise a synthesized `flow` descriptor would mask that view's declaration.
 const routeLayout = computed<PageLayoutMode | undefined>(() => {

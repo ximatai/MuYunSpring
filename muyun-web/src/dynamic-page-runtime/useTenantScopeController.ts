@@ -6,7 +6,8 @@ import { useCurrentUserContext } from '../platform-admin-runtime/currentUserCont
 
 /** Page-lifetime control state; business sessions only receive an immutable selection. */
 export function useTenantScopeController(
-  initialContext: ModuleContext<QueryListRecord>,
+  initialContext: Pick<ModuleContext<QueryListRecord>, 'moduleAlias'> &
+    Partial<Pick<ModuleContext<QueryListRecord>, 'runtime'>>,
   http: MaybeRefOrGetter<HttpClient>,
   recordOnly: boolean,
   blocked: Ref<boolean>,
@@ -24,7 +25,7 @@ export function useTenantScopeController(
       initialTenantId,
     },
     () =>
-      !recordOnly && (businessRequired.value ?? initialContext.runtime.snapshot()?.tenantRequired) === true,
+      !recordOnly && (businessRequired.value ?? initialContext.runtime?.snapshot()?.tenantRequired) === true,
     // Standalone standard hosts may supply authenticated HTTP without an identity provider.
     !currentUser,
   );
