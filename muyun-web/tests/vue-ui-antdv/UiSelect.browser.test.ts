@@ -70,3 +70,28 @@ it('keeps custom selected labels interactive without opening the popup or losing
     wrapper.unmount();
   }
 });
+
+it('wraps actions in a narrow selected tag without collapsing the name or losing its remove control', async () => {
+  const wrapper = mount(UiSelect, {
+    props: { mode: 'multiple', value: ['reader'], options: [{ value: 'reader', label: '合同查阅员' }] },
+    slots: {
+      selectedLabel: ({ label }) => [
+        h('button', { style: 'width:78px;min-width:0;overflow-wrap:anywhere' }, String(label)),
+        h('button', { style: 'width:174px;white-space:nowrap' }, '长期有效 · 设置期限和事由'),
+      ],
+    },
+    attachTo: document.body,
+  });
+  try {
+    const tag = wrapper.get('.ui-select-tag').element as HTMLElement;
+    tag.style.width = '225px';
+    const [role, action] = tag.querySelectorAll('button');
+    const remove = tag.querySelector('.ant-tag-close-icon')!;
+    expect(role!.getBoundingClientRect().width).toBeGreaterThanOrEqual(77);
+    expect(action!.getBoundingClientRect().top).toBeGreaterThanOrEqual(role!.getBoundingClientRect().bottom);
+    expect(remove.getBoundingClientRect().right).toBeLessThanOrEqual(tag.getBoundingClientRect().right + 1);
+    expect(tag.scrollWidth).toBeLessThanOrEqual(tag.clientWidth + 1);
+  } finally {
+    wrapper.unmount();
+  }
+});

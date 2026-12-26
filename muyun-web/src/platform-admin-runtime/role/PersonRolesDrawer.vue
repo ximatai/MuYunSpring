@@ -21,7 +21,7 @@ import { useRoleGrantDraft } from '../../views/useRoleGrantDraft';
 import RoleSourceLink from '../../views/RoleSourceLink.vue';
 import { usePermissionInspection } from '../../views/permissionQueryWorkspaceView';
 import { createRoleGrantClient } from '../../views/roleGrantClient';
-import { changesForPerson, direct, membershipLabels } from '../../views/roleMembership';
+import { changesForPerson, direct, membershipLabels, personRoleTitles } from '../../views/roleMembership';
 
 const props = defineProps<{ context: ModulePageDrawerContext }>();
 const language = useLanguageContext();
@@ -203,7 +203,7 @@ props.context.setBeforeClose(
     confirmAction({ title: t('platform.role.discard-title', '放弃未保存的修改？'), danger: true }, language),
 );
 useWorkspaceViewUnsavedState(
-  () => t('platform.role.assign', '管理角色'),
+  () => t(personRoleTitles[type].titleKey, personRoleTitles[type].title),
   () => dirty.value,
   () => saving.value,
 );
@@ -249,13 +249,7 @@ onBeforeUnmount(() => {
   <UiButton v-else-if="!value" @click="load">{{ t('platform.role.retry', '重新加载') }}</UiButton>
   <div v-else class="person-roles">
     <header>
-      <h3>
-        {{
-          type === 'account'
-            ? t('platform.role.account-roles', '直接分配的账号角色')
-            : t('platform.role.job-roles', '按任职分配角色')
-        }}
-      </h3>
+      <h3>{{ t('platform.role.direct', '直接分配') }}</h3>
       <UiButton
         v-if="value.userId && canNavigate"
         type="link"

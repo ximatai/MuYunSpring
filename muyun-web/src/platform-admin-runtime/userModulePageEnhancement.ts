@@ -32,7 +32,7 @@ export const userModulePageEnhancement: ModulePageEnhancement = {
   },
   detail: {
     actions: [
-      ...personRoleActions,
+      ...personRoleActions('account'),
       {
         key: 'iam-user-password',
         actionCode: 'changePassword',

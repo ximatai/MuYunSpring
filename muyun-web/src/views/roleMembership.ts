@@ -9,6 +9,11 @@ import type {
 } from '@muyun/web-contracts';
 import type { LanguageContext } from '@muyun/web-core';
 
+export const personRoleTitles = {
+  account: { title: '管理账号角色', titleKey: 'platform.role.manage-account-roles' },
+  employment: { title: '管理任职角色', titleKey: 'platform.role.manage-job-roles' },
+} as const;
+
 export function direct(row: RoleAssignment) {
   return row.source === 'manual' && !row.systemManaged && !row.groupId;
 }

@@ -69,6 +69,7 @@ function apply() {
           v-model:value="calendar"
           mode="datetime"
           :show-now="false"
+          initial-time="midnight"
           :placeholder="t('platform.role.pick-deadline', '选择日期和时间')"
           required
           :aria-label="t('platform.role.deadline', '截止时间')"

@@ -246,14 +246,14 @@ public class UserAccountWebController extends StaticModuleWebControllerAdapter<U
     }
 
     @GetMapping("/{id}/roles")
-    @CustomActionEndpoint(value = "manageRoles", title = "管理角色", level = PlatformActionLevel.RECORD,
+    @CustomActionEndpoint(value = "manageRoles", title = "管理账号角色", level = PlatformActionLevel.RECORD,
             dataAuth = true, recordIdPathVariable = "id")
     public RoleMembershipService.PersonRoles personRoles(@PathVariable String id) {
         return MutationTenantScopeExecutor.forExistingRecord(this, id, () -> webScope(() -> memberships.forPerson(id, RoleAssignmentType.ACCOUNT)));
     }
 
     @PostMapping("/{id}/roles")
-    @CustomActionEndpoint(value = "manageRoles", title = "管理角色", level = PlatformActionLevel.RECORD,
+    @CustomActionEndpoint(value = "manageRoles", title = "管理账号角色", level = PlatformActionLevel.RECORD,
             dataAuth = true, recordIdPathVariable = "id")
     @BusinessMutation
     public int changePersonRoles(@PathVariable String id, @RequestBody RoleMembershipService.Changes request) {

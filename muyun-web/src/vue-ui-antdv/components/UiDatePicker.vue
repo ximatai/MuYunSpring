@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CalendarDatePicker as ADatePicker } from '../datePickerCalendar';
+import { CalendarDatePicker as ADatePicker, datePickerCalendar } from '../datePickerCalendar';
 import { computed, h, ref } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { uiLanguageLocales } from '../languageLocales';
@@ -22,6 +22,8 @@ const props = withDefaults(
     allowClear?: boolean;
     /** Hide the browser's wall-time shortcut for an account time zone or future-only field. */
     showNow?: boolean;
+    /** Applied only when selecting a date into an empty datetime field. */
+    initialTime?: 'current' | 'midnight';
     autofocus?: boolean;
     required?: boolean;
     id?: string;
@@ -34,6 +36,7 @@ const props = withDefaults(
     invalid: false,
     allowClear: true,
     showNow: true,
+    initialTime: 'current',
     value: undefined,
     placeholder: undefined,
     id: undefined,
@@ -53,6 +56,16 @@ const locale = computed(() =>
 const parsed = computed(() => parseDatePickerValue(props.value, props.mode));
 const invalidValue = computed(() => !!props.value && !parsed.value);
 const popupOpen = ref(false);
+const showTime = computed(() =>
+  props.mode === 'datetime'
+    ? {
+        format: props.precision === 'second' ? 'HH:mm:ss' : 'HH:mm',
+        ...(props.initialTime === 'midnight'
+          ? { defaultValue: datePickerCalendar.getNow().startOf('day') }
+          : {}),
+      }
+    : false,
+);
 const displayFormat = computed(() =>
   props.mode === 'date'
     ? 'YYYY-MM-DD'
@@ -89,7 +102,7 @@ function keydown(event: KeyboardEvent) {
     :input-render="renderInput"
     :format="displayFormat"
     :show-now="showNow"
-    :show-time="mode === 'datetime' ? { format: precision === 'second' ? 'HH:mm:ss' : 'HH:mm' } : false"
+    :show-time="showTime"
     :locale="locale"
     popup-class-name="ui-date-picker-popup"
     :placeholder="placeholder"

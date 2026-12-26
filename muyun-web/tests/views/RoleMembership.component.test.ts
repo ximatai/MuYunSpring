@@ -23,7 +23,8 @@ import { resolveBrowserTimeZone } from '@muyun/web-core';
 import RoleMembersPanel from '@/views/RoleMembersPanel.vue';
 import RoleTenantPicker from '@/views/RoleTenantPicker.vue';
 import RoleMemberPicker from '@/views/RoleMemberPicker.vue';
-import { personRoleActions } from '@/platform-admin-runtime/role/personRoleActions';
+import { userModulePageEnhancement } from '@/platform-admin-runtime/userModulePageEnhancement';
+import { employeeModulePageEnhancement } from '@/platform-admin-runtime/employeeModulePageEnhancement';
 import { permissionQueryWorkspaceView } from '@/views/permissionQueryWorkspaceView';
 import PersonRolesDrawer from '@/platform-admin-runtime/role/PersonRolesDrawer.vue';
 import { createRoleGrantClient } from '@/views/roleGrantClient';
@@ -363,7 +364,13 @@ it.each(['iam.user', 'iam.employee'])(
       openDrawer,
       openWorkspaceTab,
     } as unknown as ModulePageRecordActionContext;
-    const [assign, inspect] = personRoleActions;
+    const registration =
+      moduleAlias === 'iam.user' ? userModulePageEnhancement : employeeModulePageEnhancement;
+    const actions = registration.detail!.actions!.filter((action) => action.actionCode === 'manageRoles');
+    const assign = actions.find((action) => action.key === 'person-roles');
+    const inspect = actions.find((action) => action.key === 'person-permission-inspection');
+    const title = moduleAlias === 'iam.user' ? '管理账号角色' : '管理任职角色';
+    expect(assign!.title).toBe(title);
     await assign!.run(context);
     await inspect!.run(context);
     expect(openDrawer).not.toHaveBeenCalled();
@@ -373,7 +380,9 @@ it.each(['iam.user', 'iam.employee'])(
     await assign!.run(context);
     await inspect!.run(context);
     expect(can).toHaveBeenCalledWith('manageRoles', record.id);
-    expect(openDrawer).toHaveBeenCalledWith(expect.objectContaining({ component: PersonRolesDrawer }));
+    expect(openDrawer).toHaveBeenCalledWith(
+      expect.objectContaining({ component: PersonRolesDrawer, title, titleKey: assign!.titleKey }),
+    );
     expect(openWorkspaceTab).toHaveBeenCalledWith(permissionQueryWorkspaceView, {
       userId: 'user1',
       tenantId: 't1',
@@ -382,7 +391,7 @@ it.each(['iam.user', 'iam.employee'])(
       moduleAlias === 'iam.employee' ? ['/iam.employee/e1/roles'] : [],
     );
     expect(inspect!.state?.({ ...record, enabled: false })).toEqual({ visible: false });
-    for (const action of personRoleActions) {
+    for (const action of actions) {
       expect(
         action.state?.({ id: 'system' }, { module: context.module, currentUser: { system: true } as never }),
       ).toEqual({ visible: moduleAlias !== 'iam.user' });
@@ -621,6 +630,7 @@ async function editPeriod(wrapper: VueWrapper, index = 0) {
 async function setDeadline(editor: Awaited<ReturnType<typeof editPeriod>>, calendar: string, reason: string) {
   editor.getComponent(UiRadioGroup).vm.$emit('update:value', 'until');
   await flushPromises();
+  expect(editor.getComponent(UiDatePicker).props('initialTime')).toBe('midnight');
   editor.getComponent(UiDatePicker).vm.$emit('update:value', calendar);
   editor.getComponent(UiTextArea).vm.$emit('update:value', reason);
   await flushPromises();

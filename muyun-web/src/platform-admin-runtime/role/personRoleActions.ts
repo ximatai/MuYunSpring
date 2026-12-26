@@ -3,6 +3,8 @@ import type {
   ModulePageRecordActionContribution,
 } from '@muyun/dynamic-page-runtime';
 import { platformLanguageContext } from '@muyun/web-core';
+import type { RoleAssignmentType } from '@muyun/web-contracts';
+import { personRoleTitles } from '../../views/roleMembership';
 import {
   presentPlatformError,
   presentPlatformMessage,
@@ -18,19 +20,17 @@ function tenantPerson(record: QueryListRecord, context?: ModulePageActionStateCo
   return !!record.tenantId || !!context.scope?.record?.id;
 }
 
-export const personRoleActions: ModulePageRecordActionContribution[] = [
+export const personRoleActions = (type: RoleAssignmentType): ModulePageRecordActionContribution[] => [
   {
     key: 'person-roles',
-    title: '管理角色',
-    titleKey: 'platform.role.assign',
+    ...personRoleTitles[type],
     iconName: 'safety',
     actionCode: 'manageRoles',
     state: (record, context) => ({ visible: tenantPerson(record, context) }),
     run({ openDrawer, module, record }) {
       if (!record.id || module.can('manageRoles', String(record.id)) !== true) return;
       openDrawer({
-        title: '管理角色',
-        titleKey: 'platform.role.assign',
+        ...personRoleTitles[type],
         component: PersonRolesDrawer,
         // All dismissal paths still run the extension's pending-save and unsaved-change guards.
         dismissal: 'dismissible',

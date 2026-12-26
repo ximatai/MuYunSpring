@@ -8,7 +8,7 @@ export const employeeModulePageEnhancement: ModulePageEnhancement = {
   target: { moduleAlias: 'iam.employee' },
   detail: {
     actions: [
-      ...personRoleActions,
+      ...personRoleActions('employment'),
       {
         key: 'employee-account',
         title: '设置账号',

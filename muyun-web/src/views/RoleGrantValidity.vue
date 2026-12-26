@@ -73,6 +73,11 @@ const title = computed(() =>
 <style scoped>
 .validity {
   font-size: 13px;
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+  text-align: start;
 }
 .validity.changed {
   font-weight: 600;

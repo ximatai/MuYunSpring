@@ -149,7 +149,9 @@ function handleDoubleClick(event: MouseEvent) {
           @keydown.stop
           @close.prevent="onClose"
         >
-          <slot name="selectedLabel" :value="key" :label="label" :disabled="disabled || itemDisabled" />
+          <span class="ui-select-tag-label">
+            <slot name="selectedLabel" :value="key" :label="label" :disabled="disabled || itemDisabled" />
+          </span>
         </ATag>
       </template>
     </ASelect>
@@ -173,6 +175,13 @@ function handleDoubleClick(event: MouseEvent) {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.ui-select-tag-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 .ui-select-pass-through {
   display: contents;

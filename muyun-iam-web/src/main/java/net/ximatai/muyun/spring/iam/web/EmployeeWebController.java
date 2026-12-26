@@ -230,14 +230,14 @@ public class EmployeeWebController extends StaticModuleWebControllerAdapter<Empl
     }
 
     @GetMapping("/{id}/roles")
-    @CustomActionEndpoint(value = "manageRoles", title = "管理角色", level = PlatformActionLevel.RECORD,
+    @CustomActionEndpoint(value = "manageRoles", title = "管理任职角色", level = PlatformActionLevel.RECORD,
             dataAuth = true, recordIdPathVariable = "id")
     public RoleMembershipService.PersonRoles personRoles(@PathVariable String id) {
         return employeeRecordScope(id, () -> memberships.forPerson(id, RoleAssignmentType.EMPLOYMENT));
     }
 
     @PostMapping("/{id}/roles")
-    @CustomActionEndpoint(value = "manageRoles", title = "管理角色", level = PlatformActionLevel.RECORD,
+    @CustomActionEndpoint(value = "manageRoles", title = "管理任职角色", level = PlatformActionLevel.RECORD,
             dataAuth = true, recordIdPathVariable = "id")
     @BusinessMutation
     public int changePersonRoles(@PathVariable String id, @RequestBody RoleMembershipService.Changes request) {
