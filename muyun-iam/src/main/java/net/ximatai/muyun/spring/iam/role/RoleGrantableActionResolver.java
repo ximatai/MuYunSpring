@@ -58,7 +58,7 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
     List<GrantableAction> availableActions(String alias) {
         if (alias == null) return List.of();
         PlatformModule module = moduleService.resolveVisibleModule(alias);
-        return module == null ? List.of() : grantableActions(alias, module, null);
+        return module == null ? List.of() : grantableActions(alias, module, moduleActionService.listByModuleAliases(List.of(alias)));
     }
 
     private static boolean delegable(GrantableAction action) {
@@ -88,7 +88,7 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
             String alias = module.getAlias();
             var declared = declarations.getOrDefault(alias, List.of());
             if (declared.isEmpty()) {
-                actions.addAll(grantableActions(alias, module, null, declared));
+                actions.addAll(grantableActions(alias, module, declared));
             } else {
                 declared.stream().filter(action -> Boolean.TRUE.equals(action.getEnabled()))
                         .map(action -> toGrantableAction(alias, action, localized)).forEach(actions::add);
@@ -101,9 +101,13 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
     public RoleActionGrantVerifier forBatch(Set<String> modules) {
         var visible = moduleService.listVisibleModules().stream()
                 .filter(module -> modules.contains(module.getAlias())).toList();
-        // Index the actual action first. Collapsing to final permissions before this step loses aliases such as query.
-        var byAction = publishedActions(visible, null).stream()
-                .filter(RoleGrantableActionResolver::delegable)
+        return verifier(publishedActions(visible, null));
+    }
+
+    private static RoleActionGrantVerifier verifier(List<GrantableAction> declarations) {
+        // Accept only the exact requested action, even if a sibling owns the stored permission.
+        var eligible = declarations.stream().filter(RoleGrantableActionResolver::delegable).toList();
+        var byAction = GrantableAction.withPermissionScopes(eligible).stream()
                 .collect(Collectors.toMap(action -> GrantableAction.permissionKey(action.moduleAlias(), action.actionCode()),
                         java.util.function.Function.identity()));
         return (module, action) -> {
@@ -122,9 +126,8 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
                     "iam.rejection.platform-role-action-grant-verifier.role-action-requires-existing-module",
                     "role action requires existing module: {value1}"), Map.of("value1", String.valueOf(moduleAlias)));
         }
-        return grantableActions(moduleAlias, module, requested).stream()
-                .filter(RoleGrantableActionResolver::delegable)
-                .findFirst().orElseThrow(() -> unavailable(moduleAlias, requested));
+        var declarations = moduleActionService.listByModuleAliases(List.of(moduleAlias));
+        return verifier(grantableActions(moduleAlias, module, declarations)).requireGrantableAction(moduleAlias, requested);
     }
 
     private static RuntimeException unavailable(String moduleAlias, String requested) {
@@ -134,16 +137,11 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
                 Map.of("value1", moduleAlias, "value2", requested));
     }
 
-    private List<GrantableAction> grantableActions(String alias, PlatformModule module, String requested) {
-        return grantableActions(alias, module, requested, moduleActionService.listByModuleAliases(List.of(alias)));
-    }
-
-    private List<GrantableAction> grantableActions(String alias, PlatformModule module, String requested,
+    private List<GrantableAction> grantableActions(String alias, PlatformModule module,
                                                     List<PlatformModuleAction> declarations) {
         if (!declarations.isEmpty()) {
             // A disabled catalogue is still authoritative. Only a module with no declarations can use defaults.
             return declarations.stream()
-                    .filter(action -> requested == null || requested.equals(action.getActionCode()))
                     .filter(action -> Boolean.TRUE.equals(action.getEnabled()) && action.effectiveActionAuth())
                     .map(action -> toGrantableAction(alias, action, null))
                     .toList();
@@ -152,7 +150,6 @@ public class RoleGrantableActionResolver implements RoleActionGrantVerifier {
             return List.of();
         }
         return staticModuleActionRegistry.grantableActions(alias).stream()
-                .filter(action -> requested == null || requested.equals(action.code()))
                 .map(action -> GrantableAction.ofPlatformDefaults(alias, action))
                 .toList();
     }
