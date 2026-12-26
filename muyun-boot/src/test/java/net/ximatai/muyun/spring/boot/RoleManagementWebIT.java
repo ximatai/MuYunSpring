@@ -784,7 +784,15 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         forbidden(members, assignment, user);
         forbidden("/iam.role/" + group + "/employment-members",
                 Map.of("version", 0, "changes", List.of(add(group, sales.second()))), user);
-        assertThat(recordResult("iam.role", "employmentRoleGrants", group)).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+        for (String protectedId : List.of(local, group)) {
+            var diagnosis = post("/iam.role/permissions/explain", Map.of("userId", account, "moduleAlias", "iam.role",
+                    "actionCode", "employmentRoleGrants", "recordId", protectedId), admin);
+            assertThat(diagnosis.path("recordResult").asText()).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+            assertThat(diagnosis.path("scopes")).singleElement().satisfies(scope -> {
+                assertThat(scope.path("contributes").asBoolean()).isTrue();
+                assertThat(scope.path("matched").asBoolean(true)).as("%s", diagnosis).isFalse();
+            });
+        }
         assertThat(get(members)).isEmpty();
         assertThat(get("/iam.role/" + group + "/employment-members")).isEmpty();
 
@@ -801,6 +809,10 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
                 Integer.class, tenant, "Unauthorized")).isZero();
         post("/iam.role/revoke/" + local, management, admin);
         post(members, assignment, user);
+        var unprotected = post("/iam.role/permissions/explain", Map.of("userId", account, "moduleAlias", "iam.role",
+                "actionCode", "employmentRoleGrants", "recordId", group), admin);
+        assertThat(unprotected.path("recordResult").asText()).isEqualTo("MATCHED");
+        assertThat(unprotected.path("scopes").get(0).path("matched").asBoolean()).isTrue();
     }
 
     @Test
@@ -924,6 +936,11 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     void selectedExportsRejectMixedScopesOnBothTransports() {
         var sales = exportableSales();
         var selected = Map.of("ids", List.of(sales.own(), sales.colleague()));
+        var diagnosis = post("/iam.role/permissions/explain", Map.of("userId", account, "moduleAlias", sales.module(),
+                "actionCode", "export", "recordId", sales.colleague()), admin);
+        assertThat(diagnosis.path("recordResult").asText()).isEqualTo("OUTSIDE_SCOPE_OR_MISSING");
+        assertThat(find(diagnosis.path("scopes"), "actionCode", "view").path("matched").asBoolean()).isTrue();
+        assertThat(find(diagnosis.path("scopes"), "actionCode", "export").path("matched").asBoolean(true)).isFalse();
         for (var path : List.of("/exchange/files/export", "/export/selected")) {
             var endpoint = "/" + sales.module() + path;
             var allowed = restTemplate.exchange(endpoint, HttpMethod.POST,

@@ -85,16 +85,19 @@ public class RolePermissionExplanationService {
         CrudAbility<?> target = target(module, policy);
         DataScopeFieldMapping mapping = target instanceof DataScopeAbility<?> scoped
                 ? scoped.dataScopeFieldMapping() : DataScopeFieldMapping.STANDARD;
-        var evidence = new ArrayList<RolePermissionExplanation.Scope>();
+        var terms = new ArrayList<RoleDataScopeCriteriaService.ScopeTerm>();
         Criteria criteria = Criteria.of();
         if (policy.requiresDataScope() || PlatformAction.EXPORT.code().equals(code)) {
-            var result = scopes.evaluate(module, policy, criteria, Optional.of(user), mapping,
-                    term -> evidence.add(explainTerm(term, target, id)));
+            var result = scopes.evaluate(module, policy, criteria, Optional.of(user), mapping, terms::add);
             criteria = result.criteria();
         }
         RecordResult status = id == null ? RecordResult.NOT_REQUESTED
                 : target == null ? RecordResult.UNSUPPORTED
                 : matches(target, id, criteria) ? RecordResult.MATCHED : RecordResult.OUTSIDE_SCOPE_OR_MISSING;
+        // A union of grants cannot claim a hit after the final record boundary excluded it.
+        // Export intersects two independent actions and must explain a partial match on either side.
+        boolean checkTerms = status == RecordResult.MATCHED || PlatformAction.EXPORT.code().equals(code);
+        var evidence = terms.stream().map(term -> explainTerm(term, target, id, checkTerms)).toList();
         return new RolePermissionExplanation(user.userId(), module, code, policy.permissionActionCode(),
                 true, decision, grants, actionRoles, evidence, status);
     }
@@ -139,11 +142,12 @@ public class RolePermissionExplanationService {
     }
 
     private RolePermissionExplanation.Scope explainTerm(RoleDataScopeCriteriaService.ScopeTerm term,
-                                                        CrudAbility<?> target, String id) {
+                                                        CrudAbility<?> target, String id, boolean checkTerms) {
         var grant = term.grant();
         var role = grant == null ? null : grant.roleGrant();
         boolean contributes = term.scope().contributes();
-        Boolean matched = id == null || target == null ? null : contributes && matches(target, id, term.scope().criteria());
+        Boolean matched = id == null || target == null ? null
+                : checkTerms && contributes && matches(target, id, term.scope().criteria());
         return new RolePermissionExplanation.Scope(term.policy().actionCode(),
                 role == null ? null : role.roleId(), role == null ? null : role.groupRoleId(),
                 role == null ? null : role.sourceId(), role == null ? null : role.grantId(),
