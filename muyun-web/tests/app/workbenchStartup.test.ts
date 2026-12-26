@@ -11,6 +11,7 @@ import {
   openMenuTab,
   removeLockedMenuTabs,
   reorderMenuTabs,
+  renameWorkbenchTab,
   restoreLockedWorkbenchTabs,
   restoreSessionWorkbenchTabs,
   restoreWorkbenchStartupStateFromUrl,
@@ -1631,4 +1632,40 @@ it.each([
   if (requested?.pageType !== 'business-route') throw new Error('Expected an invalid workspace route');
   assert.equal(requestsWorkspaceView(requested), true);
   assert.equal(resolveWorkspaceView(requested), undefined);
+});
+
+it('shares one verification tab per tenant and account and restores the latest requested action', () => {
+  const options = {
+    businessRoutePrefixes: ['/iam/permissions'],
+    businessModuleRoutes: { 'iam.permission_query': '/iam/permissions' },
+  };
+  const url = (tenant: string, user: string, action: string) =>
+    `/iam/permissions?workspaceView=iam.permissions.account&workspacePresentation=tab&userId=${user}&tenantId=${tenant}&moduleAlias=sales.m0&actionCode=${action}`;
+  const first = restoreWorkbenchStartupStateFromUrl(
+    { session: { currentUser }, menus: [], tabs: [] },
+    url('a', 'u', 'export'),
+    options,
+  );
+  const second = restoreWorkbenchStartupStateFromUrl(first, url('a', 'u', 'view'), options);
+  assert.equal(second.tabs?.length, 1);
+  assert.equal(first.activeTabKey, second.activeTabKey);
+  const page = second.tabs?.[0]?.pageDescriptor;
+  if (page?.pageType !== 'business-route') throw new Error('Expected permission workspace');
+  assert.deepEqual(resolveWorkspaceView(page)?.input, {
+    userId: 'u',
+    tenantId: 'a',
+    moduleAlias: 'sales.m0',
+    actionCode: 'view',
+  });
+  const next = restoreWorkbenchStartupStateFromUrl(second, url('a', 'v', 'view'), options);
+  const anotherTenant = restoreWorkbenchStartupStateFromUrl(next, url('b', 'u', 'view'), options);
+  assert.equal(anotherTenant.tabs?.length, 3);
+  const restored = restoreSessionWorkbenchTabs(anotherTenant.tabs!, [], options);
+  const account = restored[1]!;
+  assert.equal(account.instanceKey, undefined);
+  const renamed = renameWorkbenchTab(restored, account.key, 'lisi · 查看');
+  assert.equal(renamed[1]!.title, 'lisi · 查看');
+  assert.equal(renamed[1]!.pageDescriptor?.target, account.pageDescriptor?.target);
+  assert.equal(renamed[0], restored[0]);
+  assert.equal(renamed[2], restored[2]);
 });

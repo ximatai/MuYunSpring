@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { UiEmpty, UiInput, UiButton } from '@muyun/vue-ui-antdv';
 import type {
@@ -19,7 +19,7 @@ const moduleName = computed(() => permissionModuleLabels(props.modules));
 const language = useLanguageContext();
 const t = language.t;
 const { scopeLabel, actionTitle } = rolePresentation(language);
-const keyword = ref('');
+const keyword = defineModel<string>('keyword', { default: '' });
 const groups = computed(() => {
   const q = keyword.value.trim().toLocaleLowerCase();
   const modules = new Map(props.modules.map((m) => [m.moduleAlias, m]));

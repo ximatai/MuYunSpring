@@ -12,8 +12,14 @@ import {
   createUserReferencePickerProvider,
   userReferencePickerColumns,
   presentPlatformError,
+  type ListRecordSelection,
 } from '@muyun/platform-components';
-import { parseModuleRecordLink, useWorkbenchNavigation } from '@muyun/platform-workbench';
+import {
+  parseModuleRecordLink,
+  useWorkbenchNavigation,
+  pageInstanceKeyOf,
+  tabKeyOf,
+} from '@muyun/platform-workbench';
 import { UiButton, UiEmpty, UiInput, UiRadioGroup, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { createRoleGrantClient } from './roleGrantClient';
 import { membershipLabels } from './roleMembership';
@@ -24,6 +30,7 @@ import PermissionDiagnosis from './PermissionDiagnosis.vue';
 import { useAuthenticationScope, useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
 import RoleTenantPicker from './RoleTenantPicker.vue';
 
+import { usePageDescriptor } from '../app/pageRouteContext';
 import type { InspectionTarget } from './permissionQueryWorkspaceView';
 import RoleSourceLink from './RoleSourceLink.vue';
 import RoleGrantValidity from './RoleGrantValidity.vue';
@@ -39,6 +46,22 @@ const language = useLanguageContext();
 const t = language.t;
 const { job, roleNames } = membershipLabels(language);
 const navigation = useWorkbenchNavigation();
+const page = usePageDescriptor();
+// A new workspace navigation carries a fresh target even when its URL is identical.
+// Renaming the tab and focusing a cached tab both retain the original target.
+const pageTarget = computed(() =>
+  page.value?.pageType === 'business-route' ? page.value.target : undefined,
+);
+const entry = computed(() => ({
+  userId: props.userId,
+  tenantId: props.tenantId,
+  moduleAlias: props.moduleAlias,
+  actionCode: props.actionCode,
+  target: props.userId ? pageTarget.value : undefined,
+}));
+let appliedEntry: typeof entry.value | undefined;
+const overviewKeyword = ref('');
+const visible = ref(true);
 const http = withHttpHeaders(useModuleHttpClient(), () => ({
   'X-MuYun-Tenant-Id': system.value ? tenant.value : undefined,
 }));
@@ -67,6 +90,10 @@ const tabs = computed(() => [
 const moduleAlias = ref('');
 const actionCode = ref('');
 const recordText = ref('');
+const selection = shallowRef<ListRecordSelection>();
+const confirmedRecord = ref<string>();
+// Keep only the intent to repeat a submitted check. The evidence never survives deactivation.
+let submitted = false;
 const recordMode = ref('link');
 const listMenu = computed(() =>
   moduleAlias.value ? navigation?.records?.standardList(moduleAlias.value) : undefined,
@@ -82,7 +109,11 @@ const recordLink = computed(() =>
     : undefined,
 );
 const recordId = computed(() =>
-  recordMode.value === 'link' ? (recordLink.value?.id ?? '') : recordText.value.trim(),
+  recordMode.value === 'lookup'
+    ? (selection.value?.id ?? '')
+    : recordMode.value === 'link'
+      ? (recordLink.value?.id ?? '')
+      : recordText.value.trim(),
 );
 const invalidRecordLink = computed(
   () =>
@@ -91,7 +122,9 @@ const invalidRecordLink = computed(
     (!recordLink.value || recordLink.value.moduleAlias !== moduleAlias.value),
 );
 const recordIncomplete = computed(
-  () => invalidRecordLink.value || (recordMode.value === 'lookup' && !recordId.value),
+  () =>
+    invalidRecordLink.value ||
+    (recordMode.value === 'lookup' && (!recordId.value || confirmedRecord.value !== recordId.value)),
 );
 watch(
   listMenu,
@@ -165,6 +198,7 @@ function chooseModule(value: unknown) {
 }
 function changeRecordMode(mode: string) {
   recordMode.value = mode;
+  selection.value = undefined;
   recordText.value = '';
 }
 function changeRecord(value: string) {
@@ -184,9 +218,32 @@ function changeRecord(value: string) {
 function recordKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.isComposing) void inspect();
 }
-watch([moduleAlias, actionCode, recordId, recordMode, invalidRecordLink], clearResult, { flush: 'sync' });
-async function chooseAccount(value: unknown, verify = false, refresh = false) {
-  const replay = refresh && mode.value === 'diagnose' && !!(result.value || inspecting.value);
+watch(
+  [moduleAlias, actionCode, recordId, recordMode, invalidRecordLink],
+  () => {
+    submitted = false;
+    clearResult();
+  },
+  { flush: 'sync' },
+);
+watch(
+  [recordId, recordMode, mode, visible, loading],
+  () => {
+    confirmedRecord.value = undefined;
+  },
+  { flush: 'sync' },
+);
+function confirmRecord(value?: ListRecordSelection) {
+  if (!visible.value || loading.value || mode.value !== 'diagnose' || recordMode.value !== 'lookup') return;
+  selection.value = value;
+  confirmedRecord.value = value?.id;
+  if (recordIncomplete.value) clearResult();
+  else if (submitted && !result.value) void inspect();
+}
+async function chooseAccount(value: unknown, intent: 'select' | 'verify' | 'refresh' = 'select') {
+  const refresh = intent === 'refresh';
+  const requestedEntry = entry.value;
+  const replay = refresh && mode.value === 'diagnose' && submitted;
   const userId = String(value ?? '');
   const request = ++accountRevision;
   selected.value = userId;
@@ -195,6 +252,9 @@ async function chooseAccount(value: unknown, verify = false, refresh = false) {
   clearResult();
   const inspection = inspectionRevision;
   if (!refresh) {
+    overviewKeyword.value = '';
+    appliedEntry = undefined;
+    submitted = false;
     chooseModule('');
     mode.value = 'overview';
   }
@@ -208,6 +268,9 @@ async function chooseAccount(value: unknown, verify = false, refresh = false) {
       return;
     }
     snapshot.value = account;
+    loading.value = false;
+    const verify = intent === 'verify' || (refresh && !appliedEntry && userId === requestedEntry.userId);
+    appliedEntry = requestedEntry;
     if (refresh && moduleAlias.value) {
       if (!account.modules.some((m) => m.moduleAlias === moduleAlias.value)) chooseModule('');
       else if (!actions.value.some((a) => a.value === actionCode.value)) actionCode.value = '';
@@ -230,11 +293,14 @@ async function chooseAccount(value: unknown, verify = false, refresh = false) {
 }
 function changeMode(next: string) {
   if (next !== 'overview' && next !== 'diagnose') return;
-  if (next === 'overview' && recordMode.value === 'lookup') changeRecordMode('link');
+  if (next === mode.value) return;
   mode.value = next;
+  if (next === 'overview') clearResult();
+  else if (submitted) void inspect();
   if (scroll.value) scroll.value.scrollTop = 0;
 }
 function diagnose(action?: RolePermissionAction) {
+  submitted = false;
   changeMode('diagnose');
   chooseModule(action?.moduleAlias);
   if (!action) return;
@@ -243,6 +309,9 @@ function diagnose(action?: RolePermissionAction) {
 }
 async function inspect() {
   if (
+    !visible.value ||
+    loading.value ||
+    mode.value !== 'diagnose' ||
     !overview.value ||
     !actionCode.value ||
     !moduleAlias.value ||
@@ -250,6 +319,7 @@ async function inspect() {
     recordIncomplete.value
   )
     return;
+  submitted = true;
   const request = ++inspectionRevision;
   inspecting.value = true;
   result.value = undefined;
@@ -267,13 +337,31 @@ async function inspect() {
     if (request === inspectionRevision) inspecting.value = false;
   }
 }
+// Labels may be derived only from the current authorized account, never a name passed in a URL.
+const tabTitle = computed(() => {
+  const account = snapshot.value;
+  const title = t('platform.role.inspection', '权限查询');
+  if (!account || account.userId !== props.userId) return title;
+  const action = mode.value === 'diagnose' && actions.value.find((item) => item.value === actionCode.value);
+  return [account.username || account.userId, action ? action.label : title].join(' · ');
+});
+watch(
+  [visible, loading, tabTitle],
+  ([shown, pending, title]) => {
+    if (shown && !pending) titleForAccount(title);
+  },
+  { flush: 'post' },
+);
 // A cached person tab belongs to its original account. A menu lookup belongs to the user's selection.
-const visible = ref(true);
+function titleForAccount(title: string) {
+  const key = page.value && (pageInstanceKeyOf(page.value) ?? tabKeyOf(page.value));
+  if (props.userId && key) navigation?.setTabName(key, title);
+}
 watchGrantDeadlines(
   () => [...(snapshot.value?.sources ?? []), ...(result.value?.roles ?? [])],
   () => {
     if (visible.value && selected.value && canBrowse.value && !loading.value)
-      void chooseAccount(selected.value, false, true);
+      void chooseAccount(selected.value, 'refresh');
   },
 );
 onDeactivated(() => {
@@ -284,18 +372,9 @@ onActivated(() => {
   visible.value = true;
 });
 watch(
-  [
-    () => props.userId,
-    tenant,
-    system,
-    visible,
-    identity,
-    () => authentication?.value,
-    canBrowse,
-    () => props.moduleAlias,
-    () => props.actionCode,
-  ],
-  ([userId, value, isSystem, shown, principal, session, allowed], previous) => {
+  [entry, tenant, system, visible, identity, () => authentication?.value, canBrowse],
+  ([requested, value, isSystem, shown, principal, session, allowed], previous) => {
+    const { userId } = requested;
     const scopeChanged =
       previous[1] !== value ||
       previous[2] !== isSystem ||
@@ -303,7 +382,13 @@ watch(
       previous[5] !== session;
     if (scopeChanged || !allowed) {
       accountReload.value++;
+      appliedEntry = undefined;
+      overviewKeyword.value = '';
+      if (previous.length) titleForAccount(t('platform.role.inspection', '权限查询'));
       selected.value = '';
+      submitted = false;
+      chooseModule('');
+      mode.value = 'overview';
     }
     if (!shown || !allowed) {
       accountRevision++;
@@ -318,8 +403,13 @@ watch(
       ? value === props.tenantId
       : !props.tenantId || !user?.value?.tenantId || user.value.tenantId === props.tenantId;
     const target =
-      userId && matchesTenant ? userId : returning && !userId && !previous[0] ? selected.value : undefined;
-    void chooseAccount(target, !!target && target === userId);
+      userId && matchesTenant
+        ? userId
+        : returning && !userId && !previous[0]?.userId
+          ? selected.value
+          : undefined;
+    const resume = returning && !!target && target === selected.value && appliedEntry === requested;
+    void chooseAccount(target, resume ? 'refresh' : target && target === userId ? 'verify' : 'select');
   },
   { immediate: true },
 );
@@ -351,12 +441,12 @@ onBeforeUnmount(() => {
       <UiButton
         :disabled="loading || inspecting || !canBrowse"
         icon-name="reload"
-        @click="selected ? chooseAccount(selected, false, true) : accountReload++"
+        @click="selected ? chooseAccount(selected, 'refresh') : accountReload++"
       >
         {{ t('platform.role.refresh', '刷新') }}
       </UiButton>
     </header>
-    <div v-if="loading && !overview" class="center">
+    <div v-if="loading" class="center">
       <UiSpin :tip="t('platform.role.checking', '正在查询权限')" />
     </div>
     <div v-else-if="!overview" class="center">
@@ -425,6 +515,7 @@ onBeforeUnmount(() => {
           <section>
             <h3>{{ t('platform.role.configuration', '角色授予的功能与范围') }}</h3>
             <RolePermissionOverviewPanel
+              v-model:keyword="overviewKeyword"
               :actions="overview.actions"
               :roles="overview.roles"
               :modules="overview.modules"
@@ -469,8 +560,8 @@ onBeforeUnmount(() => {
                 :key="listMenu.id"
                 :menu="listMenu"
                 :http="http"
-                :value="recordId"
-                @update:value="recordText = $event || ''"
+                :selection="selection"
+                @select="confirmRecord"
               />
               <UiInput
                 v-else

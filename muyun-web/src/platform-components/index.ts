@@ -110,7 +110,11 @@ export {
   readonlyReferenceNameProjection,
   readonlyReferenceSummaryOf,
 } from './readonlyReferenceDisplay';
-export { createListRecordPickerProvider } from './listRecordPickerProvider';
+export {
+  createListRecordPickerProvider,
+  type ListRecordPickerProvider,
+  type ListRecordSelection,
+} from './listRecordPickerProvider';
 export { createQueryReferencePickerProvider } from './queryReferencePickerProvider';
 export {
   createSourceReferencePickerProvider,

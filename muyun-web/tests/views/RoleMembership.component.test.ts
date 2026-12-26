@@ -455,6 +455,7 @@ it.each([0, 1])(
       },
     ];
     const openPage = vi.fn();
+    const openRoute = vi.fn();
     const records = createWorkbenchRecordNavigation(
       () => [
         {
@@ -475,7 +476,7 @@ it.each([0, 1])(
       defineComponent({
         setup() {
           provideCurrentUserContext(ref({ userId: 'admin', system: false, tenantId: 't1' }));
-          provideWorkbenchNavigation({ openPage, records } as never);
+          provideWorkbenchNavigation({ openPage, openRoute, records } as never);
           return () =>
             h(RoleMembersPanel, {
               role: {
@@ -510,8 +511,15 @@ it.each([0, 1])(
     }
     expect(wrapper.get('.verification').text()).toContain('张三 · zsan');
     await click(wrapper, '验证「导出」权限');
-    expect(openPage.mock.calls[1]?.[0]).toMatchObject({
-      target: { query: { userId: 'user1', tenantId: 't1', moduleAlias: 'sales.m0', actionCode: 'export' } },
+    const url = new URL(openRoute.mock.calls[0]![0], 'https://app.test');
+    expect(url.pathname).toBe('/iam/permissions');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      workspaceView: 'iam.permissions.account',
+      workspacePresentation: 'tab',
+      userId: 'user1',
+      tenantId: 't1',
+      moduleAlias: 'sales.m0',
+      actionCode: 'export',
     });
   },
 );

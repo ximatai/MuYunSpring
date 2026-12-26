@@ -57,6 +57,7 @@ import {
   restoreWorkbenchStartupStateFromUrl,
   updateLockedMenuTabs,
   withWorkbenchTabTitle,
+  renameWorkbenchTab,
 } from '../app/workbenchStartup';
 import { restoreLockedTabPreference, saveLockedTabPreference } from '../app/lockedTabPreference';
 import { sameWorkbenchRoute, workbenchRouteWriteFor } from '../app/workbenchRouteSync';
@@ -480,9 +481,7 @@ function setTabName(instanceKey: string, name: string) {
   if (!instanceKey || !title) return;
   update({
     ...props.startup,
-    tabs: (props.startup.tabs ?? []).map((tab) =>
-      tab.instanceKey === instanceKey ? withWorkbenchTabTitle(tab, title) : tab,
-    ),
+    tabs: renameWorkbenchTab(props.startup.tabs ?? [], instanceKey, title),
   });
 }
 

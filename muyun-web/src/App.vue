@@ -126,6 +126,7 @@ import {
   restoreWorkbenchStartupStateFromUrl,
   updateLockedMenuTabs,
   withWorkbenchTabTitle,
+  renameWorkbenchTab,
 } from './app/workbenchStartup';
 import { getMenuNavigationTarget, withPageInstanceKey } from './platform-workbench/menuNavigation';
 import { restoreLockedTabPreference, saveLockedTabPreference } from './app/lockedTabPreference';
@@ -1111,9 +1112,7 @@ function handleSetTabName(instanceKey: string, name: string) {
   if (!current || !instanceKey || !title) return;
   startup.value = {
     ...current,
-    tabs: (current.tabs ?? []).map((tab) =>
-      tab.instanceKey === instanceKey ? withWorkbenchTabTitle(tab, title) : tab,
-    ),
+    tabs: renameWorkbenchTab(current.tabs ?? [], instanceKey, title),
   };
 }
 

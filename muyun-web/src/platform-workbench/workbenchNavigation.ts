@@ -25,7 +25,7 @@ export interface WorkbenchNavigation {
   replacePage(pageKey: string, descriptor: PageDescriptor): void;
   /** Closes one workbench page through the owning shell's tab-state policy. */
   closePage(pageKey: string): void;
-  /** Updates one page title without writing display data to the URL. */
+  /** Updates one title by instance key, or by stable tab key for a restored page without one. */
   setTabName(instanceKey: string, name: string): void;
 }
 

@@ -4,7 +4,7 @@ import { ModuleContextProvider } from '@muyun/web-core';
 import { providePageLayout } from '@muyun/platform-components';
 import type { BusinessRoutePageDescriptor } from '@muyun/web-contracts';
 import { resolvePlatformAdminRoute } from './platformAdminRoutes';
-import { providePageRoute, type PageRoute } from '../app/pageRouteContext';
+import { providePageDescriptor, providePageRoute, type PageRoute } from '../app/pageRouteContext';
 import './workspaceViews';
 import { requestsWorkspaceView, WorkspaceViewOutlet } from '@muyun/platform-workbench';
 
@@ -17,6 +17,7 @@ const props = defineProps<{
 const route = computed(() => resolvePlatformAdminRoute(props.descriptor));
 const moduleAlias = computed(() => props.descriptor.target.moduleAlias ?? route.value?.moduleAlias);
 providePageLayout(computed(() => props.descriptor.layout ?? route.value?.layout));
+providePageDescriptor(() => props.descriptor);
 providePageRoute((): PageRoute => {
   const pattern = route.value?.route ?? props.descriptor.target.route ?? '';
   const path = props.descriptor.target.route ?? pattern;

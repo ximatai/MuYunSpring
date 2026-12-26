@@ -1,18 +1,22 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h, KeepAlive, ref } from 'vue';
+import { defineComponent, h, KeepAlive, ref, shallowRef } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { provideModuleContextConfig, provideLanguageContext, createLanguageContext } from '@muyun/web-core';
 import { UiInput, UiRadioGroup, UiSelect } from '@muyun/vue-ui-antdv';
 import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
 import PermissionQueryView from '@/views/PermissionQueryView.vue';
+import { providePageDescriptor } from '@/app/pageRouteContext';
+import { permissionQueryWorkspaceView } from '@/views/permissionQueryWorkspaceView';
+import { withPageInstanceKey } from '@/platform-workbench/menuNavigation';
 import PermissionDiagnosis from '@/views/PermissionDiagnosis.vue';
 import RoleTenantPicker from '@/views/RoleTenantPicker.vue';
 import {
   createWorkbenchRecordNavigation,
   provideWorkbenchNavigation,
+  createWorkspaceViewDescriptor,
   type WorkbenchNavigation,
 } from '@/platform-workbench';
-import { ReferencePicker } from '@/platform-components';
+import { ReferencePicker, type ListRecordPickerProvider } from '@/platform-components';
 import { roleHttp, overview, explanation } from './roleFixtures';
 
 const cleanup: (() => void)[] = [];
@@ -31,6 +35,22 @@ async function setup(
 ) {
   const { http, requests } = roleHttp(handle);
   const props = ref(initial);
+  const setTitle = vi.fn();
+  const requestPage = () =>
+    props.value.userId
+      ? withPageInstanceKey(
+          createWorkspaceViewDescriptor(
+            permissionQueryWorkspaceView,
+            { ...props.value, userId: props.value.userId },
+            'tab',
+          ),
+          'inspection',
+        )
+      : undefined;
+  const page = shallowRef(requestPage());
+  function reopen() {
+    page.value = requestPage();
+  }
   const visible = ref(true);
   const language = createLanguageContext({ languageTag: 'zh-CN' });
   const principal = ref({ userId: 'admin', system, tenantId: system ? undefined : 'tenant1' });
@@ -39,7 +59,8 @@ async function setup(
     defineComponent({
       setup() {
         provideModuleContextConfig({ http });
-        if (records) provideWorkbenchNavigation({ records } as WorkbenchNavigation);
+        providePageDescriptor(() => page.value);
+        provideWorkbenchNavigation({ records, setTabName: setTitle } as unknown as WorkbenchNavigation);
         provideLanguageContext(language);
         provideCurrentUserContext(principal, session);
         return () => h(KeepAlive, () => (visible.value ? h(PermissionQueryView, props.value) : null));
@@ -49,7 +70,7 @@ async function setup(
   );
   cleanup.push(() => wrapper.unmount());
   await flushPromises();
-  return { wrapper, requests, language, props, visible, principal, session };
+  return { wrapper, requests, language, props, visible, principal, session, setTitle, reopen };
 }
 
 it('opens a person in the active tenant and inspects an action without executing it', async () => {
@@ -170,10 +191,20 @@ it('ignores late account and record responses, and shows a denial without leakin
   expect(wrapper.find('.evidence').exists()).toBe(false);
 });
 
-it('reloads a reopened person tab for its original account and discards the last diagnosis', async () => {
+it('rechecks the last submitted action for the original account and discards stale evidence', async () => {
   let revoked = false;
   const { wrapper, visible, requests } = await setup(false, { userId: 'user1' }, (req) => {
     if (revoked && req.path.endsWith('/overview/user1')) return { ...overview('user2'), userId: 'user1' };
+    if (revoked && req.path.endsWith('/explain'))
+      return {
+        ...explanation({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' }),
+        actionAllowed: false,
+        decision: 'ACTION_DENIED',
+        actionRoleIds: [],
+        roles: [],
+        scopes: [],
+        recordResult: 'ACTION_DENIED',
+      };
   });
   expect(requests.filter((r) => r.path.endsWith('/overview/user1'))).toHaveLength(1);
   await wrapper.get('.entry button').trigger('click');
@@ -184,8 +215,12 @@ it('reloads a reopened person tab for its original account and discards the last
   revoked = true;
   visible.value = true;
   await flushPromises();
-  expect(wrapper.find('.diagnosis').exists()).toBe(false);
+  expect(requests.filter((r) => r.path.endsWith('/explain'))).toHaveLength(2);
+  expect(wrapper.text()).toContain('未获得「查看」权限');
+  expect(wrapper.text()).not.toContain('功能权限通过');
   expect(wrapper.text()).not.toContain('销售负责人');
+  await wrapper.get('nav button').trigger('click');
+  await flushPromises();
   expect(wrapper.text()).toContain('没有生效的角色分配');
   wrapper.getComponent(UiSelect).vm.$emit('update:value', 'user2');
   await flushPromises();
@@ -568,7 +603,13 @@ it.each([true, false])(
       ],
       () => ({}),
     );
-    const { wrapper, requests, session } = await setup(
+    let accessible = true;
+    let fail = false;
+    let finishEarlierSearch!: (result: unknown) => void;
+    const earlierSearch = new Promise((resolve) => {
+      finishEarlierSearch = resolve;
+    });
+    const { wrapper, requests, session, visible } = await setup(
       true,
       { userId: 'user1', tenantId: 'tenant1' },
       (req) => {
@@ -589,8 +630,16 @@ it.each([true, false])(
             abilities: ['crud'],
             actions: ['query', 'view'].map((actionCode) => ({ actionCode, authorized: allowed })),
           };
+        if (
+          req.path === '/sales.m0/query' &&
+          (req.body as { quickSearch?: string }).quickSearch === '早先搜索'
+        )
+          return earlierSearch;
+        if (req.path === '/sales.m0/query' && fail) return Promise.reject(new Error('list unavailable'));
         if (req.path === '/sales.m0/query')
-          return { records: [{ id: 'contract', title: '同部门合同', enabled: false }], total: 1 };
+          return accessible
+            ? { records: [{ id: 'contract', title: '同部门合同', enabled: false }], total: 1 }
+            : { records: [{ id: 'other', title: '无关合同' }], total: 1 };
       },
       records,
     );
@@ -605,6 +654,13 @@ it.each([true, false])(
     if (allowed) {
       const picker = wrapper.get('.record-field').getComponent(ReferencePicker);
       const dropdown = picker.getComponent(UiSelect);
+      const source = picker.props('provider') as ListRecordPickerProvider;
+      const late = source.searchPage({
+        keyword: '早先搜索',
+        pageNum: 3,
+        pageSize: 20,
+        scope: { selections: [] },
+      });
       dropdown.vm.$emit('search', '同部门');
       await vi.waitFor(() =>
         expect(
@@ -626,6 +682,9 @@ it.each([true, false])(
         expect.objectContaining({ value: 'contract', label: '同部门合同', disabled: false }),
       ]);
       expect(listRequest?.headers?.['X-MuYun-Tenant-Id']).toBe('tenant1');
+      finishEarlierSearch({ records: [{ id: 'contract', title: '旧快照' }], total: 50 });
+      await late;
+      expect(source.selectionOf('contract')?.page.keyword).toBe('同部门');
       dropdown.vm.$emit('update:value', 'contract');
       await flushPromises();
       await wrapper.get('.fields > button').trigger('click');
@@ -635,11 +694,66 @@ it.each([true, false])(
       await flushPromises();
       await wrapper.findAll('nav button')[1]!.trigger('click');
       await flushPromises();
-      expect(wrapper.get('.record-field').findComponent(ReferencePicker).exists()).toBe(false);
-      expect(wrapper.get('.record-field').getComponent(UiInput).props('value')).toBe('');
-      expect(wrapper.find('.diagnosis [aria-live]').exists()).toBe(false);
-      wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'lookup');
+      const selected = () =>
+        wrapper.get('.record-field').getComponent(ReferencePicker).getComponent(UiSelect);
+      const checks = () =>
+        requests.filter(
+          (req) =>
+            req.path.endsWith('/explain') && (req.body as { recordId?: string }).recordId === 'contract',
+        );
+      expect(selected().props('value')).toBe('contract');
+      expect(checks()).toHaveLength(2);
+      const replay = requests.filter(
+        (req) =>
+          req.path === '/sales.m0/query' && (req.body as { quickSearch?: string }).quickSearch === '同部门',
+      );
+      expect(replay).toHaveLength(2);
+      const restore = replay[1];
+      expect(restore?.body).toEqual(listRequest?.body);
+      expect(restore?.body).not.toHaveProperty('conditions');
+      expect(restore?.headers).toMatchObject({ 'X-MuYun-Menu-Id': 'list', 'X-MuYun-Tenant-Id': 'tenant1' });
+      visible.value = false;
       await flushPromises();
+      visible.value = true;
+      await flushPromises();
+      expect(selected().props('options')).toContainEqual(
+        expect.objectContaining({ value: 'contract', label: '同部门合同' }),
+      );
+      expect(checks()).toHaveLength(3);
+      await wrapper.get('header > button').trigger('click');
+      await flushPromises();
+      expect(checks()).toHaveLength(4);
+      expect(
+        requests.filter(
+          (req) =>
+            req.path === '/sales.m0/query' && (req.body as { quickSearch?: string }).quickSearch === '同部门',
+        ),
+      ).toHaveLength(4);
+      visible.value = false;
+      await flushPromises();
+      accessible = false;
+      visible.value = true;
+      await flushPromises();
+      expect(selected().props('options')).not.toContainEqual(
+        expect.objectContaining({ label: '同部门合同' }),
+      );
+      expect(checks()).toHaveLength(4);
+      expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('.diagnosis [aria-live]').exists()).toBe(false);
+      expect(selected().props('placeholder')).toContain('重新选择');
+      selected().vm.$emit('update:value', 'other');
+      await flushPromises();
+      await wrapper.get('.fields > button').trigger('click');
+      await flushPromises();
+      const explained = () => requests.filter((req) => req.path.endsWith('/explain'));
+      expect(explained().at(-1)?.body).toMatchObject({ recordId: 'other' });
+      const beforeFailure = explained().length;
+      fail = true;
+      await wrapper.get('header > button').trigger('click');
+      await flushPromises();
+      expect(explained()).toHaveLength(beforeFailure);
+      expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+      expect(wrapper.find('.diagnosis [aria-live]').exists()).toBe(false);
       session.value = Symbol();
       await flushPromises();
       expect(wrapper.find('.record-field').exists()).toBe(false);
@@ -925,3 +1039,160 @@ it.each([
     expect(rows[1]!.text()).not.toContain(label);
   },
 );
+
+it('restores the operator’s current panel and conditions while a different verification link supersedes them', async () => {
+  const url = { userId: 'user1', tenantId: 'tenant1', moduleAlias: 'sales.m0', actionCode: 'export' };
+  const { wrapper, props, visible, requests, setTitle } = await setup(false, url);
+  const checks = () => requests.filter((req) => req.path.endsWith('/explain'));
+  expect(setTitle).toHaveBeenLastCalledWith('inspection', 'zsan · 导出');
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+  await flushPromises();
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'dept-contract');
+  await flushPromises();
+  await wrapper.get('.fields > button').trigger('click');
+  await flushPromises();
+  expect(checks()).toHaveLength(2);
+  await wrapper.get('nav button').trigger('click');
+  await flushPromises();
+  expect(setTitle).toHaveBeenLastCalledWith('inspection', 'zsan · 权限查询');
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.find('.overview').exists()).toBe(true);
+  expect(checks()).toHaveLength(2);
+  await wrapper.findAll('nav button')[1]!.trigger('click');
+  await flushPromises();
+  expect(wrapper.getComponent(UiInput).props('value')).toBe('dept-contract');
+  expect(checks()).toHaveLength(3);
+  expect(checks().at(-1)?.body).toMatchObject({ recordId: 'dept-contract', actionCode: 'export' });
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'draft-only');
+  await flushPromises();
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.getComponent(UiInput).props('value')).toBe('draft-only');
+  expect(checks()).toHaveLength(3);
+  visible.value = false;
+  await flushPromises();
+  props.value = { ...url, actionCode: 'view' };
+  visible.value = true;
+  await flushPromises();
+  expect(setTitle).toHaveBeenLastCalledWith('inspection', 'zsan · 查看');
+  expect(wrapper.getComponent(UiInput).props('value')).toBe('');
+  expect(checks()).toHaveLength(4);
+  expect(checks().at(-1)?.body).toEqual({ userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' });
+});
+
+it('drops hidden record input across sessions and does not automatically inspect an unlisted action', async () => {
+  let removed = false;
+  const { wrapper, visible, session, requests } = await setup(false, { userId: 'user1' }, (req) => {
+    if (removed && req.path.endsWith('/overview/user1')) return { ...overview(), actions: [] };
+  });
+  await wrapper.get('.entry button').trigger('click');
+  await flushPromises();
+  wrapper.getComponent(UiRadioGroup).vm.$emit('update:value', 'id');
+  await flushPromises();
+  wrapper.getComponent(UiInput).vm.$emit('update:value', 'private-contract');
+  await flushPromises();
+  await wrapper.get('.fields > button').trigger('click');
+  await flushPromises();
+  visible.value = false;
+  await flushPromises();
+  removed = true;
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.find('.diagnosis [aria-live]').exists()).toBe(false);
+  expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+  visible.value = false;
+  await flushPromises();
+  session.value = Symbol();
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.find('.overview').exists()).toBe(true);
+  await wrapper.findAll('nav button')[1]!.trigger('click');
+  await flushPromises();
+  expect(wrapper.getComponent(UiInput).props('value')).toBe('');
+  expect(requests.filter((req) => req.path.endsWith('/explain'))).toHaveLength(2);
+});
+
+it('distinguishes clicking the same verification again from simply focusing the cached tab', async () => {
+  const { wrapper, visible, requests, reopen } = await setup(false, {
+    userId: 'user1',
+    tenantId: 'tenant1',
+    moduleAlias: 'sales.m0',
+    actionCode: 'export',
+  });
+  const checks = () => requests.filter((req) => req.path.endsWith('/explain'));
+  expect(checks()).toHaveLength(1);
+  await wrapper.get('nav button').trigger('click');
+  await flushPromises();
+  wrapper.get('.overview').getComponent(UiInput).vm.$emit('update:value', '销售');
+  await flushPromises();
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  expect(wrapper.get('.overview').getComponent(UiInput).props('value')).toBe('销售');
+  expect(checks()).toHaveLength(1);
+  visible.value = false;
+  await flushPromises();
+  reopen();
+  visible.value = true;
+  await flushPromises();
+  expect(checks()).toHaveLength(2);
+  expect(checks().at(-1)?.body).toMatchObject({ actionCode: 'export' });
+  expect(wrapper.find('.fields').exists()).toBe(true);
+});
+
+it('does not consume a verification request before a slow overview is superseded', async () => {
+  let release!: (value: ReturnType<typeof overview>) => void;
+  const pending = new Promise<ReturnType<typeof overview>>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  const { visible, requests } = await setup(
+    false,
+    { userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'export' },
+    (req) => {
+      if (req.path.endsWith('/overview/user1') && ++calls === 1) return pending;
+    },
+  );
+  visible.value = false;
+  await flushPromises();
+  visible.value = true;
+  await flushPromises();
+  release(overview());
+  await flushPromises();
+  const checks = requests.filter((req) => req.path.endsWith('/explain'));
+  expect(checks).toHaveLength(1);
+  expect(checks[0]?.body).toMatchObject({ userId: 'user1', actionCode: 'export' });
+});
+
+it('does not use the previous catalogue while a fresh overview is pending', async () => {
+  let release!: (value: ReturnType<typeof overview>) => void;
+  const pending = new Promise<ReturnType<typeof overview>>((resolve) => {
+    release = resolve;
+  });
+  let refresh = false;
+  const { wrapper, requests } = await setup(
+    false,
+    { userId: 'user1', moduleAlias: 'sales.m0', actionCode: 'view' },
+    (req) => {
+      if (req.path.endsWith('/overview/user1') && refresh) return pending;
+    },
+  );
+  expect(wrapper.text()).toContain('功能权限通过');
+  refresh = true;
+  await wrapper.get('header > button').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('.fields').exists()).toBe(false);
+  expect(wrapper.find('.overview').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('功能权限通过');
+  release({ ...overview(), actions: [] });
+  await flushPromises();
+  expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
+  expect(requests.filter((req) => req.path.endsWith('/explain'))).toHaveLength(1);
+});

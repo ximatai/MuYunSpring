@@ -1,5 +1,9 @@
 import { defineAsyncComponent } from 'vue';
-import { createWorkspaceViewDescriptor, useWorkbenchNavigation } from '@muyun/platform-workbench';
+import {
+  createWorkspaceViewDescriptor,
+  pageDescriptorToUrl,
+  useWorkbenchNavigation,
+} from '@muyun/platform-workbench';
 import { useLanguageContext } from '@muyun/web-core';
 import { defineWorkspaceView } from '../platform-admin-runtime/workspaceViewContract';
 
@@ -22,6 +26,7 @@ export const permissionQueryWorkspaceView = defineWorkspaceView<InspectionTarget
   presentations: ['tab'],
   titleKey: 'platform.role.inspection',
   titleOf: () => '权限查询',
+  tabIdentityParamsOf: ({ userId, tenantId }) => ({ userId, ...(tenantId ? { tenantId } : {}) }),
   parse(query) {
     const { userId, tenantId, moduleAlias, actionCode } = query;
     if (typeof userId !== 'string' || !userId.trim()) return;
@@ -43,19 +48,21 @@ export function usePermissionInspection() {
   const navigation = useWorkbenchNavigation();
   const language = useLanguageContext();
   function inspect(userId: string, tenantId?: string, action?: InspectionAction) {
-    navigation?.openPage(
-      createWorkspaceViewDescriptor(
-        permissionQueryWorkspaceView,
-        {
-          userId,
-          ...(tenantId ? { tenantId } : {}),
-          ...(action ? { moduleAlias: action.moduleAlias, actionCode: action.actionCode } : {}),
-        },
-        'tab',
-        undefined,
-        language,
-      ),
+    const target = createWorkspaceViewDescriptor(
+      permissionQueryWorkspaceView,
+      {
+        userId,
+        ...(tenantId ? { tenantId } : {}),
+        ...(action ? { moduleAlias: action.moduleAlias, actionCode: action.actionCode } : {}),
+      },
+      'tab',
+      undefined,
+      language,
     );
+    // A verification link updates the action in the existing account tab. Opening an account
+    // without a new action simply focuses that tab, preserving the administrator's current work.
+    if (action) navigation?.openRoute(pageDescriptorToUrl(target));
+    else navigation?.openPage(target);
   }
   return { canNavigate: !!navigation, inspect };
 }

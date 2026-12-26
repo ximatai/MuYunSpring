@@ -7,8 +7,21 @@ import {
   type HttpClient,
   type LanguageContext,
 } from '@muyun/web-core';
-import type { ReferencePickerCandidate, ReferencePickerProvider } from './referencePickerModel';
+import type {
+  ReferencePickerCandidate,
+  ReferencePickerPageRequest,
+  ReferencePickerProvider,
+} from './referencePickerModel';
 import type { RecordPickerRecord } from './recordPickerConstraints';
+
+/** Restore a selection by re-running its published list, without retaining business data. */
+export interface ListRecordSelection {
+  id: string;
+  page: ReferencePickerPageRequest;
+}
+export interface ListRecordPickerProvider extends ReferencePickerProvider {
+  selectionOf(id: string): ListRecordSelection | undefined;
+}
 
 /** Locate an existing record using the operator's own published business list, never a reference grant. */
 export async function createListRecordPickerProvider(
@@ -16,7 +29,7 @@ export async function createListRecordPickerProvider(
   menu: MenuRecord,
   language: LanguageContext,
   active: () => boolean = () => true,
-): Promise<ReferencePickerProvider | undefined> {
+): Promise<ListRecordPickerProvider | undefined> {
   const { moduleAlias, id } = menu;
   if (!moduleAlias || !id || menu.entryParamsJson || menu.defaultQueryTemplateId) return;
   const { entry } = await createPageBootstrapClient(http).byMenu(id);
@@ -49,17 +62,24 @@ export async function createListRecordPickerProvider(
   const schema = await context.crud.querySchema({ uiConfigId });
   const fields = page?.quickSearchFields ?? schema.quickSearch.fields;
   if (!active() || !fields.length || !schema.quickSearch.enabled || schema.externalCriteria?.length) return;
-  const known = new Map<string, ReferencePickerCandidate>();
+  let searchRevision = 0;
+  const known = new Map<string, { candidate: ReferencePickerCandidate; page: ReferencePickerPageRequest }>();
   return {
     identity: { targetModuleAlias: moduleAlias, source: { kind: 'businessPurpose', id: 'menu-list:' + id } },
-    async searchPage({ keyword, pageNum, pageSize }) {
+    selectionOf(id) {
+      const row = known.get(id);
+      return row && { id, page: row.page };
+    },
+    async searchPage(request) {
+      const { keyword, pageNum, pageSize } = request;
       if (!active()) return { records: [], total: 0 };
+      const revision = ++searchRevision;
       const result = await context.crud.query({
         uiConfigId,
         page: { pageNum, pageSize },
         ...(keyword ? { quickSearch: keyword, quickSearchFields: fields } : {}),
       });
-      if (!active()) return { records: [], total: 0 };
+      if (!active() || revision !== searchRevision) return { records: [], total: 0 };
       const records = result.records.flatMap((record) => {
         if (!record.id) return [];
         const title =
@@ -70,13 +90,13 @@ export async function createListRecordPickerProvider(
           title,
           subtitle: record.code && record.code !== title ? record.code : undefined,
         };
-        known.set(record.id, candidate);
+        known.set(record.id, { candidate, page: request });
         return [candidate];
       });
       return { records, total: result.total };
     },
     async resolve(ids) {
-      return ids.flatMap((key) => known.get(key) ?? []);
+      return ids.flatMap((key) => known.get(key)?.candidate ?? []);
     },
   };
 }

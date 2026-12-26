@@ -802,6 +802,13 @@ function findMenuById(nodes: WorkbenchStartupState['menus'], menuId: string): Me
   return undefined;
 }
 
+// Locked and session-restored workspaces can have a stable tab key without an InstanceKey.
+export function renameWorkbenchTab(tabs: MenuTab[], key: string, title: string): MenuTab[] {
+  const target =
+    tabs.find((tab) => tab.instanceKey === key) ?? tabs.find((tab) => !tab.instanceKey && tab.key === key);
+  return target ? tabs.map((tab) => (tab === target ? withWorkbenchTabTitle(tab, title) : tab)) : tabs;
+}
+
 /** An explicit caller title owns the label and replaces any default presentation resource. */
 export function withWorkbenchTabTitle(tab: MenuTab, title: string): MenuTab {
   return {
