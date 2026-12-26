@@ -207,6 +207,10 @@ GitHub Actions 的常规发布；恢复完成后应修正对应的 CI 或凭据�
 registry 都完整后，从原 tag 补建 GitHub Release，并手动运行 `Development Version Rollover` workflow，填写
 `released_version=X.Y.Z`，以同一套 CAS 校验推进开发版本。
 
+## 0.26.48 权限升级
+
+保留旧授权数据的部署须在切换应用前完成[存量权限盘点与校准](platform/topics/identity-permission/PERMISSION_CALIBRATION.md)。使用 0.26.47 库副本检查旧枚举、角色组、分配来源和账号管理范围。新版本不会自动推断旧的组合授权。发布平台构件和转换项目数据分开验收。
+
 ## pre-FieldSpec schema 升级
 
 `FieldCatalogLegacySchemaBridge` 已移除，不再由 `local` profile 自动修改数据库。升级保留该阶段数据库的环境，应先停止应用并备份，再执行：
