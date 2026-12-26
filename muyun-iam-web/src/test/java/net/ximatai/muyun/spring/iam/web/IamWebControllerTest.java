@@ -1495,7 +1495,7 @@ class IamWebControllerTest {
                                 new RoleDataScopePolicyCatalog.Option(DataScopePolicy.REFERENCE_DEPENDENCY,
                                         "引用依赖")),
                         List.of(new RoleDataScopePolicyCatalog.ReferenceDependency(
-                                "score.studentId", "学生", "school.student", "学生", "view", "查看"))));
+                                "score.studentId", "学生", "school.student", "学生", "view", "查看")), false));
 
         mvc().perform(get("/iam.role/dataScopePolicyCatalog/{roleId}", "role-1")
                         .queryParam("moduleAlias", "sales.score"))

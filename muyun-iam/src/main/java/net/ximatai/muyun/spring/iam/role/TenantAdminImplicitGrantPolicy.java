@@ -6,9 +6,10 @@ import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.util.PlatformNameRules;
 import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
+import net.ximatai.muyun.spring.iam.employee.EmployeeService;
+import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -37,6 +38,18 @@ public class TenantAdminImplicitGrantPolicy {
                 "grantableActionResolver must not be null");
     }
 
+    /** Inspection and reverse assignment expose a complete identity. An ordinary role cannot delegate them. */
+    static boolean administratorOnly(String module, String action, String permission) {
+        return reserved(module, action) || reserved(module, permission);
+    }
+
+    private static boolean reserved(String module, String permission) {
+        return RolePermissionExplanationService.MODULE_ALIAS.equals(module)
+                || (RoleService.MODULE_ALIAS.equals(module) && "explainPermissions".equals(permission))
+                || ("manageRoles".equals(permission)
+                    && (UserAccountService.MODULE_ALIAS.equals(module) || EmployeeService.MODULE_ALIAS.equals(module)));
+    }
+
     public boolean grants(CurrentUser user, String moduleAlias, String actionCode, String permissionActionCode) {
         if (user == null || user.system() || user.tenantId() == null || user.tenantId().isBlank()
                 || moduleAlias == null || moduleAlias.isBlank() || actionCode == null || actionCode.isBlank()) {
@@ -57,7 +70,7 @@ public class TenantAdminImplicitGrantPolicy {
                 || (SYSTEM_TENANT_MODULES.contains(moduleAlias) && !currentTenantReference)) {
             return false;
         }
-        return grantableActionResolver.resolve(List.of(moduleAlias)).stream()
+        return grantableActionResolver.availableActions(moduleAlias).stream()
                 .anyMatch(action -> actionCode.equals(action.actionCode())
                         || (permissionActionCode != null && permissionActionCode.equals(action.permissionActionCode())));
     }

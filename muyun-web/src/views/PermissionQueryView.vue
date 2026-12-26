@@ -1,0 +1,443 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { useLanguageContext, useModuleHttpClient, withHttpHeaders } from '@muyun/web-core';
+import type {
+  RolePermissionAction,
+  RolePermissionExplanation,
+  RolePermissionOverview,
+  UserSelectorItem,
+} from '@muyun/web-contracts';
+import { presentPlatformError } from '@muyun/platform-components';
+import { UiButton, UiEmpty, UiInput, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
+import { createRoleGrantClient } from './roleGrantClient';
+import { membershipLabels } from './roleMembership';
+import { rolePresentation } from './rolePresentation';
+import RolePermissionOverviewPanel from './RolePermissionOverviewPanel.vue';
+import PermissionDiagnosis from './PermissionDiagnosis.vue';
+import { useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
+import RoleTenantPicker from './RoleTenantPicker.vue';
+
+const props = defineProps<{ userId?: string; tenantId?: string }>();
+const user = useCurrentUserContext();
+const system = computed(() => !!user?.value?.system);
+const tenant = ref(props.tenantId);
+const language = useLanguageContext();
+const t = language.t;
+const { job } = membershipLabels(language);
+const client = createRoleGrantClient(
+  withHttpHeaders(useModuleHttpClient(), () => ({
+    'X-MuYun-Tenant-Id': system.value ? tenant.value : undefined,
+  })),
+);
+const { actionTitle } = rolePresentation(language);
+const users = shallowRef<UserSelectorItem[]>([]);
+const keyword = ref('');
+const selected = ref('');
+const accountsLoading = ref(false);
+const unavailable = ref(false);
+const overviewError = ref(false);
+const overview = shallowRef<RolePermissionOverview>();
+const loading = ref(false);
+const mode = ref<'overview' | 'diagnose'>('overview');
+const moduleAlias = ref('');
+const actionCode = ref('');
+const recordId = ref('');
+const inspecting = ref(false);
+const result = shallowRef<RolePermissionExplanation>();
+const scroll = ref<HTMLElement>();
+let searchRevision = 0;
+let accountRevision = 0;
+let inspectionRevision = 0;
+let nextPage = 1;
+let timer: ReturnType<typeof setTimeout> | undefined;
+const options = computed(() => {
+  const items = users.value.map((user) => ({
+    label: [user.employeeTitle, user.username, user.departmentTitle].filter(Boolean).join(' · ') || user.id,
+    value: user.id,
+  }));
+  if (selected.value && !items.some((item) => item.value === selected.value)) {
+    items.unshift({ label: overview.value?.username || selected.value, value: selected.value });
+  }
+  return items;
+});
+const moduleOptions = computed(() =>
+  (overview.value?.modules ?? []).map((m) => ({
+    label: [m.applicationTitle, m.title].filter(Boolean).join(' / '),
+    value: m.moduleAlias,
+  })),
+);
+const actions = computed(() =>
+  (overview.value?.actions ?? [])
+    .filter((a) => a.moduleAlias === moduleAlias.value)
+    .map((a) => ({ label: actionTitle(a), value: a.actionCode })),
+);
+const titles = computed(() => new Map(overview.value?.roles.map((r) => [r.id, r.title])));
+watch(
+  () => props.tenantId,
+  (value) => {
+    tenant.value = value;
+  },
+  { flush: 'sync' },
+);
+function report(cause: unknown) {
+  presentPlatformError(cause, { language, source: 'permission-query', phase: 'load' });
+}
+async function list(page = 1) {
+  if (page < 1) return;
+  const request = ++searchRevision;
+  accountsLoading.value = true;
+  try {
+    const response = await client.inspectionAccounts({
+      keyword: keyword.value.trim() || undefined,
+      page: { pageNum: page, pageSize: 40 },
+    });
+    if (request !== searchRevision) return;
+    users.value = page === 1 ? response.records : [...users.value, ...response.records];
+    unavailable.value = false;
+    nextPage = page < response.pages ? page + 1 : 0;
+  } catch (cause) {
+    if (request !== searchRevision) return;
+    unavailable.value = true;
+    report(cause);
+  } finally {
+    if (request === searchRevision) accountsLoading.value = false;
+  }
+}
+function search(value: string) {
+  if (timer) clearTimeout(timer);
+  keyword.value = value;
+  searchRevision++;
+  nextPage = 0;
+  timer = setTimeout(() => void list(), 230);
+}
+function clearResult() {
+  inspectionRevision++;
+  inspecting.value = false;
+  result.value = undefined;
+}
+function chooseModule(value: unknown) {
+  moduleAlias.value = String(value ?? '');
+  actionCode.value = '';
+  recordId.value = '';
+}
+watch([moduleAlias, actionCode, recordId], clearResult, { flush: 'sync' });
+async function chooseAccount(value: unknown) {
+  const userId = String(value ?? '');
+  const request = ++accountRevision;
+  selected.value = userId;
+  overview.value = undefined;
+  overviewError.value = false;
+  clearResult();
+  chooseModule('');
+  mode.value = 'overview';
+  loading.value = !!userId;
+  if (keyword.value) search('');
+  if (!userId) return;
+  try {
+    const account = await client.overview(userId);
+    if (accountRevision === request && userId === account.userId) overview.value = account;
+  } catch (cause) {
+    if (accountRevision !== request) return;
+    overviewError.value = true;
+    report(cause);
+  } finally {
+    if (accountRevision === request) loading.value = false;
+  }
+}
+function changeMode(next: 'overview' | 'diagnose') {
+  mode.value = next;
+  if (scroll.value) scroll.value.scrollTop = 0;
+}
+function diagnose(action: RolePermissionAction) {
+  changeMode('diagnose');
+  chooseModule(action.moduleAlias);
+  actionCode.value = action.actionCode;
+  void inspect();
+}
+async function inspect() {
+  if (!overview.value || !actionCode.value || !moduleAlias.value || inspecting.value) return;
+  const request = ++inspectionRevision;
+  inspecting.value = true;
+  result.value = undefined;
+  try {
+    const evidence = await client.explain({
+      userId: selected.value,
+      moduleAlias: moduleAlias.value,
+      actionCode: actionCode.value,
+      recordId: recordId.value.trim() || undefined,
+    });
+    if (request === inspectionRevision) result.value = evidence;
+  } catch (cause) {
+    if (request === inspectionRevision) report(cause);
+  } finally {
+    if (request === inspectionRevision) inspecting.value = false;
+  }
+}
+watch(
+  [() => props.userId, tenant, system],
+  async ([userId, value], _, onCleanup) => {
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    if (timer) clearTimeout(timer);
+    searchRevision++;
+    accountsLoading.value = false;
+    unavailable.value = false;
+    keyword.value = '';
+    users.value = [];
+    nextPage = 0;
+    await chooseAccount(!system.value || (value && value === props.tenantId) ? userId : undefined);
+    if (active && (!system.value || value) && !overviewError.value) await list();
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (timer) clearTimeout(timer);
+  searchRevision++;
+  accountRevision++;
+  inspectionRevision++;
+});
+</script>
+<template>
+  <main class="permission-query">
+    <header>
+      <h2>{{ t('platform.role.inspection', '权限查询') }}</h2>
+      <RoleTenantPicker v-if="system" v-model:value="tenant" />
+      <UiSelect
+        :disabled="system && !tenant"
+        :value="selected || undefined"
+        :options="options"
+        :loading="accountsLoading"
+        :aria-label="t('platform.role.account', '账号')"
+        show-search
+        :filter-option="false"
+        :placeholder="t('platform.role.search-user', '输入账号名搜索')"
+        @search="search"
+        @reach-end="!accountsLoading && list(nextPage)"
+        @update:value="chooseAccount"
+      />
+      <UiButton
+        :disabled="loading || inspecting || (system && !tenant)"
+        icon-name="reload"
+        @click="selected ? chooseAccount(selected) : list()"
+      >
+        {{ t('platform.role.refresh', '刷新') }}
+      </UiButton>
+    </header>
+    <div v-if="loading" class="center"><UiSpin :tip="t('platform.role.checking', '正在查询权限')" /></div>
+    <div v-else-if="!overview" class="center">
+      <UiEmpty
+        :description="
+          system && !tenant
+            ? t('platform.role.select-tenant', '选择目标租户')
+            : unavailable || overviewError
+              ? t(
+                  'platform.role.admin-only',
+                  '查询不可用。请确认已进入有效租户，具有管理员权限，且目标账号已启用。',
+                )
+              : t('platform.role.select-account', '请选择当前租户的账号，查看权限来源或诊断具体操作。')
+        "
+      />
+    </div>
+    <template v-else>
+      <nav>
+        <UiButton type="text" :selected="mode === 'overview'" @click="changeMode('overview')">
+          {{ t('platform.role.overview', '权限概览') }}
+        </UiButton>
+        <UiButton type="text" :selected="mode === 'diagnose'" @click="changeMode('diagnose')">
+          {{ t('platform.role.diagnosis', '权限诊断') }}
+        </UiButton>
+      </nav>
+      <div ref="scroll" class="scroll">
+        <div v-if="mode === 'overview'" class="overview">
+          <section>
+            <h3>{{ t('platform.role.identity', '角色与身份') }}</h3>
+            <p v-if="overview.tenantAdministrator" class="admin">
+              {{ t('platform.role.admin-help', '此账号是租户管理员，部分操作由管理员身份直接允许。') }}
+            </p>
+            <div v-for="(source, i) in overview.sources" :key="i" class="source">
+              <strong>{{ titles.get(source.roleId) }}</strong>
+              <small v-if="source.groupRoleId">{{
+                t('platform.role.via-group', '来自角色组「{name}」', { name: titles.get(source.groupRoleId) })
+              }}</small>
+              <small v-else>{{
+                source.sourceType === 'employment'
+                  ? t('platform.role.by-job', '按任职分配')
+                  : t('platform.role.by-account', '按账号分配')
+              }}</small>
+              <small v-if="source.sourceType === 'employment' && overview.positions[source.sourceId]">
+                {{ job(overview.positions[source.sourceId]!) }}
+              </small>
+            </div>
+            <p v-if="!overview.sources.length">
+              {{
+                t('platform.role.no-roles-for-user', '此账号没有生效的角色分配。默认规则仍可能允许部分操作。')
+              }}
+            </p>
+          </section>
+          <section>
+            <h3>{{ t('platform.role.configuration', '角色授予的功能与范围') }}</h3>
+            <RolePermissionOverviewPanel
+              inspect
+              :roles="overview.roles"
+              :modules="overview.modules"
+              @diagnose="diagnose"
+            />
+          </section>
+        </div>
+        <div v-else class="diagnosis">
+          <div class="fields">
+            <label
+              >{{ t('platform.role.module', '模块')
+              }}<UiSelect
+                :options="moduleOptions"
+                :value="moduleAlias || undefined"
+                show-search
+                :placeholder="t('platform.role.select-module-hint', '选择模块')"
+                @update:value="chooseModule"
+            /></label>
+            <label
+              >{{ t('platform.role.action', '动作')
+              }}<UiSelect
+                :options="actions"
+                :value="actionCode || undefined"
+                :disabled="!moduleAlias"
+                show-search
+                :placeholder="t('platform.role.select-action', '选择动作')"
+                @update:value="actionCode = String($event ?? '')"
+            /></label>
+            <label
+              >{{ t('platform.role.record-id', '记录标识（可选）')
+              }}<UiInput
+                v-model:value="recordId"
+                allow-clear
+                :placeholder="t('platform.role.record-hint', '输入要检查的记录 ID')"
+            /></label>
+            <UiButton
+              type="primary"
+              icon-name="search"
+              :disabled="!moduleAlias || !actionCode"
+              :loading="inspecting"
+              @click="inspect"
+            >
+              {{ t('platform.role.diagnose', '诊断') }}
+            </UiButton>
+          </div>
+          <PermissionDiagnosis v-if="result" :result="result" :overview="overview" />
+          <p v-else>
+            {{
+              t(
+                'platform.role.diagnosis-prompt',
+                '选定动作查看功能权限和数据范围。填写记录标识后，还会检查该记录是否满足权限条件。',
+              )
+            }}
+          </p>
+        </div>
+      </div>
+    </template>
+  </main>
+</template>
+<style scoped>
+.permission-query {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--muyun-surface);
+  border: 1px solid var(--muyun-border-color);
+  border-radius: 10px;
+  container: permission-query / inline-size;
+  overflow: hidden;
+  font-size: 14px;
+}
+header,
+nav,
+.fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 18px 22px;
+  gap: 12px;
+}
+header :deep(.ant-select) {
+  flex: 1 1 200px;
+  max-width: 430px;
+  min-width: 0;
+}
+nav {
+  padding-top: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--muyun-border-color);
+}
+h2,
+h3 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0 16px 0 0;
+}
+h3 {
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+p,
+small {
+  color: var(--muyun-text-muted);
+  line-height: 1.6;
+}
+.center {
+  display: grid;
+  place-items: center;
+  flex: 1;
+}
+.scroll {
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 22px;
+}
+.overview {
+  display: grid;
+  grid-template-columns: minmax(215px, 26%) minmax(0, 1fr);
+  gap: 28px;
+}
+.source {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--muyun-border-color);
+}
+.admin {
+  background: var(--muyun-selected);
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--muyun-primary);
+}
+.fields {
+  align-items: end;
+  padding: 0;
+  margin-bottom: 22px;
+}
+.fields label {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 170px;
+  min-width: 0;
+}
+@container permission-query (max-width:740px) {
+  .overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  header,
+  nav,
+  .scroll {
+    padding: 12px;
+  }
+  h2 {
+    width: 100%;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
+import net.ximatai.muyun.spring.iam.role.RoleMembershipService;
+import net.ximatai.muyun.spring.iam.role.RoleMemberDirectory;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.PageResult;
@@ -30,6 +33,7 @@ import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.common.util.Preconditions;
 import net.ximatai.muyun.spring.iam.role.GrantableAction;
+import net.ximatai.muyun.spring.iam.role.RoleWorkspaceService;
 import net.ximatai.muyun.spring.iam.role.RoleGrantableActionResolver;
 import net.ximatai.muyun.spring.iam.role.AccountRoleGrant;
 import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
@@ -71,7 +75,7 @@ import java.util.stream.Stream;
 
 @RestController
 @PlatformStaticModule(application = net.ximatai.muyun.spring.iam.application.IamApplication.class,
-        alias = "iam.role", title = "角色管理")
+        alias = "iam.role", title = "角色管理", route = "/iam/role")
 @StaticModuleTenantScopePolicy(requireActiveTenant = false)
 @StaticModuleOpenApi
 @PlatformMenu(parent = PlatformMenuGroups.IDENTITY, order = 70)
@@ -96,6 +100,7 @@ public class RoleWebController extends WebSupport<RoleService> implements
     private final PlatformModuleService platformModuleService;
     private EmployeeEmploymentReadService employeeEmploymentReadService;
     private RolePermissionExplanationService explanations;
+    private RoleWorkspaceService workspace;
     private TenantApplicationService tenantApplicationService;
     private RoleAccountCandidateQueryService roleAccountCandidateQueryService;
     private RoleScopeSelectionFacade roleScopeSelectionFacade;
@@ -225,6 +230,96 @@ public class RoleWebController extends WebSupport<RoleService> implements
     @Override
     public Optional<String> tenantIdForExistingRecord(String id) {
         return tenantIdForRole(service().select(id));
+    }
+
+    private RoleMembershipService memberships;
+    private RoleMemberDirectory memberDirectory;
+
+    @Autowired
+    void setMemberships(RoleMembershipService memberships, RoleMemberDirectory memberDirectory) {
+        this.memberships = memberships;
+        this.memberDirectory = memberDirectory;
+    }
+
+    private <T> T inMembershipTenant(String roleId, RoleAssignmentType type, String targetTenantId, Supplier<T> operation) {
+        String tenantId = memberships.tenant(roleId, type, targetTenantId);
+        return MutationTenantScopeExecutor.forAuthoritativeTenantScope(tenantId, operation);
+    }
+
+    @PostMapping("/{roleId}/employment-members/candidates")
+    @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public WebPageResponse<RoleMemberDirectory.Person> employmentCandidates(
+            @PathVariable String roleId, @RequestBody AccountRoleCandidateRequest request) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT,
+                request.targetTenantId(), () -> {
+                    var page = request.pageOrDefault();
+                    var result = memberDirectory.people(request.keyword(), PageRequest.of(page.pageNum(), page.pageSize()));
+                    return new WebPageResponse<>(result.getRecords(), result.getTotal(), result.getPageNum(),
+                            result.getPageSize(), result.getPages(), result.isTotalKnown(), null);
+                }));
+    }
+
+    @GetMapping("/{roleId}/account-members")
+    @CustomActionEndpoint(value = "accountRoleGrants", title = "账号角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public List<RoleMembershipService.Assignment> accountMembers(@PathVariable String roleId,
+            @RequestParam(required = false) String targetTenantId) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.ACCOUNT, targetTenantId,
+                () -> memberships.roster(roleId, RoleAssignmentType.ACCOUNT)));
+    }
+
+    @GetMapping("/{roleId}/account-members/count")
+    @CustomActionEndpoint(value = "accountRoleGrants", title = "账号角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public long accountAssignmentCount(@PathVariable String roleId,
+            @RequestParam(required = false) String targetTenantId) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.ACCOUNT, targetTenantId,
+                () -> memberships.assignmentCount(roleId, RoleAssignmentType.ACCOUNT)));
+    }
+
+    @PostMapping("/{roleId}/account-members")
+    @CustomActionEndpoint(value = "accountRoleGrants", title = "账号角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    @BusinessMutation
+    public int changeAccountMembers(@PathVariable String roleId, @RequestParam(required = false) String targetTenantId,
+            @RequestBody RoleMembershipService.Changes request) {
+        return roleRecordScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.ACCOUNT, targetTenantId, () -> {
+            int count = memberships.changeRoster(roleId, RoleAssignmentType.ACCOUNT, request);
+            reportGrantMutation("iam.role.members-saved", "角色成员已保存", count > 0);
+            return count;
+        }));
+    }
+
+    @GetMapping("/{roleId}/employment-members")
+    @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public List<RoleMembershipService.Assignment> employmentMembers(@PathVariable String roleId,
+            @RequestParam(required = false) String targetTenantId) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId,
+                () -> memberships.roster(roleId, RoleAssignmentType.EMPLOYMENT)));
+    }
+
+    @GetMapping("/{roleId}/employment-members/count")
+    @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public long employmentAssignmentCount(@PathVariable String roleId,
+            @RequestParam(required = false) String targetTenantId) {
+        return roleReadScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId,
+                () -> memberships.assignmentCount(roleId, RoleAssignmentType.EMPLOYMENT)));
+    }
+
+    @PostMapping("/{roleId}/employment-members")
+    @CustomActionEndpoint(value = "employmentRoleGrants", title = "任职角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    @BusinessMutation
+    public int changeEmploymentMembers(@PathVariable String roleId, @RequestParam(required = false) String targetTenantId,
+            @RequestBody RoleMembershipService.Changes request) {
+        return roleRecordScope(roleId, () -> inMembershipTenant(roleId, RoleAssignmentType.EMPLOYMENT, targetTenantId, () -> {
+            int count = memberships.changeRoster(roleId, RoleAssignmentType.EMPLOYMENT, request);
+            reportGrantMutation("iam.role.members-saved", "角色成员已保存", count > 0);
+            return count;
+        }));
     }
 
     @GetMapping("/{roleId}/account-grants")
@@ -428,6 +523,32 @@ public class RoleWebController extends WebSupport<RoleService> implements
     void setPermissionExplanationService(RolePermissionExplanationService explanations) {
         this.explanations = explanations;
     }
+
+    @Autowired
+    void setRoleWorkspaceService(RoleWorkspaceService workspace) {
+        this.workspace = workspace;
+    }
+
+    @GetMapping("/{roleId}/permissions")
+    @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    public RoleWorkspaceService.Workspace permissions(@PathVariable String roleId) {
+        return roleReadScope(roleId, () -> workspace.load(roleId));
+    }
+
+    @PostMapping("/{roleId}/copy")
+    @CustomActionEndpoint(value = "rolePermissions", title = "角色授权",
+            level = PlatformActionLevel.RECORD, dataAuth = true, recordIdPathVariable = "roleId")
+    @BusinessMutation
+    public String copyRole(@PathVariable String roleId, @RequestBody CopyRequest request) {
+        return roleRecordScope(roleId, () -> {
+            String id = workspace.copy(roleId, request.title());
+            reportGrantMutation("iam.role.copied", "角色已复制", true);
+            return id;
+        });
+    }
+
+    public record CopyRequest(String title) {}
 
     @PostMapping("/permissions/explain")
     @CustomActionEndpoint(value = "explainPermissions", title = "解释权限", level = PlatformActionLevel.LIST)

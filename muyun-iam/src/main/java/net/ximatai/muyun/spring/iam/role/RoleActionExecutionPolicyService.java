@@ -98,10 +98,28 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
         return view;
     }
 
+    private ActionAuthorizationResult authorizeAdministrator(ActionExecutionContext context) {
+        var user = context.currentUser().orElseThrow(() -> new AuthenticationRequiredException("action requires current user"));
+        if (user.passwordChangeRequired() || ActingContextHolder.current().isPresent()
+                || TenantContext.backgroundJobType().isPresent()) {
+            throw new PlatformAccessDeniedException("Administrator identity required");
+        }
+        if (user.system()) return ActionAuthorizationResult.allowed(context, DECISION_SYSTEM_USER);
+        requireOpenedApplication(user, context.moduleAlias());
+        if (tenantAdminImplicitGrantPolicy.grants(user, context.moduleAlias(), context.actionPolicy())) {
+            return ActionAuthorizationResult.allowed(context, DECISION_TENANT_ADMIN_GRANTED);
+        }
+        throw new PlatformAccessDeniedException("Administrator identity required");
+    }
+
     private ActionAuthorizationResult authorizeSingle(ActionExecutionContext context) {
         if ("platform.system_action_whitelist".equals(context.moduleAlias())
                 && context.currentUser().filter(user -> user.system() && !user.passwordChangeRequired()).isEmpty())
             throw new PlatformAccessDeniedException("System action whitelist requires platform administrator");
+        if (TenantAdminImplicitGrantPolicy.administratorOnly(context.moduleAlias(), context.actionCode(),
+                context.actionPolicy().permissionActionCode())) {
+            return authorizeAdministrator(context);
+        }
         if (TenantContext.backgroundJobType().isPresent()) {
             var policy = jobSystemPolicies == null ? null : jobSystemPolicies.getIfAvailable();
             if (policy == null || !policy.allows(context.moduleAlias(), context.actionCode()))

@@ -6,7 +6,8 @@ import java.util.List;
 public record RoleDataScopePolicyCatalog(
         String roleId,
         List<Option> options,
-        List<ReferenceDependency> referenceDependencies
+        List<ReferenceDependency> referenceDependencies,
+        boolean crossTenantAllowed
 ) {
     public RoleDataScopePolicyCatalog {
         options = options == null ? List.of() : List.copyOf(options);

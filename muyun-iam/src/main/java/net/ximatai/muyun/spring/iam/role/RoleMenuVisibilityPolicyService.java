@@ -60,6 +60,10 @@ public class RoleMenuVisibilityPolicyService implements MenuVisibilityPolicyServ
                 || !tenantApplicationService.isModuleAvailable(user.tenantId(), moduleAlias)) {
             return false;
         }
+        if (RolePermissionExplanationService.MODULE_ALIAS.equals(moduleAlias)) {
+            return tenantAdminImplicitGrantPolicy != null
+                    && tenantAdminImplicitGrantPolicy.grants(user, moduleAlias, PlatformAction.MENU.code());
+        }
         return hasLoginRequiredMenu(moduleAlias) || (tenantAdminImplicitGrantPolicy != null
                 && tenantAdminImplicitGrantPolicy.grants(user, moduleAlias, PlatformAction.MENU.code()))
                 || roleService.hasActionPermission(user.userId(), moduleAlias, PlatformAction.MENU.code());

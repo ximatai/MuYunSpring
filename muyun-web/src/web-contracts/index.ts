@@ -1962,6 +1962,7 @@ export interface RoleScopeDefaults {
 export type ManagementScopeType = 'platform' | 'tenant' | 'organization';
 
 export interface Role extends StandardEnabledSortableEntity {
+  systemPurpose?: 'none' | 'tenantAdmin' | 'organizationAdmin';
   assignmentType?: RoleAssignmentType;
   assignmentTypeTitle?: string;
   roleKind?: RoleKind;
@@ -1982,6 +1983,7 @@ export interface Role extends StandardEnabledSortableEntity {
 }
 
 export interface RoleAuthorizationModule {
+  applicationTitle?: string;
   moduleAlias: string;
   title: string;
   applicationAlias?: string;
@@ -1997,6 +1999,8 @@ export interface RolePermissionAction {
   actionAuth?: boolean;
   dataAuth?: boolean;
   granted?: boolean;
+  shortcut?: 'read' | 'edit';
+  sensitive?: boolean;
   defaultScopeCategory?: 'READ' | 'UPDATE' | 'DELETE' | 'EXPLICIT';
   dataScopePolicy?: DataScopePolicy;
   tenantScopePolicy?: 'currentTenant' | 'allTenants';
@@ -2015,6 +2019,7 @@ export interface RolePermissionMatrix {
 }
 
 export interface RoleDataScopePolicyCatalog {
+  crossTenantAllowed: boolean;
   roleId: string;
   options: Array<{
     code: DataScopePolicy;
@@ -2031,6 +2036,122 @@ export interface RoleDataScopePolicyCatalog {
   }>;
 }
 
+export interface RolePermissionDefinition {
+  id: string;
+  title: string;
+  roleKind: RoleKind;
+  defaults: Partial<RoleScopeDefaults>;
+  actions: RolePermissionAction[];
+}
+
+export interface RolePermissionWorkspace {
+  roleId: string;
+  version: number;
+  modules: RoleAuthorizationModule[];
+  defaults?: Partial<RoleScopeDefaults>;
+  matrix?: RolePermissionMatrix;
+  catalog?: RoleDataScopePolicyCatalog;
+  memberPermissions: RolePermissionDefinition[];
+}
+
+export interface EffectiveRoleGrant {
+  roleId: string;
+  roleTenantId?: string;
+  sourceType: RoleAssignmentType;
+  sourceId: string;
+  groupRoleId?: string;
+  organizationId?: string;
+  departmentId?: string;
+  employeePositionId?: string;
+}
+
+export interface RolePermissionOverview {
+  username?: string;
+  userId: string;
+  tenantAdministrator: boolean;
+  modules: RoleAuthorizationModule[];
+  actions: RolePermissionAction[];
+  sources: EffectiveRoleGrant[];
+  positions: Record<
+    string,
+    Pick<RoleMemberSubject, 'organizationTitle' | 'departmentTitle' | 'positionTitle'>
+  >;
+  roles: RolePermissionDefinition[];
+}
+
+export interface RolePermissionExplanation {
+  userId: string;
+  moduleAlias: string;
+  actionCode: string;
+  permissionActionCode?: string;
+  actionAllowed: boolean;
+  decision: string;
+  roles: EffectiveRoleGrant[];
+  actionRoleIds: string[];
+  recordResult: 'NOT_REQUESTED' | 'ACTION_DENIED' | 'MATCHED' | 'OUTSIDE_SCOPE_OR_MISSING' | 'UNSUPPORTED';
+  scopes: Array<{
+    actionCode: string;
+    roleId?: string;
+    groupRoleId?: string;
+    sourceId?: string;
+    defaultGrant?: string;
+    configured?: DataScopePolicy;
+    effective?: DataScopePolicy;
+    contributes: boolean;
+    issue?:
+      | 'NO_SCOPE'
+      | 'ROLE_DEFAULT_UNAVAILABLE'
+      | 'INVALID_ACCOUNT_SCOPE'
+      | 'FIELD_OR_IDENTITY_UNAVAILABLE'
+      | 'MANAGEMENT_SCOPE_UNAVAILABLE'
+      | 'REFERENCE_UNAVAILABLE';
+    matched?: boolean;
+  }>;
+}
+
+export interface RoleMemberSubject {
+  id: string;
+  userId?: string;
+  username?: string;
+  employeeId?: string;
+  employeeTitle?: string;
+  employeeNo?: string;
+  organizationTitle?: string;
+  departmentTitle?: string;
+  positionTitle?: string;
+  active: boolean;
+}
+export interface RoleMemberPerson {
+  id: string;
+  title: string;
+  employeeNo?: string;
+  positions: RoleMemberSubject[];
+}
+export interface RoleAssignment {
+  roleId: string;
+  roleTitle: string;
+  type: RoleAssignmentType;
+  roleKind: RoleKind;
+  subject: RoleMemberSubject;
+  grantId: string;
+  source: string;
+  systemManaged: boolean;
+  groupId?: string;
+  groupTitle?: string;
+}
+export interface RoleAssignmentChange {
+  roleId: string;
+  subjectId: string;
+  removeGrantId?: string;
+}
+export interface PersonRoles {
+  tenantId: string;
+  userId?: string;
+  subjects: RoleMemberSubject[];
+  choices: Array<{ id: string; title: string; roleKind: RoleKind; ownerScopeType: RoleOwnerScopeType }>;
+  assignments: RoleAssignment[];
+}
+
 export interface AccountRoleGrant extends StandardEntity {
   roleId?: string;
   /** User account primary key, not username. */
@@ -2041,6 +2162,8 @@ export interface AccountRoleGrant extends StandardEntity {
 }
 
 export interface EmploymentRoleGrant extends StandardEntity {
+  source?: string;
+  sourceProviderId?: string;
   roleId?: string;
   employeePositionId?: string;
   enabled?: boolean;

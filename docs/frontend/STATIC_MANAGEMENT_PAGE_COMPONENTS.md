@@ -241,9 +241,10 @@ RecordDetailPanel
 | 字段 UI 控件 | `platform.field_ui_control` 标准平铺管理 | `properties`、`bindings` 为受管聚合子表，随父记录草稿编辑与保存；绑定仅对复合控件开放。 |
 | 用户、系统用户视角 | 同一 `iam.user` 标准列表详情 | 租户导航由 DSL 声明；系统用户未选租户时按 `tenantId IS NULL` 查询。在线状态列、会话展开及密码动作通过 `userModulePageEnhancement` 交付，不存在独立系统用户管理页迁移项。 |
 | 职员管理 | `iam.employee` 标准列表详情 | 机构导航及任职聚合由 DSL 声明；账号设置通过 `employeeModulePageEnhancement` 的受控抽屉交付。 |
-| 角色管理主入口 | `iam.role` 标准列表详情 | `roleModulePageEnhancement` 补归属范围导航、枚举展示、角色组成员字段，以及绑定和授权动作面板。 |
+| 角色管理 | `iam.role` 专用工作区 `/iam/role` | 管理范围采用服务端选择键。普通角色、角色组和系统维护角色分列。功能权限与数据范围共享一份草稿，成员、基本设置分别保存。标准字段增强保留给嵌入表单和引用场景。 |
 | 角色详情恢复视图 | `iam.role.detail` 通过标准模块宿主打开单条角色记录 | 旧 URL 继续携带角色 ID 和归属范围。IAM 解析不透明的归属选择，标准记录会话承接详情、编辑和保存，抽屉提升到页签时交接草稿。 |
-| 角色授权、账号/任职绑定 | `iam.role.authorization` 工作区及角色增强动作抽屉 | 授权包含模块动作矩阵、数据授权范围和跨模块草稿；绑定包含候选选择及授权生效上下文，均保留专用业务面板，不能用角色普通 CRUD 替代。授权抽屉支持提升为页签及会话恢复，路由 `/iam/role/authorization` 不替换角色菜单主入口。 |
+| 人员角色分配 | `iam.user`、`iam.employee` 详情的 `manageRoles` 动作 | 公共抽屉承载角色分配草稿。账号页只改直接账号角色，职员页按任职改角色和角色组。其他来源单独列出。 |
+| 权限查询 | `iam.permission_query` 专用工作区 `/iam/permissions` | 菜单可搜索账号。成员和人员详情通过 `iam.permissions.account` 页签带入账号与租户。概览按来源展示角色配置，诊断按模块、动作、可选记录核实权限。 |
 | 审批流程 | 专用流程管理工作区 | 维护流程定义、版本和发布会话，继续复用公共列表、导航锁、详情及操作区，不属于本轮普通管理页迁移核销范围。 |
 
 前端事实入口为 [通用模块路由](../../muyun-web/src/app/router.ts)、[专用路由](../../muyun-web/src/platform-admin-runtime/platformAdminRoutes.ts)、[页面增强注册](../../muyun-web/src/platform-admin-runtime/workspaceViews.ts) 和 [工作区注册](../../muyun-web/src/platform-admin-runtime/workspaceViewContributions.ts)。页面 DSL 位于 `muyun-platform-web` 的应用、模块、字典类目/字典项、菜单管理/菜单方案、字段 UI 控件 Controller，以及 `muyun-iam-web` 的租户、组织、部门、岗位、用户、职员和角色 Controller；领域服务和模块身份不因此迁入前端或宿主层。

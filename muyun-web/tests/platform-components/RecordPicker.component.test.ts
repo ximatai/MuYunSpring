@@ -185,7 +185,7 @@ function deferred<T>() {
 }
 
 it.each([RecordPicker, RecordMultiPicker])(
-  'loads subsequent dropdown pages and retains selected titles (%s)',
+  'loads subsequent dropdown pages and retains selected titles ($name)',
   async (component) => {
     const query = vi.fn().mockImplementation(async ({ page }) => ({
       records: [{ id: `record-${page.pageNum}`, title: `Title ${page.pageNum}` }],

@@ -138,7 +138,8 @@ const headerActions = computed<RecordActionItem[]>(() => {
         })),
     ];
   }
-  if (props.mode !== 'view' || props.recycleBinActive) return [];
+  if (props.mode !== 'view' || props.recycleBinActive || props.detailLoading || props.detailLoadFailed)
+    return [];
   const actions: RecordActionItem[] = [
     ...(props.workspaceAvailable
       ? [
@@ -154,9 +155,10 @@ const headerActions = computed<RecordActionItem[]>(() => {
         ]
       : []),
     ...props.actions.map((action) => ({ ...action, disabled: props.saving || action.disabled })),
-    ...(!props.detailLoading && !props.detailLoadFailed && props.record ? props.controls : []).map(
-      (action) => ({ ...action, disabled: props.saving || action.disabled }),
-    ),
+    ...(props.record ? props.controls : []).map((action) => ({
+      ...action,
+      disabled: props.saving || action.disabled,
+    })),
     ...props.configuredActions.map((action) => ({
       ...action,
       loading: action.loading || action.key === props.activeActionKey,

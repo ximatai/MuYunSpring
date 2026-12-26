@@ -1,44 +1,28 @@
 import type {
-  AccountRoleGrant,
   DataScopePolicy,
-  EmploymentRoleGrant,
-  EmploymentSelectorItem,
-  RoleAuthorizationModule,
   RoleScopeDefaults,
   RoleDataScopePolicyCatalog,
-  RolePermissionMatrix,
+  RolePermissionWorkspace,
+  RoleAssignmentType,
+  RoleAssignment,
+  RoleMemberPerson,
+  RoleAssignmentChange,
+  PersonRoles,
+  RolePermissionOverview,
+  RolePermissionExplanation,
   UserSelectorItem,
   WebActionResultEnvelope,
-  WebListResponse,
   WebPageResponse,
 } from '@muyun/web-contracts';
 import type { HttpClient } from '@muyun/web-core';
 
-export interface AccountRoleGrantRequest {
-  userId: string;
-  /** Required only when granting a platform-shared account role. */
-  targetTenantId?: string;
-}
-
-export interface UserSelectorRequest {
-  roleId?: string;
+export interface MemberSearch {
   keyword?: string;
-  enabledOnly?: boolean;
-  page?: {
-    pageNum: number;
-    pageSize: number;
-  };
-}
-
-export interface EmploymentSelectorRequest {
-  roleId?: string;
-  organizationId?: string;
-  departmentId?: string;
-  enabledOnly?: boolean;
   page?: { pageNum: number; pageSize: number };
 }
 
-export interface RoleActionGrantRequest {
+export interface RolePermissionMatrixActionRequest {
+  granted: boolean;
   moduleAlias: string;
   actionCode: string;
   dataScopePolicy?: DataScopePolicy;
@@ -47,97 +31,92 @@ export interface RoleActionGrantRequest {
   referenceActionCode?: string;
 }
 
-export interface RolePermissionMatrixActionRequest extends RoleActionGrantRequest {
-  granted: boolean;
-}
-
 export function createRoleGrantClient(http: HttpClient) {
   return {
-    accountRoleGrants(roleId: string, targetTenantId?: string) {
-      return http.request<AccountRoleGrant[]>({
-        path: `/iam.role/${encodeURIComponent(roleId)}/account-grants`,
-        query: targetTenantId ? { targetTenantId } : undefined,
+    workspace(roleId: string) {
+      return http.request<RolePermissionWorkspace>({
+        path: `/iam.role/${encodeURIComponent(roleId)}/permissions`,
       });
     },
-    grantAccountRole(roleId: string, request: AccountRoleGrantRequest) {
+    copy(roleId: string, title: string) {
       return http.request<WebActionResultEnvelope<string> | string>({
         method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/account-grants`,
+        path: `/iam.role/${encodeURIComponent(roleId)}/copy`,
+        body: { title },
+      });
+    },
+    inspectionAccounts(request: MemberSearch) {
+      return http.request<WebPageResponse<UserSelectorItem>>({
+        method: 'POST',
+        path: '/iam.permission_query/accounts',
         body: request,
       });
     },
-    deleteAccountRoleGrant(roleId: string, grantId: string, targetTenantId?: string) {
-      return http.request<WebActionResultEnvelope<number> | number>({
+    overview(userId: string) {
+      return http.request<RolePermissionOverview>({
+        path: `/iam.permission_query/overview/${encodeURIComponent(userId)}`,
+      });
+    },
+    explain(request: { userId: string; moduleAlias: string; actionCode: string; recordId?: string }) {
+      return http.request<RolePermissionExplanation>({
         method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/account-grants/${encodeURIComponent(grantId)}/delete`,
+        path: '/iam.role/permissions/explain',
+        body: request,
+      });
+    },
+    memberCount(roleId: string, type: RoleAssignmentType) {
+      return http.request<number>({ path: `/iam.role/${encodeURIComponent(roleId)}/${type}-members/count` });
+    },
+    members(roleId: string, type: RoleAssignmentType, targetTenantId?: string) {
+      return http.request<RoleAssignment[]>({
+        path: `/iam.role/${encodeURIComponent(roleId)}/${type}-members`,
         query: targetTenantId ? { targetTenantId } : undefined,
       });
     },
-    accountRoleCandidates(
+    saveMembers(
       roleId: string,
-      request: Omit<UserSelectorRequest, 'roleId'> & { targetTenantId?: string },
+      type: RoleAssignmentType,
+      version: number,
+      changes: RoleAssignmentChange[],
+      targetTenantId?: string,
     ) {
+      return http.request<WebActionResultEnvelope<number> | number>({
+        method: 'POST',
+        path: `/iam.role/${encodeURIComponent(roleId)}/${type}-members`,
+        query: targetTenantId ? { targetTenantId } : undefined,
+        body: { version, changes },
+      });
+    },
+    employeeCandidates(roleId: string, request: MemberSearch & { targetTenantId?: string }) {
+      return http.request<WebPageResponse<RoleMemberPerson>>({
+        method: 'POST',
+        path: `/iam.role/${encodeURIComponent(roleId)}/employment-members/candidates`,
+        body: request,
+      });
+    },
+    personRoles(personId: string, type: RoleAssignmentType) {
+      return http.request<PersonRoles>({
+        path: `/iam.${type === 'account' ? 'user' : 'employee'}/${encodeURIComponent(personId)}/roles`,
+      });
+    },
+    savePersonRoles(personId: string, type: RoleAssignmentType, changes: RoleAssignmentChange[]) {
+      return http.request<WebActionResultEnvelope<number> | number>({
+        method: 'POST',
+        path: `/iam.${type === 'account' ? 'user' : 'employee'}/${encodeURIComponent(personId)}/roles`,
+        body: { changes },
+      });
+    },
+    accountRoleCandidates(roleId: string, request: MemberSearch & { targetTenantId?: string }) {
       return http.request<WebPageResponse<UserSelectorItem>>({
         method: 'POST',
         path: `/iam.role/${encodeURIComponent(roleId)}/account-role-candidates/query`,
         body: request,
       });
     },
-    employmentRoleGrants(roleId: string) {
-      return http.request<EmploymentRoleGrant[]>({
-        path: `/iam.role/${encodeURIComponent(roleId)}/employment-grants`,
-      });
-    },
-    grantEmploymentRole(roleId: string, employeePositionId: string) {
-      return http.request<WebActionResultEnvelope<string> | string>({
-        method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/employment-grants`,
-        body: { employeePositionId },
-      });
-    },
-    deleteEmploymentRoleGrant(roleId: string, grantId: string) {
-      return http.request<WebActionResultEnvelope<number> | number>({
-        method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/employment-grants/${encodeURIComponent(grantId)}/delete`,
-      });
-    },
-    employmentSelector(roleId: string, request: EmploymentSelectorRequest) {
-      return http.request<WebPageResponse<EmploymentSelectorItem>>({
-        method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/employment-selector/query`,
-        body: request,
-      });
-    },
-    authorizationModules(roleId: string) {
-      return http.request<WebListResponse<RoleAuthorizationModule>>({
-        path: `/iam.role/authorizationModules/${encodeURIComponent(roleId)}`,
-      });
-    },
-    permissionMatrix(roleId: string, moduleAliases: string[]) {
-      return http.request<RolePermissionMatrix>({
-        method: 'POST',
-        path: `/iam.role/permissionMatrix/${encodeURIComponent(roleId)}`,
-        body: { moduleAliases },
-      });
-    },
-    grantAction(roleId: string, request: RoleActionGrantRequest) {
-      return http.request<WebActionResultEnvelope<number> | number>({
-        method: 'POST',
-        path: `/iam.role/grant/${encodeURIComponent(roleId)}`,
-        body: request,
-      });
-    },
-    revokeAction(roleId: string, moduleAlias: string, actionCode: string) {
-      return http.request<WebActionResultEnvelope<number> | number>({
-        method: 'POST',
-        path: `/iam.role/revoke/${encodeURIComponent(roleId)}`,
-        body: { moduleAlias, actionCode },
-      });
-    },
     replacePermissionMatrix(
       roleId: string,
       actions: RolePermissionMatrixActionRequest[],
-      update?: { defaults: RoleScopeDefaults; version: number },
+      update: { defaults?: RoleScopeDefaults; version: number },
     ) {
       return http.request<WebActionResultEnvelope<number> | number>({
         method: 'POST',

@@ -28,6 +28,32 @@ it.each(['create', 'edit', 'view'] as const)(
   },
 );
 
+it('keeps record actions unavailable until the detail loads and restores them after a retry', async () => {
+  const wrapper = shallowMount(ModuleRecordDetailActions, {
+    props: {
+      context: { can: () => true } as unknown as ModuleContext<QueryListRecord>,
+      mode: 'view',
+      record: { id: 'employee' },
+      detailLoading: true,
+      actions: [{ key: 'roles', title: '管理角色', run() {} }],
+      configuredActions: [{ key: 'assigned', title: '分配' }],
+    },
+  });
+  const bar = () => wrapper.findComponent({ name: 'RecordActionBar' });
+  expect(bar().exists()).toBe(false);
+  await wrapper.setProps({ detailLoading: false, detailLoadFailed: true });
+  expect(bar().exists()).toBe(false);
+  await wrapper.setProps({ saveNeedsCheck: true });
+  expect(bar().props('actions')).toEqual([expect.objectContaining({ key: '__platform-check-save' })]);
+  await wrapper.setProps({ saveNeedsCheck: false, detailLoadFailed: false });
+  expect(
+    bar()
+      .props('actions')
+      .map((action: { key: string }) => action.key),
+  ).toEqual(['roles', 'assigned', '__platform-edit', '__platform-delete']);
+  wrapper.unmount();
+});
+
 it('keeps placed save actions mode-specific and disabled during saving or failed detail loads', async () => {
   const context = { can: () => true } as unknown as ModuleContext<QueryListRecord>;
   const wrapper = shallowMount(ModuleRecordDetailActions, {

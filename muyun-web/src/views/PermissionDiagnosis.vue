@@ -1,0 +1,164 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import type { RolePermissionExplanation, RolePermissionOverview } from '@muyun/web-contracts';
+import { useLanguageContext } from '@muyun/web-core';
+import { membershipLabels } from './roleMembership';
+import { rolePresentation } from './rolePresentation';
+const props = defineProps<{ result: RolePermissionExplanation; overview: RolePermissionOverview }>();
+const language = useLanguageContext();
+const t = language.t;
+const { job } = membershipLabels(language);
+const { scopeTitle, actionTitle } = rolePresentation(language);
+const actionReasons = computed<Record<string, string>>(() => ({
+  SYSTEM_USER: t('platform.role.decision.system', '平台管理员身份允许执行'),
+  TENANT_ADMIN_GRANTED: t('platform.role.decision.tenant', '租户管理员身份允许执行'),
+  ROLE_GRANTED: t('platform.role.decision.role', '通过角色获得此动作'),
+  LOGIN_REQUIRED: t('platform.role.decision.login', '登录后即可使用'),
+  ACTION_AUTH_DISABLED: t('platform.role.decision.no-auth', '此动作未要求单独授权'),
+  ANONYMOUS_ALLOWED: t('platform.role.decision.public', '此动作允许公开访问'),
+  ACTION_DEFAULT_GRANT: t('platform.role.decision.default', '通过动作的默认规则获得权限'),
+  APPLICATION_NOT_OPENED: t('platform.role.decision.closed', '目标应用未开通或已停用'),
+  VIEW_REQUIRED: t('platform.role.decision.view', '导出还需要查看权限，当前账号缺少查看权限'),
+  UNPUBLISHED: t('platform.role.decision.unpublished', '模块或动作未发布或不可用'),
+  ACTION_DENIED: t('platform.role.decision.denied', '没有可用的动作授权'),
+}));
+const records = computed(() => ({
+  NOT_REQUESTED: t('platform.role.record.skipped', '未指定记录，仅检查功能和范围规则。'),
+  ACTION_DENIED: t('platform.role.record.denied', '动作未获授权，未检查记录。'),
+  MATCHED: t('platform.role.record.matched', '这条记录在可访问范围内。'),
+  OUTSIDE_SCOPE_OR_MISSING: t('platform.role.record.missing', '这条记录不在可访问范围内，或记录不存在。'),
+  UNSUPPORTED: t('platform.role.record.unsupported', '此模块或动作不支持按记录诊断。'),
+}));
+const issues = computed(() => ({
+  NO_SCOPE: t('platform.role.issue.none', '没有配置可用的数据范围'),
+  ROLE_DEFAULT_UNAVAILABLE: t('platform.role.issue.no-default', '角色默认范围缺失'),
+  INVALID_ACCOUNT_SCOPE: t('platform.role.issue.account', '账号角色不能使用此范围'),
+  FIELD_OR_IDENTITY_UNAVAILABLE: t('platform.role.issue.fields', '缺少必要的业务字段或身份信息'),
+  MANAGEMENT_SCOPE_UNAVAILABLE: t('platform.role.issue.management', '管理范围不可用'),
+  REFERENCE_UNAVAILABLE: t('platform.role.issue.reference', '关联字段或关联权限不可用'),
+}));
+function roleTitle(id: string) {
+  return (
+    props.overview.roles.find((r) => r.id === id)?.title ??
+    t('platform.role.unavailable-role', '角色已变化，请刷新')
+  );
+}
+function actionName(code: string) {
+  const match = props.overview.actions.find(
+    (a) => a.actionCode === code && a.moduleAlias === props.result.moduleAlias,
+  );
+  return match ? actionTitle(match) : code;
+}
+</script>
+
+<template>
+  <section aria-live="polite">
+    <div class="diagnosis" :class="{ denied: !result.actionAllowed }">
+      <strong>{{
+        result.actionAllowed
+          ? t('platform.role.allowed', '功能权限通过')
+          : t('platform.role.denied', '功能权限未通过')
+      }}</strong>
+      <span>{{
+        actionReasons[result.decision] || t('platform.role.other-decision', '请核对当前身份和模块配置')
+      }}</span>
+      <div v-if="result.actionRoleIds.length">
+        {{ t('platform.role.grant-from', '授权角色') }} ·
+        {{ result.actionRoleIds.map(roleTitle).join(' / ') }}
+      </div>
+    </div>
+    <h3>{{ t('platform.role.record-result', '记录检查') }}</h3>
+    <p>{{ records[result.recordResult] }}</p>
+    <template v-if="result.scopes.length">
+      <h3>{{ t('platform.role.evidence', '范围来源') }}</h3>
+      <p>
+        {{
+          t(
+            'platform.role.union',
+            '同一动作的有效范围取并集。导出还要同时满足查看范围，请以记录检查结果为准。',
+          )
+        }}
+      </p>
+      <div v-for="(s, i) in result.scopes" :key="i" class="evidence">
+        <div>
+          <strong
+            >{{ actionName(s.actionCode) }} ·
+            {{ s.roleId ? roleTitle(s.roleId) : t('platform.role.action-default', '动作默认规则') }}</strong
+          >
+          <span v-if="s.groupRoleId">
+            ·
+            {{
+              t('platform.role.via-group', '来自角色组「{name}」', { name: roleTitle(s.groupRoleId) })
+            }}</span
+          >
+          <div v-if="s.sourceId && overview.positions[s.sourceId]">
+            {{ job(overview.positions[s.sourceId]!) }}
+          </div>
+        </div>
+        <span v-if="s.effective">{{
+          s.configured === 'roleDefault'
+            ? t('platform.role.inherited', '{scope} · 默认', { scope: scopeTitle(s.effective) })
+            : scopeTitle(s.effective)
+        }}</span>
+        <span>{{
+          s.issue
+            ? issues[s.issue]
+            : s.contributes
+              ? t('platform.role.contributes', '参与计算')
+              : t('platform.role.no-contribution', '未参与计算')
+        }}</span>
+        <span v-if="s.contributes && typeof s.matched === 'boolean'">{{
+          s.matched ? t('platform.role.hit', '命中记录') : t('platform.role.miss', '未命中记录')
+        }}</span>
+      </div>
+    </template>
+    <p v-else-if="result.actionAllowed">
+      {{ t('platform.role.no-evidence', '本次检查没有返回单独的范围规则，不能据此推断可访问全部记录。') }}
+    </p>
+    <p>
+      {{
+        t(
+          'platform.role.diagnosis-help',
+          '诊断仅检查权限，不执行业务动作。实际操作仍受记录状态和业务校验约束。',
+        )
+      }}
+    </p>
+  </section>
+</template>
+<style scoped>
+section {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.diagnosis {
+  display: grid;
+  gap: 6px;
+  background: var(--muyun-selected);
+  border-radius: 8px;
+  padding: 14px 16px;
+  color: var(--muyun-primary);
+}
+.denied {
+  background: var(--muyun-danger-bg);
+  color: var(--muyun-danger-text);
+}
+h3 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+p {
+  margin: 6px 0 14px;
+  color: var(--muyun-text-muted);
+}
+.evidence {
+  padding: 10px 0;
+  display: flex;
+  gap: 6px 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--muyun-border-color);
+}
+.evidence > div {
+  flex: 1 1 190px;
+}
+</style>

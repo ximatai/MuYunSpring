@@ -43,8 +43,9 @@ class RolePermissionExplanationServiceTest {
         var policies = new RoleActionExecutionPolicyService(roles, applications, admin, catalog);
         var scopes = new RoleDataScopeCriteriaService(roles, policies, admin, Optional.empty(),
                 Optional.empty(), Optional.empty());
-        service = new RolePermissionExplanationService(roles, accounts, UserSessionCollaborators.empty(),
-                tenant -> assertThat(tenant).isEqualTo("tenant-a"), catalog, policies, scopes, statics, dynamic);
+        var access = new RoleAdministrationAccess(roles, accounts, UserSessionCollaborators.empty(),
+                tenant -> assertThat(tenant).isEqualTo("tenant-a"), catalog, policies);
+        service = new RolePermissionExplanationService(roles, access, catalog, policies, scopes, statics, dynamic);
         var account = new UserAccount();
         account.setId("reader");
         account.setUsername("Reader");

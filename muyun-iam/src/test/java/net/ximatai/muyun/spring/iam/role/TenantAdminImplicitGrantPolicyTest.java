@@ -22,7 +22,7 @@ class TenantAdminImplicitGrantPolicyTest {
         CurrentUser user = CurrentUser.tenantUser("user-1", "User", "tenant-a");
         when(roleService.hasTenantAdministratorAccess("user-1", "tenant-a")).thenReturn(true);
         when(tenantApplicationService.isModuleAvailable("tenant-a", "mr.expert")).thenReturn(true);
-        when(actionResolver.resolve(List.of("mr.expert"))).thenReturn(List.of(
+        when(actionResolver.availableActions("mr.expert")).thenReturn(List.of(
                 GrantableAction.ofPlatformDefaults("mr.expert", PlatformAction.QUERY)));
         TenantAdminImplicitGrantPolicy policy = new TenantAdminImplicitGrantPolicy(roleService,
                 tenantApplicationService, actionResolver);
@@ -45,6 +45,6 @@ class TenantAdminImplicitGrantPolicyTest {
 
         assertThat(policy.grants(user, "iam.tenant", "query")).isFalse();
 
-        verify(actionResolver, never()).resolve(List.of("iam.tenant"));
+        verify(actionResolver, never()).availableActions("iam.tenant");
     }
 }

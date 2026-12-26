@@ -15,6 +15,15 @@ import static org.mockito.Mockito.when;
 
 class RoleGrantableActionResolverTest {
     @Test
+    void neitherReservedActionsNorAliasesInheritingThemCanAppearInTheEditor() {
+        assertThat(RoleGrantableActionResolver.editablePermissions(List.of(
+                new GrantableAction("iam.user", "manageRoles", "view", "Manage", true, false),
+                new GrantableAction("iam.employee", "assign", "manageRoles", "Assign", true, false),
+                new GrantableAction("iam.role", "explainPermissions", "view", "Inspect", true, false)
+        ))).isEmpty();
+    }
+
+    @Test
     void grantDirectoryAndScopeVerifierUseTheSharedEffectivePolicy() {
         var modules = mock(PlatformModuleService.class);
         var actions = mock(PlatformModuleActionService.class);

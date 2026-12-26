@@ -97,6 +97,18 @@ public class TenantApplicationService extends AbstractAbilityService<TenantAppli
             throw new ApplicationNotOpenedException(tenantId, PlatformNameRules.applicationAliasOfModuleAlias(moduleAlias));
     }
 
+    /** Check an entitlement once per application, without applying one module's exemption to its siblings. */
+    public void requireModulesAvailable(String tenantId, Set<String> moduleAliases) {
+        String tenant = requireTenantAlias(tenantId);
+        Set<String> checked = new LinkedHashSet<>();
+        for (String module : moduleAliases) {
+            String application = PlatformNameRules.applicationAliasOfModuleAlias(module);
+            if (!applicationCatalog.isModuleAvailableWithoutOpening(module) && checked.add(application)) {
+                requireApplicationOpened(tenant, application);
+            }
+        }
+    }
+
     public void requireApplicationOpened(String tenantId, String applicationAlias) {
         String validTenantId = requireTenantAlias(tenantId);
         String validApplicationAlias = PlatformNameRules.requireApplicationAlias(applicationAlias);

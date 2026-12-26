@@ -542,142 +542,17 @@ it('three-column management pages use the platform detail panel', () => {
   assert.notMatch(layoutSource, /actionMessage|message success|message\.success/);
 });
 
-it('role management enters the standard runner while keeping IAM scope and actions injected', () => {
-  const routesSource = readSource('src/platform-admin-runtime/platformAdminRoutes.ts');
-  const roleScopeTreeSource = readSource('src/platform-admin-runtime/role/RoleScopeTree.vue');
-  const roleScopeClientSource = readSource('src/platform-admin-runtime/role/roleScopeSelectionClient.ts');
-  const roleEnumTitleCellSource = readSource('src/platform-admin-runtime/role/RoleEnumTitleCell.vue');
+it('keeps scope and embedded role fields on platform components while dedicated pages own permission editing', () => {
   const roleEnhancementSource = readSource('src/platform-admin-runtime/roleModulePageEnhancement.ts');
-  const contractsSource = readSource('src/web-contracts/index.ts');
-  const panelSource = readSource('src/platform-components/RecordQueryListPanel.vue');
-
-  assert.notMatch(routesSource, /route: '\/iam\/role',/);
-  assert.match(roleScopeTreeSource, /defineOptions\(\{ name: 'RoleScopeTree' \}\)/);
-  assert.match(roleScopeTreeSource, /createRoleScopeSelectionClient/);
-  assert.notMatch(roleScopeTreeSource, /moduleAlias: 'iam\.tenant'/);
-  assert.notMatch(roleScopeTreeSource, /moduleAlias: 'iam\.organization'/);
-  assert.match(roleScopeTreeSource, /<UiTree/);
-  assert.match(roleScopeTreeSource, /loadChildren/);
-  assert.match(roleScopeTreeSource, /selectSelectionKey/);
-  assert.match(roleScopeClientSource, /\/iam\.role\/scope-selection\/descriptor/);
-  assert.match(roleScopeClientSource, /\/iam\.role\/scope-selection\/candidates/);
-  assert.notMatch(roleScopeClientSource, /iam\.tenant|iam\.organization/);
-  assert.match(roleEnhancementSource, /target: \{ moduleAlias: 'iam\.role' \}/);
-  assert.match(roleEnhancementSource, /kind: 'roleScope'/);
-  assert.notMatch(roleEnhancementSource, /initialKey:|initialPresentation:/);
-  assert.match(roleEnhancementSource, /RoleAccountGrantDrawerSurface/);
-  assert.match(roleEnhancementSource, /RoleEmploymentGrantDrawerSurface/);
-  assert.match(roleEnhancementSource, /RoleAuthorizationDrawerSurface/);
-  assert.match(
-    roleEnhancementSource,
-    /title: '角色授权',\s+titleKey: 'platform\.unsaved-source\.RoleAuthorizationView',\s+width: 'wide'/,
-  );
-  assert.match(
-    roleEnhancementSource,
-    /cellComponents:[\s\S]*assignmentType[\s\S]*roleKind[\s\S]*sharePolicy/,
-  );
-  assert.match(roleEnhancementSource, /recordActions: roleRecordActions/);
-  assert.match(
-    roleEnumTitleCellSource,
-    /account: language\.t\('platform\.screen\.RoleManagementView\.account-role', '账号角色'\)/,
-  );
-  assert.match(
-    roleEnumTitleCellSource,
-    /standard: language\.t\('platform\.screen\.RoleManagementView\.standard-role', '标准角色'\)/,
-  );
-  assert.match(panelSource, /primaryActions: ResolvedRecordActionItem\[\]/);
-  assert.match(panelSource, /index === 0 \|\| action\.pinned === true/);
-  const roleEmploymentGrantDrawerSource = readSource('src/views/RoleEmploymentGrantDrawer.vue');
-  const roleAuthorizationDrawerSurfaceForOperationSource = readSource(
-    'src/platform-admin-runtime/role/RoleAuthorizationDrawerSurface.vue',
-  );
-  const roleAuthorizationSource = readSource('src/views/RoleAuthorizationView.vue');
-  const employeeEmploymentTableSource = readSource('src/views/EmployeeEmploymentTable.vue');
-  assert.notMatch(roleEmploymentGrantDrawerSource, /角色将在所选任职/);
-  assert.match(roleEmploymentGrantDrawerSource, /:pagination="employmentTablePagination"/);
-  assert.match(roleEmploymentGrantDrawerSource, /fill-height/);
-  assert.match(
-    roleEmploymentGrantDrawerSource,
-    /<section v-if="selectedEmployments\.length > 0" class="role-employment-grant-selected">/,
-  );
-  assert.match(
-    roleEmploymentGrantDrawerSource,
-    /<strong>[\s\S]*language\.t\('platform\.screen\.RoleEmploymentGrantDrawer\.selected-positions', '已选任职'\)[\s\S]*<\/strong>/,
-  );
-  assert.match(roleEmploymentGrantDrawerSource, /@click="removeSelectedEmployment\(employment\.id\)"/);
-  assert.match(roleEmploymentGrantDrawerSource, /function selectedEmploymentTitle/);
-  assert.match(roleEmploymentGrantDrawerSource, /const selectionInitialized = ref\(false\)/);
-  assert.match(
-    roleEmploymentGrantDrawerSource,
-    /:disabled="loading \|\| \(added\.length === 0 && removed\.length === 0\)"[\s\S]*确定/,
-  );
-  assert.match(employeeEmploymentTableSource, /:expanded-row-keys="expandedEmployeeKeys"/);
-  assert.match(employeeEmploymentTableSource, /@row-dblclick="toggleEmployeeExpanded"/);
-  assert.match(employeeEmploymentTableSource, /function toggleEmployeeExpanded/);
-  assert.match(
-    employeeEmploymentTableSource,
-    /<RecordExpandedSubtable\s+:title="language\.t\('platform\.screen\.CurrentUserProfileDialog\.employment-details', '任职信息'\)"/,
-  );
-  assert.match(
-    employeeEmploymentTableSource,
-    /:selection="selectionOf\(record as unknown as EmployeeEmploymentGroup\)"/,
-  );
-  assert.match(employeeEmploymentTableSource, /function updateEmployeeSelectedIds/);
-  assert.match(employeeEmploymentTableSource, /<UiDataTable[\s\S]*horizontal-scroll/);
-  assert.match(employeeEmploymentTableSource, /:fill-height="fillHeight"/);
-  assert.match(roleAuthorizationDrawerSurfaceForOperationSource, /:drawer-context="props\.context"/);
-  assert.match(roleAuthorizationDrawerSurfaceForOperationSource, /role-authorization-drawer-surface/);
-  assert.match(roleAuthorizationDrawerSurfaceForOperationSource, /height: 100%;[\s\S]*overflow: hidden;/);
-  assert.match(roleAuthorizationSource, /const supportsDataScope = computed/);
-  assert.match(roleAuthorizationSource, /v-model:search-keyword="moduleKeyword"/);
-  assert.match(roleAuthorizationSource, /setOperation\(\{/);
-  assert.match(roleAuthorizationSource, /setSubtitle\(`\$\{roleTitle\.value\} · \$\{scopeTitle/);
-  assert.match(roleAuthorizationSource, /authorization-layout--compact-actions/);
-  assert.match(roleAuthorizationSource, /var\(--muyun-management-explorer-width, 280px\)/);
-  assert.match(
-    roleAuthorizationSource,
-    /\.action-panel :deep\(\.record-explorer-panel-content\) \{[\s\S]*overflow: hidden;/,
-  );
-  assert.match(roleAuthorizationSource, /\.action-panel :deep\(\.ui-data-table\) \{[\s\S]*flex: 1 1 auto;/);
-  assert.match(roleAuthorizationSource, /\.module-panel :deep\(\.ant-tree\) \{[\s\S]*overflow-y: auto;/);
-  assert.match(
-    roleAuthorizationSource,
-    /\.action-panel :deep\(\.ant-table-body\) \{[\s\S]*overscroll-behavior: contain;/,
-  );
-  const roleAuthorizationDrawerSurfaceSource = readSource(
-    'src/platform-admin-runtime/role/RoleAuthorizationDrawerSurface.vue',
-  );
-  const roleAuthorizationViewSource = readSource('src/views/RoleAuthorizationView.vue');
-  const roleAuthorizationWorkspaceViewSource = readSource('src/views/roleAuthorizationWorkspaceView.ts');
   const workspaceDrawerSource = readSource('src/platform-admin-runtime/WorkspaceViewDrawer.vue');
   const queryListColumnModelSource = readSource('src/platform-components/recordQueryListColumnModel.ts');
-  assert.match(roleAuthorizationViewSource, /角色组不独立授权/);
-  assert.match(roleAuthorizationDrawerSurfaceSource, /:module-context="roleContext"/);
-  assert.match(roleAuthorizationViewSource, /props\.moduleContext \?\? defaultRoleContext/);
-  assert.match(roleAuthorizationViewSource, /dataScopePolicyCatalog/);
-  assert.match(roleAuthorizationViewSource, /referenceDependencyOptions/);
-  assert.match(roleAuthorizationViewSource, /handlePlatformActionSuccess\(result/);
-  assert.notMatch(roleAuthorizationViewSource, /presentPlatformMessage\('授权已保存'/);
-  assert.match(roleAuthorizationViewSource, /authorizationModules/);
-  assert.match(roleAuthorizationViewSource, /permissionMatrix/);
-  assert.match(roleAuthorizationViewSource, /WorkspaceViewDrawer/);
-  assert.match(roleAuthorizationViewSource, /handOffRoleAuthorizationWorkspaceSession/);
-  assert.match(roleAuthorizationViewSource, /registerRoleAuthorizationWorkspaceHandoffRecipient/);
-  assert.match(roleAuthorizationViewSource, /onPromoted: dismissPromotedDrawer/);
-  assert.match(roleAuthorizationViewSource, /onPromotionRejected/);
-  assert.match(
-    roleAuthorizationViewSource,
-    /useWorkspaceViewUnsavedState\(\s*\(\) => language\.t\([^)]*'角色授权'/,
+  const contractsSource = readSource('src/web-contracts/index.ts');
+  assert.match(roleEnhancementSource, /component: RoleScopeTree/);
+  assert.match(roleEnhancementSource, /component: RoleGroupMemberFormField/);
+  assert.notMatch(
+    roleEnhancementSource,
+    /RoleAuthorizationDrawerSurface|RoleAccountGrantDrawerSurface|RoleEmploymentGrantDrawerSurface/,
   );
-  assert.match(roleAuthorizationViewSource, /dismissal: 'guarded'/);
-  assert.match(roleAuthorizationViewSource, /beforeClose: confirmWorkspaceDismissal/);
-  assert.match(roleAuthorizationViewSource, /UiCheckbox/);
-  assert.match(roleAuthorizationViewSource, /#header="\{ column \}"/);
-  assert.match(roleAuthorizationViewSource, /updateAllActions/);
-  assert.match(roleAuthorizationViewSource, /replacePermissionMatrix/);
-  assert.match(roleAuthorizationViewSource, /确认/);
-  assert.match(roleAuthorizationViewSource, /props\.drawer === true/);
-  assert.match(roleAuthorizationWorkspaceViewSource, /drawerProfile: 'wide-work'/);
   assert.match(workspaceDrawerSource, /props\.profile === 'wide-work' \? 'wide' : 'standard'/);
   assert.match(workspaceDrawerSource, /dismissal\?: UiDrawerDismissal/);
   assert.match(workspaceDrawerSource, /:before-close="beforeClose"/);
@@ -1099,8 +974,6 @@ it('pages own their drawer containers and fixed drawer action regions', () => {
   const workspaceViewsSource = readSource('src/platform-workbench/workspaceViews.ts');
   const viewPromotionSource = readSource('src/platform-admin-runtime/useWorkspaceViewPromotion.ts');
   const roleSource = readSource('src/views/RoleDetailWorkspaceView.vue');
-  const roleAccountGrantSource = readSource('src/views/RoleAccountGrantDrawer.vue');
-  const roleEmploymentGrantSource = readSource('src/views/RoleEmploymentGrantDrawer.vue');
 
   assert.match(uiIndexSource, /UiSidePanelHost/);
   assert.match(sidePanelSource, /scope: 'tab'/);
@@ -1149,19 +1022,12 @@ it('pages own their drawer containers and fixed drawer action regions', () => {
     /workspaceViewPresentation === 'drawer'/,
   );
   assert.match(roleSource, /<ModulePageHost[\s\S]*:record-only=/);
-  assert.match(roleAccountGrantSource, /<template v-if="!embedded" #operation>/);
-  assert.match(roleEmploymentGrantSource, /<template v-if="!embedded" #operation>/);
 });
 
 it('public management and drawer contracts use business roles instead of layout positions', () => {
   const layoutSource = readSource('src/platform-components/StaticManagementLayout.vue');
   const recordDetailDrawerSource = readSource('src/platform-components/RecordDetailDrawer.vue');
   const recordModeDrawerSource = readSource('src/platform-components/RecordModeDrawer.vue');
-  const standardDrawerSources = [
-    readSource('src/views/RoleAccountGrantDrawer.vue'),
-    readSource('src/views/RoleEmploymentGrantDrawer.vue'),
-  ];
-
   assert.match(layoutSource, /explorerTitle: string/);
   assert.match(layoutSource, /detailTitle: string/);
   assert.match(layoutSource, /update:explorerSearchKeyword/);
@@ -1170,30 +1036,6 @@ it('public management and drawer contracts use business roles instead of layout 
   assert.notMatch(layoutSource, /sidebarTitle|cardTitle|sidebar-actions|card-actions|card-status/);
   assert.notMatch(recordDetailDrawerSource, /<slot name="actions" \/>/);
   assert.notMatch(recordModeDrawerSource, /<slot name="actions" \/>/);
-  for (const source of standardDrawerSources) {
-    assert.match(source, /<template(?: v-if="!embedded")? #operation>/);
-  }
-});
-
-it('platform account-role binding selects a target tenant before loading or saving candidates', () => {
-  const drawerSource = readSource('src/views/RoleAccountGrantDrawer.vue');
-  const grantClientSource = readSource('src/views/roleGrantClient.ts');
-
-  assert.match(
-    drawerSource,
-    /const needsTargetTenant = computed\(\(\) => props\.role\?\.ownerScopeType === 'platform'\)/,
-  );
-  assert.match(drawerSource, /if \(!bindingReady\.value\) \{[\s\S]*clearBindingData\(\);/);
-  assert.match(
-    drawerSource,
-    /<RecordPicker[\s\S]*:placeholder="[\s\S]*'platform\.screen\.RoleAccountGrantDrawer\.select-the-target-tenant-for-this-role-assignment',[\s\S]*'请选择角色下发的目标租户'/,
-  );
-  assert.match(drawerSource, /targetTenantId: targetTenantId\.value/);
-  assert.match(
-    grantClientSource,
-    /\/iam\.role\/\$\{encodeURIComponent\(roleId\)\}\/account-role-candidates\/query/,
-  );
-  assert.notMatch(grantClientSource, /\/iam\.user\/account-role-candidates\/query/);
 });
 
 it('record lists reuse their existing region for recycle-bin data and lifecycle actions', () => {

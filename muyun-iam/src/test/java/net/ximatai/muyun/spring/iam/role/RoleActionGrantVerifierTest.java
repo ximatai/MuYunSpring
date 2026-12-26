@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -251,6 +252,29 @@ class RoleActionGrantVerifierTest {
                 .hasMessageContaining("configured module action");
 
         verify(registry, never()).grantableActions("iam.user");
+    }
+
+    @Test
+    void batchReadsOnceAndPreservesInheritedActionsAndEligibilityChecks() {
+        var modules = mock(PlatformModuleService.class);
+        var actions = mock(PlatformModuleActionService.class);
+        var visible = List.of(module("iam.user", ModuleKind.STATIC), module("iam.role", ModuleKind.STATIC));
+        when(modules.listVisibleModules()).thenReturn(visible);
+        var disabled = moduleAction("delete", true);
+        disabled.setEnabled(false);
+        var other = moduleAction("rolePermissions", true);
+        other.setModuleAlias("iam.role");
+        when(actions.listByModuleAliases(List.of("iam.user", "iam.role"))).thenReturn(List.of(
+                moduleAction("query", "view", true), moduleAction("view", true), disabled,
+                moduleAction("manageRoles", true), moduleAction("lookup", false), other));
+        var verifier = new RoleGrantableActionResolver(modules, actions).forBatch(Set.of("iam.user", "iam.role"));
+        assertThat(verifier.requireGrantableAction("iam.user", "query").permissionActionCode()).isEqualTo("view");
+        assertThat(verifier.requireGrantableAction("iam.role", "rolePermissions").permissionActionCode()).isEqualTo("rolePermissions");
+        for (String code : List.of("delete", "manageRoles", "lookup", "rolePermissions")) {
+            assertThatThrownBy(() -> verifier.requireGrantableAction("iam.user", code)).isInstanceOf(PlatformException.class);
+        }
+        verify(modules).listVisibleModules();
+        verify(actions).listByModuleAliases(List.of("iam.user", "iam.role"));
     }
 
     private PlatformModuleAction moduleAction(String actionCode, boolean actionAuth) {

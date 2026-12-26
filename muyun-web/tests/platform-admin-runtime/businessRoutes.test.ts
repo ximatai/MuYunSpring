@@ -14,7 +14,7 @@ import {
 } from '@/platform-workbench/menuNavigation.ts';
 import type { BusinessRoutePageDescriptor } from '@/web-contracts/index.ts';
 
-it('registers every static administration route and keeps role authorization internal', () => {
+it('registers every static administration route and keeps roles as the primary IAM role route', () => {
   assert.deepEqual(platformAdminRoutePrefixes, [
     '/_platform/workspace',
     '/platform/internal-mail',
@@ -29,7 +29,8 @@ it('registers every static administration route and keeps role authorization int
     '/platform/logs/activity',
     '/platform/logs/errors',
     '/iam/logs/login',
-    '/iam/role/authorization',
+    '/iam/role',
+    '/iam/permissions',
   ]);
   assert.deepEqual(platformAdminModuleRoutes, {
     'platform.internal_mail': '/platform/internal-mail',
@@ -44,6 +45,8 @@ it('registers every static administration route and keeps role authorization int
     'platform.business_activity_log': '/platform/logs/activity',
     'platform.request_error_log': '/platform/logs/errors',
     'iam.login_audit_log': '/iam/logs/login',
+    'iam.role': '/iam/role',
+    'iam.permission_query': '/iam/permissions',
   });
 });
 
@@ -71,17 +74,16 @@ it('accepts every backend-published static menu route in the frontend registry',
   );
 });
 
-it('keeps authorization static while role management resolves to the standard dynamic host', () => {
-  const descriptor = pageDescriptorFromUrl('/iam/role/authorization?roleId=role-1', {
-    businessRoutePrefixes: platformAdminRoutePrefixes,
-  });
-  assert.equal(descriptor.pageType, 'business-route');
-  assert.deepEqual(descriptor.target, { route: '/iam/role/authorization', query: { roleId: 'role-1' } });
-  const roleDescriptor = pageDescriptorFromUrl('/iam/role', {
-    businessRoutePrefixes: platformAdminRoutePrefixes,
-  });
-  assert.equal(roleDescriptor.pageType, 'dynamic-module');
-  assert.equal(roleDescriptor.target.moduleAlias, 'iam.role');
+it('opens role management and inspection through their own workspace routes', () => {
+  for (const route of ['/iam/role', '/iam/permissions']) {
+    const descriptor = pageDescriptorFromUrl(route, { businessRoutePrefixes: platformAdminRoutePrefixes });
+    assert.equal(descriptor.pageType, 'business-route');
+    assert.equal(
+      resolvePlatformAdminRoute(descriptor as BusinessRoutePageDescriptor)?.moduleAlias,
+      route === '/iam/role' ? 'iam.role' : 'iam.permission_query',
+    );
+    assert.equal(pageDescriptorToUrl(descriptor), route);
+  }
 });
 
 it('derives standard dynamic module routes without a frontend override catalog', () => {
@@ -125,15 +127,15 @@ it('resolves the remaining static page only when both route and backend module m
     pageType: 'business-route',
     openMode: 'workbench-route',
     hostType: 'business-route-host',
-    target: { route: '/iam/role/authorization', moduleAlias: 'iam.role' },
+    target: { route: '/iam/permissions', moduleAlias: 'iam.permission_query' },
     tabPolicy: { identity: 'by-menu' },
   };
-  assert.equal(resolvePlatformAdminRoute(descriptor)?.route, '/iam/role/authorization');
+  assert.equal(resolvePlatformAdminRoute(descriptor)?.route, '/iam/permissions');
   assert.equal(isPlatformAdminRoutePage(descriptor), true);
   assert.equal(
     resolvePlatformAdminRoute({
       ...descriptor,
-      target: { route: '/iam/role/authorization', moduleAlias: 'crm.customer' },
+      target: { route: '/iam/permissions', moduleAlias: 'crm.customer' },
     }),
     undefined,
   );

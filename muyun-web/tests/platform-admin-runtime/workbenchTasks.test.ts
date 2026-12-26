@@ -8,7 +8,7 @@ import {
 } from '@/platform-admin-runtime/workspaceViews.ts';
 import { canPromoteWorkspaceView } from '@/platform-admin-runtime/useWorkspaceViewPromotion.ts';
 import { roleDetailWorkspaceView } from '@/views/roleDetailWorkspaceView.ts';
-import { roleAuthorizationWorkspaceView } from '@/views/roleAuthorizationWorkspaceView.ts';
+import { permissionQueryWorkspaceView } from '@/views/permissionQueryWorkspaceView.ts';
 
 const view = defineWorkspaceView({
   type: 'iam.user.detail',
@@ -132,25 +132,20 @@ it('dismissing a role drawer restores its owner scope without retaining work-vie
   assert.equal(dismissed.target.query?.workspacePresentation, undefined);
 });
 
-it('role authorization workspace is a wide work drawer with role-only identity', () => {
-  const descriptor = createWorkspaceViewDescriptor(
-    roleAuthorizationWorkspaceView,
-    { roleId: 'role-1' },
-    'drawer',
-  );
-  const registry = createWorkspaceViewRegistry([roleAuthorizationWorkspaceView]);
-
-  assert.equal(roleAuthorizationWorkspaceView.drawerProfile, 'wide-work');
+it('restores permission inspection as a tenant-bound account tab', () => {
+  const input = { userId: 'user-1', tenantId: 'tenant-1' };
+  const descriptor = createWorkspaceViewDescriptor(permissionQueryWorkspaceView, input, 'tab');
+  const registry = createWorkspaceViewRegistry([permissionQueryWorkspaceView]);
   assert.deepEqual(descriptor.target.query, {
-    workspaceView: 'iam.role.authorization',
-    workspacePresentation: 'drawer',
-    roleId: 'role-1',
+    workspaceView: 'iam.permissions.account',
+    workspacePresentation: 'tab',
+    ...input,
   });
-  assert.deepEqual(registry.resolve(descriptor)?.input, { roleId: 'role-1' });
+  assert.deepEqual(registry.resolve(descriptor)?.input, input);
   assert.equal(
     registry.resolve({
       ...descriptor,
-      target: { ...descriptor.target, query: { ...descriptor.target.query, roleId: '' } },
+      target: { ...descriptor.target, query: { ...descriptor.target.query, userId: '' } },
     }),
     undefined,
   );

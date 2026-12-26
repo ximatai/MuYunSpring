@@ -1,970 +1,757 @@
 <script setup lang="ts">
+import { computed, ref, shallowRef, watch } from 'vue';
+import { useLanguageContext } from '@muyun/web-core';
+import { UiButton, UiCheckbox, UiEmpty, UiInput, UiModal, UiSelect } from '@muyun/vue-ui-antdv';
+import type { RolePermissionAction } from '@muyun/web-contracts';
+import type { createRoleGrantClient } from './roleGrantClient';
 import {
-  recordPresentationLabel,
-  OperationUsageError,
-  codeOperationErrorMessage,
-  resolveOperationErrorMessage,
-  useLanguageContext,
-  useModuleContext,
-  type ModuleContext,
-} from '@muyun/web-core';
-
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import {
-  RecordDetailPanel,
-  RecordExplorerPanel,
-  RecordTreeSelector,
-  handlePlatformActionSuccess,
-  presentPlatformError,
-  presentPlatformMessage,
-} from '@muyun/platform-components';
-import {
-  UiButton,
-  UiCheckbox,
-  UiDataTable,
-  UiEmpty,
-  UiError,
-  UiSelect,
-  UiSpin,
-  confirmAction,
-} from '@muyun/vue-ui-antdv';
-import type { UiDataTableColumn, UiDataTableRecord } from '@muyun/vue-ui-antdv';
-import type {
-  DataScopePolicy,
-  Role,
-  RoleAuthorizationModule,
-  RoleScopeDefaults,
-  RoleDefaultScope,
-  RoleDataScopePolicyCatalog,
-  RolePermissionAction,
-} from '@muyun/web-contracts';
-
-import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
-import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
-import WorkspaceViewDrawer from '../platform-admin-runtime/WorkspaceViewDrawer.vue';
-import { useWorkspaceViewHost } from '../platform-admin-runtime/workspaceViewHost';
-import { useWorkspaceViewPromotion } from '../platform-admin-runtime/useWorkspaceViewPromotion';
-import { createRoleGrantClient } from './roleGrantClient';
-import { roleAuthorizationWorkspaceView } from './roleAuthorizationWorkspaceView';
-import {
-  handOffRoleAuthorizationWorkspaceSession,
-  registerRoleAuthorizationWorkspaceHandoffRecipient,
-  takeRoleAuthorizationWorkspaceSession,
-} from './roleAuthorizationWorkspaceSession';
-
-const language = useLanguageContext();
-
-defineOptions({ name: 'RoleAuthorizationView' });
+  applyShortcut,
+  setDefaultScope,
+  restoreScope,
+  isScopeException,
+  defaultKey,
+  permissionKey,
+  scopeKeys,
+  setGranted,
+  type PermissionDraft,
+  type PermissionRow,
+  type PermissionSummary,
+  type Shortcut,
+  type ScopeKey,
+} from './rolePermissionDraft';
+import { rolePresentation } from './rolePresentation';
+import RoleScopeEditor from './RoleScopeEditor.vue';
+import RolePermissionCell from './RolePermissionCell.vue';
 
 const props = defineProps<{
-  roleId?: string;
-  /** Reuses a host-governed module context when this view is mounted as an extension surface. */
-  moduleContext?: ModuleContext<Role>;
-  /** Parent page root required when this view is displayed inside a drawer. */
-  container?: HTMLElement | null;
-  /** A parent management tab owns the initial wide drawer before promotion. */
-  drawer?: boolean;
-  /** The action drawer owns the outer title and fixed operation region. */
-  drawerContext?: ModulePageDrawerContext;
+  draft: PermissionDraft;
+  summary: PermissionSummary;
+  client: ReturnType<typeof createRoleGrantClient>;
+  tab: 'permissions' | 'scopes';
+  disabled: boolean;
 }>();
-const emit = defineEmits<{ close: [] }>();
-
-const defaultRoleContext = useModuleContext<Role>({ moduleAlias: 'iam.role' });
-const roleContext = props.moduleContext ?? defaultRoleContext;
-const client = createRoleGrantClient(roleContext.http);
-const roleId = props.roleId ?? new URLSearchParams(window.location.search).get('roleId') ?? '';
-const workspaceViewHost = useWorkspaceViewHost();
-const workspaceInput = props.roleId ? { roleId: props.roleId } : undefined;
-const restoredWorkspaceSession = workspaceInput
-  ? takeRoleAuthorizationWorkspaceSession(workspaceInput)
-  : undefined;
-const role = ref<Role>();
-const modules = ref<RoleAuthorizationModule[]>([]);
-const selectedModuleAlias = ref<string>();
-const moduleKeyword = ref('');
-const actions = ref<RolePermissionAction[]>([]);
-const defaults = ref<RoleScopeDefaults>();
-const defaultsVersion = ref<number>();
-const defaultsSnapshot = ref<string>();
-const dataScopeCatalog = ref<RoleDataScopePolicyCatalog>();
-const loading = ref(false);
-const loadingActions = ref(false);
-const saving = ref(false);
-const failure = shallowRef<OperationUsageError>();
-const error = computed(() =>
-  failure.value ? resolveOperationErrorMessage(failure.value, language) : undefined,
+const language = useLanguageContext();
+const t = language.t;
+const { scopeTitle, actionTitle, scopeLabel, defaultFields } = rolePresentation(language);
+const keyword = ref('');
+const filter = ref('all');
+const application = ref('');
+const selected = ref(new Set<string>());
+const expanded = ref(new Set<string>());
+const editing = shallowRef<RolePermissionAction>();
+const addException = ref(false);
+const exportView = shallowRef<RolePermissionAction>();
+const columns = computed(() => [
+  { code: 'menu', title: t('platform.role.menu', '菜单') },
+  { code: 'view', title: t('platform.role.view', '查看') },
+  { code: 'create', title: t('platform.role.create', '新增') },
+  { code: 'update', title: t('platform.role.update', '修改') },
+  { code: 'delete', title: t('platform.role.delete', '删除') },
+  { code: 'export', title: t('platform.role.export', '导出') },
+]);
+const filters = computed(() => [
+  { value: 'all', label: t('platform.role.all-modules', '全部模块') },
+  { value: 'granted', label: t('platform.role.granted', '已授权') },
+  { value: 'modified', label: t('platform.role.changed', '有修改') },
+]);
+const applications = computed(() =>
+  Array.from(
+    new Map(
+      props.draft.rows
+        .filter((r) => r.applicationAlias)
+        .map((r) => [
+          r.applicationAlias!,
+          { value: r.applicationAlias!, label: r.applicationTitle || r.applicationAlias! },
+        ]),
+    ).values(),
+  ),
 );
-const actionDrafts = new Map<string, RolePermissionAction[]>();
-const actionSnapshots = new Map<string, string>();
-const actionDraftVersion = ref(0);
-let disposeWorkspaceHandoffRecipient: (() => void) | undefined;
-
-const isGroup = computed(() => role.value?.roleKind === 'group');
-const isActionDrawerSurface = computed(() => Boolean(props.drawerContext));
-const roleTitle = computed(
+const shortcuts = computed(
   () =>
-    (role.value && recordPresentationLabel(role.value, 'title', language)) ??
-    roleId ??
-    language.t('platform.screen.RoleManagementView.role', '角色'),
+    [
+      {
+        code: 'read',
+        label: t('platform.role.add-read', '添加只读'),
+        help: t('platform.role.add-read-info', '勾选菜单和查看，保留其他选择'),
+      },
+      {
+        code: 'edit',
+        label: t('platform.role.add-edit', '添加编辑'),
+        help: t('platform.role.add-edit-info', '勾选菜单、查看、新增和修改，保留其他选择'),
+      },
+      {
+        code: 'clear',
+        label: t('platform.role.clear', '清空'),
+        help: t('platform.role.clear-info', '取消所选模块的全部权限，包括更多动作'),
+      },
+    ] as const,
 );
-const workspaceTitle = computed(() =>
-  language.t('platform.screen.RoleAuthorizationView.permissions-value', '授权：{value1}', {
-    value1: roleTitle.value,
+function byCode(row: PermissionRow, code: string) {
+  return row.actions.find(
+    (a) => a.actionCode === code && (!a.permissionActionCode || a.permissionActionCode === code),
+  );
+}
+const details = computed(() =>
+  props.draft.rows.map((row) => {
+    const common = columns.value.map((col) => byCode(row, col.code));
+    const extra = row.actions.filter((a) => !common.includes(a));
+    const view = byCode(row, 'view');
+    const menu = byCode(row, 'menu');
+    return {
+      row,
+      common,
+      extra,
+      view,
+      menu,
+      exportWarning: byCode(row, 'export')?.granted && !view?.granted,
+      menuWarning: view?.granted && menu && !menu.granted,
+      invalid: row.actions.some((a) => props.summary.invalid.includes(a)),
+    };
   }),
 );
-const actionPanelTitle = computed(() =>
-  selectedModule.value
-    ? language.t('platform.screen.RoleAuthorizationView.action-permissions-value', '动作授权 - {value1}', {
-        value1: selectedModule.value.title,
-      })
-    : language.t('platform.screen.RoleAuthorizationView.action-permissions-value', '动作授权 - {value1}', {
-        value1: roleTitle.value,
-      }),
-);
-const selectedModule = computed(() =>
-  modules.value.find((item) => item.moduleAlias === selectedModuleAlias.value),
-);
-const moduleTreeRecords = computed(() => {
-  const keyword = moduleKeyword.value.trim().toLocaleLowerCase();
-  const visibleAliases = new Set(
-    keyword
-      ? modules.value
-          .filter((module) =>
-            [module.title, module.moduleAlias, module.applicationAlias]
-              .filter((value): value is string => Boolean(value))
-              .some((value) => value.toLocaleLowerCase().includes(keyword)),
-          )
-          .map((module) => module.moduleAlias)
-      : modules.value.map((module) => module.moduleAlias),
+const filtered = computed(() => {
+  const q = keyword.value.trim().toLocaleLowerCase();
+  return details.value.filter(
+    ({ row }) =>
+      (!application.value || row.applicationAlias === application.value) &&
+      (filter.value !== 'granted' || row.actions.some((a) => a.granted)) &&
+      (filter.value !== 'modified' || props.summary.modules.has(row.moduleAlias)) &&
+      (!q ||
+        [
+          row.title,
+          row.moduleAlias,
+          row.applicationTitle,
+          row.applicationAlias,
+          ...row.actions.map(actionTitle),
+        ]
+          .join(' ')
+          .toLocaleLowerCase()
+          .includes(q)),
   );
-  const byAlias = new Map(modules.value.map((module) => [module.moduleAlias, module]));
-  for (const moduleAlias of [...visibleAliases]) {
-    let parentId = byAlias.get(moduleAlias)?.parentId;
-    while (parentId && byAlias.has(parentId) && !visibleAliases.has(parentId)) {
-      visibleAliases.add(parentId);
-      parentId = byAlias.get(parentId)?.parentId;
-    }
-  }
-  return modules.value
-    .filter((module) => visibleAliases.has(module.moduleAlias))
-    .map((module) => ({
-      id: module.moduleAlias,
-      parentId: module.parentId,
-      title: module.title,
-      secondary: module.applicationAlias,
-    }));
 });
-const scopeOptions = computed(() =>
-  (dataScopeCatalog.value?.options ?? []).map((option) => ({ value: option.code, label: option.title })),
-);
-const defaultOptions = computed(() =>
-  (dataScopeCatalog.value?.options ?? [])
-    .filter((option) => option.allowedAsDefault)
-    .map((option) => ({ value: option.code, label: option.title })),
-);
-const defaultFields = computed(() => [
-  {
-    key: 'read' as const,
-    label: language.t('platform.screen.RoleAuthorizationView.default-read', '默认读取范围'),
-  },
-  {
-    key: 'update' as const,
-    label: language.t('platform.screen.RoleAuthorizationView.default-update', '默认修改范围'),
-  },
-  {
-    key: 'delete' as const,
-    label: language.t('platform.screen.RoleAuthorizationView.default-delete', '默认删除范围'),
-  },
-]);
-
-function setDefaults(record: Role) {
-  defaultsVersion.value = record.version;
-  defaults.value = {
-    read: record.defaultReadScope ?? 'owner',
-    update: record.defaultUpdateScope ?? 'owner',
-    delete: record.defaultDeleteScope ?? 'owner',
-  };
-  defaultsSnapshot.value = JSON.stringify(defaults.value);
+// Rendering is incremental. A bulk operation always targets the filtered business rows, including those below the fold.
+const chunk = 24;
+const displayLimit = ref(chunk);
+const viewport = ref<HTMLElement>();
+const displayed = computed(() => filtered.value.slice(0, displayLimit.value));
+function showMore() {
+  displayLimit.value = Math.min(filtered.value.length, displayLimit.value + chunk);
 }
-
-function actionOptions(record: UiDataTableRecord) {
-  return record.defaultScopeCategory === 'EXPLICIT'
-    ? scopeOptions.value.filter((option) => option.value !== 'roleDefault')
-    : scopeOptions.value;
+function scroll() {
+  const el = viewport.value;
+  if (
+    el &&
+    el.scrollHeight - el.scrollTop - el.clientHeight < 180 &&
+    displayLimit.value < filtered.value.length
+  )
+    showMore();
 }
-
-const referenceDependencyOptions = computed(() =>
-  (dataScopeCatalog.value?.referenceDependencies ?? []).map((dependency) => ({
-    value: dependency.referenceFieldId,
-    label: `${dependency.title} → ${dependency.targetModuleTitle}`,
-  })),
+const selectedRows = computed(() =>
+  filtered.value.map((d) => d.row).filter((r) => selected.value.has(r.moduleAlias)),
 );
-const referenceDependencyByField = computed(
-  () =>
-    new Map(
-      (dataScopeCatalog.value?.referenceDependencies ?? []).map((item) => [item.referenceFieldId, item]),
-    ),
-);
-const supportsDataScope = computed(() => actions.value.some((action) => Boolean(action.dataAuth)));
-const actionColumns = computed<UiDataTableColumn[]>(() => [
-  { key: 'title', title: language.t('platform.governance.tab.actions', '动作'), width: 160 },
-  {
-    key: 'granted',
-    title: language.t('platform.page-action.MANAGE_PERMISSIONS.title', '授权'),
-    width: 104,
-    align: 'center',
-  },
-  ...(supportsDataScope.value
-    ? [
-        {
-          key: 'dataScopePolicy',
-          title: language.t('platform.screen.RoleAuthorizationView.data-scope', '数据范围'),
-          width: 200,
-        },
-      ]
-    : []),
-]);
-const actionRows = computed(() => actions.value as unknown as UiDataTableRecord[]);
-const isDrawerWorkspaceView = computed(
-  () => props.drawer === true || (Boolean(workspaceInput) && workspaceViewHost?.presentation === 'drawer'),
-);
-const isWorkspaceView = computed(() => Boolean(workspaceInput));
-const usesStandaloneWorkspaceShell = computed(() => isWorkspaceView.value && !isActionDrawerSurface.value);
-const workspaceContainer = computed(() =>
-  isActionDrawerSurface.value
-    ? 'div'
-    : isDrawerWorkspaceView.value
-      ? WorkspaceViewDrawer
-      : isWorkspaceView.value
-        ? RecordDetailPanel
-        : 'div',
-);
-const workspaceContainerProps = computed(() =>
-  isDrawerWorkspaceView.value
-    ? {
-        open: true,
-        title: workspaceTitle.value,
-        container: props.container ?? null,
-        profile: roleAuthorizationWorkspaceView.drawerProfile,
-        promotion: authorizationPromotion.value,
-        dismissal: 'guarded' as const,
-        beforeClose: confirmWorkspaceDismissal,
-        onClose: dismissWorkspaceView,
-      }
-    : usesStandaloneWorkspaceShell.value
-      ? { title: workspaceTitle.value }
-      : {},
-);
-const defaultsDirty = computed(
-  () => defaults.value && JSON.stringify(defaults.value) !== defaultsSnapshot.value,
-);
-const permissionMatrixDirty = computed(() => {
-  return (
-    actionDraftVersion.value >= 0 &&
-    [...actionDrafts.entries()].some(
-      ([moduleAlias, draft]) => actionSnapshots.get(moduleAlias) !== JSON.stringify(draft),
-    )
-  );
-});
-const authorizationDirty = computed(() => defaultsDirty.value || permissionMatrixDirty.value);
-useWorkspaceViewUnsavedState(
-  () => language.t('platform.unsaved-source.RoleAuthorizationView', '角色授权'),
-  () => authorizationDirty.value,
-  () => saving.value,
-);
-const allActionsGranted = computed(
-  () => actions.value.length > 0 && actions.value.every((action) => action.granted),
-);
-const someActionsGranted = computed(
-  () => actions.value.some((action) => action.granted) && !allActionsGranted.value,
-);
-const actionOperationSummary = computed(() => {
-  const moduleTitle =
-    selectedModule.value?.title ??
-    language.t('platform.screen.RoleAuthorizationView.no-module-selected', '未选择模块');
-  const grantedCount = actions.value.filter((action) => action.granted).length;
-  const changes = authorizationDirty.value
-    ? language.t('platform.screen.ConstructionPlanCard.unconfirmed-changes', '有未确认修改')
-    : language.t('platform.screen.RoleAuthorizationView.unchanged', '未修改');
-  return language.t(
-    'platform.screen.RoleAuthorizationView.current-module-value-value-value-actions-granted-value',
-    '当前模块：{value1} · 已授权 {value2}/{value3} 项 · {value4}',
-    { value1: moduleTitle, value2: grantedCount, value3: actions.value.length, value4: changes },
-  );
-});
-const authorizationPromotion = useWorkspaceViewPromotion({
-  view: roleAuthorizationWorkspaceView,
-  input: () => workspaceInput,
-  title: workspaceTitle,
-  eligibility: () => ({ hasStableIdentity: Boolean(roleId && role.value), busy: saving.value }),
-  beforePromote: (input) =>
-    handOffRoleAuthorizationWorkspaceSession(input, {
-      selectedModuleAlias: selectedModuleAlias.value,
-      defaults: defaults.value,
-      defaultsVersion: defaultsVersion.value,
-      defaultsSnapshot: defaultsSnapshot.value,
-      actionDrafts: [...actionDrafts.entries()].map(([moduleAlias, draft]) => ({
-        moduleAlias,
-        actions: draft,
-      })),
-      actionSnapshots: [...actionSnapshots.entries()].map(([moduleAlias, snapshot]) => ({
-        moduleAlias,
-        snapshot,
-      })),
-    }).then((result) => result === 'accepted'),
-  // A successful hand-off, including a reused target tab, always completes
-  // the host migration and closes the source drawer.
-  onPromoted: dismissPromotedDrawer,
-  onPromotionRejected: () =>
-    presentPlatformMessage(
-      language.t(
-        'platform.screen.RoleAuthorizationView.the-target-tab-has-unconfirmed-permission-changes-confirm-or-close',
-        '目标页签存在未确认的授权配置；请先确认或关闭该页签后再固定当前抽屉。',
-      ),
-      { language, source: 'role-authorization', phase: 'validation' },
-    ),
-});
-
-onMounted(() => {
-  if (workspaceInput && !isDrawerWorkspaceView.value) {
-    disposeWorkspaceHandoffRecipient = registerRoleAuthorizationWorkspaceHandoffRecipient(
-      workspaceInput,
-      receiveWorkspaceHandoff,
-    );
-  }
-  void load();
+watch([keyword, filter, application], () => {
+  selected.value.clear();
+  displayLimit.value = chunk;
+  if (viewport.value) viewport.value.scrollTop = 0;
 });
 watch(
-  workspaceTitle,
-  (title) => {
-    if (isWorkspaceView.value) workspaceViewHost?.setTitle(title);
+  () => props.draft,
+  () => {
+    selected.value.clear();
+    expanded.value.clear();
+    editing.value = undefined;
+    exportView.value = undefined;
+    addException.value = false;
   },
-  { immediate: true },
 );
-watch(selectedModuleAlias, () => void loadActions());
-watch(
-  [roleTitle, actionOperationSummary, authorizationDirty, saving, isGroup],
-  configureActionDrawerPresentation,
-  { immediate: true },
+function toggle(items: Set<string>, key: string, checked: boolean) {
+  if (checked) items.add(key);
+  else items.delete(key);
+}
+function selectVisible(value: boolean) {
+  for (const { row } of filtered.value) toggle(selected.value, row.moduleAlias, value);
+}
+function shortcut(rows: PermissionRow[], code: Shortcut) {
+  if (props.disabled) return;
+  applyShortcut(props.draft, rows, code);
+}
+function grant(row: PermissionRow, action: RolePermissionAction, checked: boolean) {
+  if (props.disabled) return;
+  setGranted(props.draft, action, checked);
+  if (!checked) return;
+  if (action.dataAuth && !defaultKey(action) && !action.dataScopePolicy) editing.value = action;
+  const view = byCode(row, 'view');
+  if (action.actionCode === 'export' && view && !view.granted) exportView.value = view;
+}
+function includeView() {
+  if (exportView.value && !props.disabled) setGranted(props.draft, exportView.value, true);
+  exportView.value = undefined;
+}
+const options = computed(() =>
+  props.draft.catalog.options
+    .filter((o) => o.allowedAsDefault)
+    .map((o) => ({ value: o.code, label: scopeTitle(o.code) })),
 );
-
-onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload));
-onBeforeUnmount(() => {
-  disposeWorkspaceHandoffRecipient?.();
-  props.drawerContext?.setOperation(undefined);
-  props.drawerContext?.setSubtitle(undefined);
-  window.removeEventListener('beforeunload', warnBeforeUnload);
-});
-
-function configureActionDrawerPresentation() {
-  const drawer = props.drawerContext;
-  if (!drawer) return;
-  drawer.setSubtitle(`${roleTitle.value} · ${scopeTitle(role.value)}`);
-  if (isGroup.value) {
-    drawer.setOperation(undefined);
-    return;
-  }
-  drawer.setOperation({
-    summary: actionOperationSummary.value,
-    actions: [
-      {
-        key: 'confirm-role-authorization',
-        label: language.t('platform.screen.UiModal.confirmText', '确认'),
-        emphasis: 'primary',
-        disabled: saving.value || !authorizationDirty.value,
-        loading: saving.value,
-        run: () => void confirmAuthorization(),
-      },
-    ],
-  });
+function setDefault(key: ScopeKey, value: unknown) {
+  if (!props.disabled) setDefaultScope(props.draft, key, value);
 }
-
-async function load() {
-  if (!roleId) {
-    failure.value = new OperationUsageError(
-      codeOperationErrorMessage(
-        language,
-        'platform.screen.RoleAuthorizationView.the-role-id-is-missing-cannot-open-the-permissions-page',
-        '缺少角色标识，无法打开授权页。',
-      ),
-    );
-    return;
-  }
-  loading.value = true;
-  failure.value = undefined;
-  try {
-    role.value = await roleContext.crud.view(roleId);
-    if (role.value.roleKind === 'group') return;
-    if (!defaults.value) {
-      if (restoredWorkspaceSession?.defaults) {
-        defaults.value = restoredWorkspaceSession.defaults;
-        defaultsVersion.value = restoredWorkspaceSession.defaultsVersion;
-        defaultsSnapshot.value = restoredWorkspaceSession.defaultsSnapshot;
-      } else {
-        setDefaults(role.value);
-      }
-    }
-    modules.value = (await client.authorizationModules(roleId)).records;
-    selectedModuleAlias.value =
-      restoredWorkspaceSession?.selectedModuleAlias ?? modules.value[0]?.moduleAlias;
-  } catch (cause) {
-    failure.value = new OperationUsageError(
-      codeOperationErrorMessage(
-        language,
-        'platform.screen.RoleAuthorizationView.failed-to-load-permission-information-try-again',
-        '授权信息加载失败，请重试。',
-      ),
-    );
-    presentPlatformError(cause, { language, source: 'role-authorization', phase: 'load' });
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function loadActions() {
-  const moduleAlias = selectedModuleAlias.value;
-  if (!moduleAlias || isGroup.value) return;
-  loadingActions.value = true;
-  try {
-    const [matrix, catalog] = await Promise.all([
-      client.permissionMatrix(roleId, [moduleAlias]),
-      client.dataScopePolicyCatalog(roleId, moduleAlias),
-    ]);
-    const fetchedActions = (matrix.modules[0]?.actions ?? []).map(normalizeDataScope);
-    const restoredDraft = restoredWorkspaceSession?.actionDrafts?.find(
-      (draft) => draft.moduleAlias === moduleAlias,
-    )?.actions;
-    const draft = actionDrafts.get(moduleAlias) ?? restoredDraft;
-    actions.value = draft ?? fetchedActions;
-    if (!actionDrafts.has(moduleAlias)) {
-      actionDrafts.set(moduleAlias, actions.value);
-      actionSnapshots.set(
-        moduleAlias,
-        restoredWorkspaceSession?.actionSnapshots?.find((snapshot) => snapshot.moduleAlias === moduleAlias)
-          ?.snapshot ?? JSON.stringify(fetchedActions),
-      );
-    }
-    actionDraftVersion.value += 1;
-    dataScopeCatalog.value = catalog;
-  } catch (cause) {
-    presentPlatformError(cause, { language, source: 'role-authorization', phase: 'load' });
-  } finally {
-    loadingActions.value = false;
-  }
-}
-
-function updateAction(action: RolePermissionAction, granted: boolean) {
-  if (granted && action.dataAuth && !action.dataScopePolicy) {
-    action.dataScopePolicy = initialScope(action);
-  }
-  if (granted && action.dataScopePolicy === 'referenceDependency' && !action.referenceFieldId) {
-    action.dataScopePolicy = initialScope(action);
-  }
-  action.granted = granted;
-  actionDraftVersion.value += 1;
-}
-
-function updateAllActions(granted: boolean) {
-  actions.value.forEach((action) => updateAction(action, granted));
-}
-
-function updateActionScope(action: RolePermissionAction, value: unknown) {
-  action.dataScopePolicy = String(value || 'none') as DataScopePolicy;
-  action.referenceFieldId = undefined;
-  action.referenceActionCode = undefined;
-  actionDraftVersion.value += 1;
-}
-
-function updateReferenceDependency(action: RolePermissionAction, referenceFieldId: unknown) {
-  const dependency = referenceDependencyByField.value.get(String(referenceFieldId || ''));
-  action.referenceFieldId = dependency?.referenceFieldId;
-  action.referenceActionCode = dependency?.referenceActionCode;
-  actionDraftVersion.value += 1;
-}
-
-function referenceDependencyOf(referenceFieldId: unknown) {
-  return referenceDependencyByField.value.get(String(referenceFieldId || ''));
-}
-
-function selectValue(value: unknown) {
-  return typeof value === 'string' || typeof value === 'number' ? value : undefined;
-}
-
-function initialScope(action: RolePermissionAction): DataScopePolicy | undefined {
-  return action.defaultScopeCategory === 'EXPLICIT' ? undefined : 'roleDefault';
-}
-
-function displayedDataScopePolicy(action: RolePermissionAction) {
-  return action.dataScopePolicy ?? initialScope(action);
-}
-
-function isDataScopeAction(record: UiDataTableRecord) {
-  return Boolean(record.dataAuth);
-}
-
-function isDataScopeColumn(column: UiDataTableColumn, record: UiDataTableRecord) {
-  return column.key === 'dataScopePolicy' && isDataScopeAction(record);
-}
-
-function normalizeDataScope(action: RolePermissionAction): RolePermissionAction {
-  if (action.dataAuth && action.dataScopePolicy === 'none') {
-    return { ...action, dataScopePolicy: initialScope(action) };
-  }
-  return action;
-}
-
-async function savePermissionMatrix() {
-  const dirtyDrafts = [...actionDrafts.entries()].filter(
-    ([moduleAlias, draft]) => actionSnapshots.get(moduleAlias) !== JSON.stringify(draft),
-  );
-  if (!dirtyDrafts.length && !defaultsDirty.value) return;
-  const update =
-    defaultsDirty.value && defaults.value && defaultsVersion.value != null
-      ? { defaults: { ...defaults.value }, version: defaultsVersion.value }
-      : undefined;
-  saving.value = true;
-  try {
-    const result = await client.replacePermissionMatrix(
-      roleId,
-      dirtyDrafts.flatMap(([moduleAlias, draft]) =>
-        draft.map((action) => ({
-          moduleAlias,
-          actionCode: action.actionCode,
-          granted: Boolean(action.granted),
-          tenantScopePolicy: action.tenantScopePolicy,
-          dataScopePolicy: action.granted && action.dataAuth ? displayedDataScopePolicy(action) : undefined,
-          referenceFieldId:
-            action.granted && action.dataScopePolicy === 'referenceDependency'
-              ? action.referenceFieldId
-              : undefined,
-          referenceActionCode:
-            action.granted && action.dataScopePolicy === 'referenceDependency'
-              ? action.referenceActionCode
-              : undefined,
-        })),
-      ),
-      update,
-    );
-    if (update) {
-      defaultsSnapshot.value = JSON.stringify(update.defaults);
-      defaultsVersion.value = update.version + 1;
-    }
-    await handlePlatformActionSuccess(result, {
-      language,
-      source: 'role-authorization',
-      phase: 'action',
-      fallbackMessage: language.t(
-        'platform.screen.RoleAuthorizationView.role-permissions-saved',
-        '角色授权已保存',
-      ),
-    });
-    dirtyDrafts.forEach(([moduleAlias, draft]) => actionSnapshots.set(moduleAlias, JSON.stringify(draft)));
-    actionDraftVersion.value += 1;
-  } catch (cause) {
-    presentPlatformError(cause, { language, source: 'role-authorization', phase: 'action' });
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function confirmAuthorization() {
-  await savePermissionMatrix();
-}
-
-async function confirmWorkspaceDismissal() {
-  if (!authorizationDirty.value) return true;
-  return confirmAction(
-    {
-      title: language.t(
-        'platform.screen.RoleAuthorizationView.discard-unconfirmed-permission-changes',
-        '放弃未确认的授权配置',
-      ),
-      content: language.t(
-        'platform.screen.RoleAuthorizationView.these-changes-have-not-been-confirmed-and-will-be-lost',
-        '当前修改尚未确认，关闭后将丢失这些修改。',
-      ),
-      okText: language.t('platform.screen.WorkflowWorkbenchView.discard-changes', '放弃修改'),
-      danger: true,
-    },
-    language,
-  );
-}
-
-function dismissWorkspaceView() {
-  dismissDrawerHost();
-}
-
-function dismissPromotedDrawer() {
-  // The hand-off session already contains the draft, so this is intentionally
-  // distinct from a user-requested close and skips discard confirmation.
-  dismissDrawerHost();
-}
-
-function receiveWorkspaceHandoff(
-  session: import('./roleAuthorizationWorkspaceSession').RoleAuthorizationWorkspaceSession,
-) {
-  if (authorizationDirty.value) return false;
-  selectedModuleAlias.value = session.selectedModuleAlias;
-  defaults.value = session.defaults;
-  defaultsVersion.value = session.defaultsVersion;
-  defaultsSnapshot.value = session.defaultsSnapshot;
-  actionDrafts.clear();
-  actionSnapshots.clear();
-  session.actionDrafts?.forEach(({ moduleAlias, actions: draft }) => actionDrafts.set(moduleAlias, draft));
-  session.actionSnapshots?.forEach(({ moduleAlias, snapshot }) => actionSnapshots.set(moduleAlias, snapshot));
-  actionDraftVersion.value += 1;
-  return true;
-}
-
-function dismissDrawerHost() {
-  if (props.drawer === true) {
-    emit('close');
-    return;
-  }
-  workspaceViewHost?.dismiss();
-}
-
-function warnBeforeUnload(event: BeforeUnloadEvent) {
-  if (!authorizationDirty.value) return;
-  event.preventDefault();
-  event.returnValue = '';
-}
-
-function scopeTitle(value: Role | undefined) {
-  if (value?.ownerScopeType === 'platform')
-    return language.t('platform.screen.RoleAuthorizationView.platform-scope', '平台范围');
-  if (value?.ownerScopeType === 'organization')
-    return language.t('platform.screen.RoleAuthorizationView.organization-scope', '机构范围');
-  return language.t('platform.screen.RoleAuthorizationView.tenant-scope', '租户范围');
-}
+const scoped = computed(() =>
+  props.draft.rows.flatMap((row) =>
+    row.actions.filter((a) => a.granted && a.dataAuth).map((action) => ({ row, action })),
+  ),
+);
+const exceptions = computed(() => scoped.value.filter(({ action }) => isScopeException(action)));
+const countFor = (field: ScopeKey) =>
+  scoped.value.filter(
+    ({ action }) => defaultKey(action) === field && action.dataScopePolicy === 'roleDefault',
+  ).length;
 </script>
 
 <template>
-  <component :is="workspaceContainer" v-bind="workspaceContainerProps">
-    <template v-if="usesStandaloneWorkspaceShell && !isGroup" #operation>
-      <UiButton
-        type="primary"
-        :disabled="!authorizationDirty"
-        :loading="saving"
-        @click="confirmAuthorization"
-      >
-        {{ language.t('platform.screen.UiModal.confirmText', '确认') }}
-      </UiButton>
-    </template>
-    <section
-      :class="[
-        'role-authorization-page',
-        { 'role-authorization-page--drawer': isDrawerWorkspaceView || isActionDrawerSurface },
-      ]"
-    >
-      <UiSpin
-        v-if="loading"
-        :tip="language.t('platform.screen.RoleAuthorizationView.loading-permissions', '加载授权信息')"
-      />
-      <UiError
-        v-else-if="error"
-        :title="
-          language.t(
-            'platform.screen.RoleAuthorizationView.failed-to-load-the-permissions-page',
-            '授权页加载失败',
-          )
-        "
-        :message="error"
-      />
-      <UiEmpty
-        v-else-if="isGroup"
-        :title="
-          language.t(
-            'platform.screen.RoleAuthorizationView.role-groups-do-not-have-separate-permissions',
-            '角色组不独立授权',
-          )
-        "
-        :description="
-          language.t(
-            'platform.screen.RoleAuthorizationView.role-groups-combine-their-member-roles-configure-action-and-data',
-            '角色组只组合成员角色；请到成员角色分别配置动作和数据权限。',
-          )
-        "
-      />
-      <section
-        v-else
-        :class="['authorization-layout', { 'authorization-layout--compact-actions': !supportsDataScope }]"
-      >
-        <RecordExplorerPanel
-          v-model:search-keyword="moduleKeyword"
-          class="module-panel"
-          :title="language.t('platform.screen.RoleAuthorizationView.module-tree', '模块树')"
-          :refresh-title="
-            language.t('platform.screen.RoleAuthorizationView.refresh-module-directory', '刷新模块目录')
-          "
-          :search-placeholder="
-            language.t(
-              'platform.screen.RoleAuthorizationView.search-module-names-or-aliases',
-              '搜索模块名称或别名',
-            )
-          "
-          @refresh="load"
+  <div class="matrix">
+    <div v-show="tab === 'permissions'" class="permissions">
+      <div class="tools">
+        <UiInput
+          v-model:value="keyword"
+          type="search"
+          allow-clear
+          :placeholder="t('platform.role.find-module', '搜索模块或动作')"
+          :aria-label="t('platform.role.find-module', '搜索模块或动作')"
+        />
+        <UiSelect
+          v-if="applications.length > 1"
+          show-search
+          :value="application || undefined"
+          :options="applications"
+          :placeholder="t('platform.role.all-apps', '全部应用')"
+          @update:value="application = String($event ?? '')"
+        />
+        <UiSelect
+          :options="filters"
+          :value="filter"
+          :allow-clear="false"
+          :aria-label="t('platform.role.filter', '筛选模块')"
+          @update:value="filter = String($event)"
+        />
+        <span>{{ t('platform.role.module-count', '{count} 个模块', { count: filtered.length }) }}</span>
+      </div>
+      <div v-if="selectedRows.length" class="shortcuts">
+        <strong>{{
+          t('platform.role.selected-modules', '选中 {count} 个模块', { count: selectedRows.length })
+        }}</strong>
+        <UiButton
+          v-for="s in shortcuts"
+          :key="s.code"
+          size="small"
+          :title="s.help"
+          :danger="s.code === 'clear'"
+          :disabled="disabled"
+          @click="shortcut(selectedRows, s.code)"
         >
-          <RecordTreeSelector
-            :records="moduleTreeRecords"
-            :selected-id="selectedModuleAlias"
-            @select="selectedModuleAlias = $event.id"
-          />
-        </RecordExplorerPanel>
-        <RecordExplorerPanel class="action-panel" :title="actionPanelTitle" :searchable="false">
-          <template v-if="!isWorkspaceView" #actions>
-            <UiButton
-              type="primary"
-              :disabled="!authorizationDirty"
-              :loading="saving"
-              @click="confirmAuthorization"
-            >
-              {{ language.t('platform.screen.UiModal.confirmText', '确认') }}
-            </UiButton>
-          </template>
-          <div v-if="defaults && defaultsVersion != null && defaultOptions.length" class="role-defaults">
-            <label v-for="field in defaultFields" :key="field.key">
-              {{ field.label }}
-              <UiSelect
-                :value="defaults[field.key]"
-                :options="defaultOptions"
-                :aria-label="field.label"
-                :allow-clear="false"
-                :disabled="saving || loadingActions"
-                @update:value="defaults[field.key] = $event as RoleDefaultScope"
-              />
-            </label>
-          </div>
-          <UiSpin
-            v-if="loadingActions"
-            :tip="language.t('platform.screen.RoleAuthorizationView.loading-module-actions', '加载模块动作')"
-          />
-          <UiEmpty
-            v-else-if="!selectedModuleAlias"
-            :title="language.t('platform.screen.useModulePageSession.select-a-module', '请选择模块')"
-          />
-          <UiDataTable
-            v-else
-            :columns="actionColumns"
-            :rows="actionRows"
-            row-key="actionCode"
-            fill-height
-            horizontal-scroll
-          >
-            <template #header="{ column }">
-              <span v-if="column.key === 'granted'" class="authorization-column-header">
+          {{ s.label }}
+        </UiButton>
+        <UiButton type="link" size="small" @click="selected.clear()">
+          {{ t('platform.role.clear-selection', '取消选择') }}
+        </UiButton>
+        <small>{{
+          t(
+            'platform.role.shortcut-hint',
+            '只读添加菜单和查看，编辑再添加新增和修改。清空会移除选中模块的全部动作。',
+          )
+        }}</small>
+      </div>
+      <div v-else class="hint">
+        {{
+          t(
+            'platform.role.matrix-help',
+            '勾选模块可批量设置。点击动作下方的范围可单独调整，横线表示模块不支持。',
+          )
+        }}
+      </div>
+      <div v-if="filtered.length" ref="viewport" class="scroll" @scroll.passive="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" class="module">
                 <UiCheckbox
-                  :checked="allActionsGranted"
-                  :indeterminate="someActionsGranted"
-                  :disabled="saving || !actions.length"
-                  :aria-label="
-                    language.t(
-                      'platform.screen.RoleAuthorizationView.grant-all-actions-in-the-current-module',
-                      '全选当前模块动作授权',
-                    )
-                  "
-                  @change="updateAllActions"
+                  :aria-label="t('platform.role.select-visible', '选择当前筛选的全部模块')"
+                  :checked="selectedRows.length === filtered.length"
+                  :indeterminate="!!selectedRows.length && selectedRows.length < filtered.length"
+                  :disabled="disabled"
+                  @change="selectVisible"
+                >
+                  {{ t('platform.role.module', '模块') }}
+                </UiCheckbox>
+              </th>
+              <th v-for="col in columns" :key="col.code" scope="col">{{ col.title }}</th>
+              <th scope="col">{{ t('platform.role.more-actions', '更多动作') }}</th>
+            </tr>
+          </thead>
+          <tbody
+            v-for="({ row, common, extra, view, menu, exportWarning, menuWarning, invalid }, i) in displayed"
+            :key="row.moduleAlias"
+            :data-module="row.moduleAlias"
+            :class="{ changed: summary.modules.has(row.moduleAlias) }"
+          >
+            <tr
+              v-if="row.applicationAlias && row.applicationAlias !== filtered[i - 1]?.row.applicationAlias"
+              class="app"
+            >
+              <th scope="rowgroup" colspan="8">{{ row.applicationTitle || row.applicationAlias }}</th>
+            </tr>
+            <tr class="module-row">
+              <th scope="row" class="module" :style="{ '--indent': Math.min(3, row.depth) * 12 + 'px' }">
+                <UiCheckbox
+                  :aria-label="t('platform.role.select-module', '选择模块 {name}', { name: row.title })"
+                  :checked="selected.has(row.moduleAlias)"
+                  :disabled="disabled"
+                  @change="toggle(selected, row.moduleAlias, $event)"
+                >
+                  <span :title="row.moduleAlias">{{ row.title }}</span>
+                </UiCheckbox>
+              </th>
+              <td v-for="(action, j) in common" :key="columns[j]!.code" :class="{ blank: !action }">
+                <RolePermissionCell
+                  :action="action"
+                  :module-title="row.title"
+                  :draft="draft"
+                  :disabled="disabled"
+                  @grant="(a, checked) => grant(row, a, checked)"
+                  @edit="editing = $event"
                 />
-                {{ language.t('platform.page-action.MANAGE_PERMISSIONS.title', '授权') }}
-              </span>
-              <template v-else>{{ column.title }}</template>
-            </template>
-            <template #cell="{ column, record }">
-              <template v-if="column.key === 'title'">
-                <strong>{{ record.title || record.actionCode }}</strong>
-                <small>{{ record.permissionActionCode || record.actionCode }}</small>
-              </template>
-              <UiCheckbox
-                v-else-if="column.key === 'granted'"
-                :checked="Boolean(record.granted)"
-                :disabled="saving"
-                @change="updateAction(record as unknown as RolePermissionAction, $event)"
-              />
-              <div v-else-if="record.dataAuth && Boolean(record.granted)" class="data-scope-editor">
-                <UiSelect
-                  :value="displayedDataScopePolicy(record as unknown as RolePermissionAction)"
-                  :options="actionOptions(record)"
-                  :disabled="saving"
-                  :allow-clear="false"
-                  @update:value="updateActionScope(record as unknown as RolePermissionAction, $event)"
-                />
-                <template v-if="record.dataScopePolicy === 'referenceDependency'">
-                  <UiSelect
-                    :value="selectValue(record.referenceFieldId)"
-                    :options="referenceDependencyOptions"
-                    :disabled="saving"
-                    :placeholder="
-                      language.t(
-                        'platform.screen.RoleAuthorizationView.select-a-reference-field',
-                        '请选择引用字段',
-                      )
-                    "
-                    :allow-clear="false"
-                    @update:value="
-                      updateReferenceDependency(record as unknown as RolePermissionAction, $event)
-                    "
+              </td>
+              <td class="more">
+                <UiButton
+                  type="text"
+                  size="small"
+                  :aria-label="row.title + ' · ' + t('platform.role.more-actions', '更多动作')"
+                  :icon-name="expanded.has(row.moduleAlias) ? 'up' : 'down'"
+                  :aria-expanded="expanded.has(row.moduleAlias)"
+                  @click="toggle(expanded, row.moduleAlias, !expanded.has(row.moduleAlias))"
+                >
+                  {{
+                    extra.length
+                      ? extra.filter((a) => a.granted).length + ' / ' + extra.length
+                      : t('platform.role.quick', '快捷')
+                  }}
+                </UiButton>
+              </td>
+            </tr>
+            <tr v-if="exportWarning || menuWarning || invalid" class="notes">
+              <td colspan="8">
+                <span v-if="invalid">{{
+                  t('platform.role.incomplete', '有动作缺少有效范围，请在数据范围中补全。')
+                }}</span>
+                <span v-if="exportWarning"
+                  >{{ t('platform.role.view-required', '导出还需要查看权限，可由其他角色提供。')
+                  }}<UiButton
+                    v-if="view && !disabled"
+                    type="link"
+                    size="small"
+                    @click="grant(row, view, true)"
+                    >{{ t('platform.role.add-view', '补充查看') }}</UiButton
+                  ></span
+                >
+                <span v-if="menuWarning"
+                  >{{ t('platform.role.menu-required', '已可查看，当前角色未开放菜单入口。')
+                  }}<UiButton
+                    v-if="menu && !disabled"
+                    type="link"
+                    size="small"
+                    @click="grant(row, menu, true)"
+                    >{{ t('platform.role.add-menu', '补充菜单') }}</UiButton
+                  ></span
+                >
+              </td>
+            </tr>
+            <tr v-if="expanded.has(row.moduleAlias)" class="details">
+              <td colspan="8">
+                <div v-if="extra.length" class="other-actions">
+                  <RolePermissionCell
+                    v-for="a in extra"
+                    :key="permissionKey(a)"
+                    extra
+                    :action="a"
+                    :module-title="row.title"
+                    :draft="draft"
+                    :disabled="disabled"
+                    @grant="(action, checked) => grant(row, action, checked)"
+                    @edit="editing = $event"
                   />
-                  <small v-if="record.referenceFieldId">
-                    {{ language.t('platform.screen.RoleAuthorizationView.dependency-target', '依赖目标：')
-                    }}{{ referenceDependencyOf(record.referenceFieldId)?.targetModuleTitle }} ·
-                    {{ referenceDependencyOf(record.referenceFieldId)?.referenceActionTitle }}
-                  </small>
-                  <small v-else>{{
-                    language.t(
-                      'platform.screen.RoleAuthorizationView.select-a-reference-field-before-granting-this-action',
-                      '请先选择引用字段，再开启该动作授权。',
-                    )
-                  }}</small>
-                </template>
-              </div>
-              <span v-else-if="isDataScopeColumn(column, record)">—</span>
-              <span v-else class="not-applicable">{{
-                language.t('platform.screen.RoleAuthorizationView.not-applicable', '不适用')
-              }}</span>
-            </template>
-          </UiDataTable>
-        </RecordExplorerPanel>
-      </section>
-    </section>
-  </component>
+                </div>
+                <div v-if="!disabled" class="row-tools">
+                  <span>{{ t('platform.role.current-module', '本模块') }}</span>
+                  <UiButton
+                    v-for="s in shortcuts"
+                    :key="s.code"
+                    size="small"
+                    type="link"
+                    :title="s.help"
+                    :danger="s.code === 'clear'"
+                    @click="shortcut([row], s.code)"
+                  >
+                    {{ s.label }}
+                  </UiButton>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <UiButton v-if="displayed.length < filtered.length" type="link" @click="showMore">
+          {{
+            t('platform.role.more-modules', '加载更多模块（已显示 {shown} / {total}）', {
+              shown: displayed.length,
+              total: filtered.length,
+            })
+          }}
+        </UiButton>
+      </div>
+      <UiEmpty v-else :description="t('platform.role.no-modules', '没有匹配的模块')" />
+    </div>
+    <div v-show="tab === 'scopes'" class="scopes">
+      <h3>{{ t('platform.role.defaults', '角色默认范围') }}</h3>
+      <p>
+        {{
+          t('platform.role.default-hint', '仅影响已勾选且跟随默认范围的动作。修改默认值不会覆盖单独设置。')
+        }}
+      </p>
+      <div class="default-fields">
+        <label v-for="field in scopeKeys" :key="field">
+          <span>{{ defaultFields()[field] }}</span>
+          <UiSelect
+            :disabled="disabled"
+            :options="options"
+            :allow-clear="false"
+            :value="draft.defaults[field]"
+            :aria-label="defaultFields()[field]"
+            :placeholder="t('platform.role.choose-scope', '选择数据范围')"
+            @update:value="setDefault(field, $event)"
+          />
+          <small>{{
+            t('platform.role.follow-count', '{count} 个动作跟随', { count: countFor(field) })
+          }}</small>
+        </label>
+      </div>
+      <div class="exception-title">
+        <h3>{{ t('platform.role.exceptions', '单独设置') }} · {{ exceptions.length }}</h3>
+        <UiButton
+          icon-name="plus"
+          :disabled="disabled || exceptions.length === scoped.length"
+          @click="addException = true"
+        >
+          {{ t('platform.role.add-exception', '添加例外') }}
+        </UiButton>
+      </div>
+      <p>
+        {{
+          t(
+            'platform.role.exception-help',
+            '可为个别动作设置不同范围。必须单独设置的动作不能恢复默认，请在功能权限中取消授权。',
+          )
+        }}
+      </p>
+      <div v-for="{ row, action } in exceptions" :key="permissionKey(action)" class="exception">
+        <div>
+          <strong>{{ row.title }}</strong> · {{ actionTitle(action) }}
+        </div>
+        <UiButton
+          type="link"
+          :disabled="disabled"
+          :danger="summary.invalid.includes(action)"
+          @click="editing = action"
+        >
+          {{ scopeLabel(action, draft.defaults, draft.moduleCatalogs.get(action.moduleAlias)) }}
+        </UiButton>
+        <UiButton
+          v-if="defaultKey(action)"
+          size="small"
+          type="text"
+          :disabled="disabled"
+          @click="restoreScope(action)"
+        >
+          {{ t('platform.role.reset-scope', '恢复默认范围') }}
+        </UiButton>
+        <small v-else>{{ t('platform.role.required', '必须单独设置') }}</small>
+      </div>
+      <UiEmpty
+        v-if="!exceptions.length"
+        :description="t('platform.role.no-exceptions', '还没有单独设置范围的动作')"
+      />
+    </div>
+    <RoleScopeEditor
+      v-if="editing || addException"
+      :draft="draft"
+      :client="client"
+      :action="editing"
+      :allow-pick="addException"
+      @close="
+        editing = undefined;
+        addException = false;
+      "
+    />
+    <UiModal
+      :open="!!exportView"
+      :title="t('platform.role.export-title', '同时开启查看权限？')"
+      :confirm-text="t('platform.role.add-view', '补充查看')"
+      :cancel-text="t('platform.role.only-export', '只添加导出')"
+      @confirm="includeView"
+      @cancel="exportView = undefined"
+    >
+      {{
+        t('platform.role.export-help', '导出时还会校验查看权限。若其他角色已提供查看权限，可以只添加导出。')
+      }}
+    </UiModal>
+  </div>
 </template>
-
 <style scoped>
-.role-authorization-page {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  gap: 16px;
+.matrix {
   height: 100%;
   min-height: 0;
-  min-width: 960px;
-  overflow: hidden;
+  container: role-matrix / inline-size;
 }
-.role-authorization-page--drawer {
+.permissions,
+.scopes {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tools,
+.shortcuts,
+.row-tools,
+.exception,
+.exception-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tools {
+  padding: 16px 20px 10px;
+}
+.tools > :first-child {
+  flex: 1 1 190px;
+  max-width: 340px;
   min-width: 0;
 }
-.panel-title {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+.tools :deep(.ant-select) {
+  min-width: 125px;
 }
-h3,
-p {
-  margin: 0;
+.tools > span:last-child {
+  margin-inline-start: auto;
+  color: var(--muyun-text-muted);
+  font-size: 13px;
+}
+.hint,
+.shortcuts {
+  margin: 0 20px 12px;
+  font-size: 13px;
+  color: var(--muyun-text-muted);
+}
+.shortcuts {
+  padding: 8px 12px;
+  background: var(--muyun-selected);
+  border-radius: 6px;
+}
+.shortcuts strong {
+  color: var(--muyun-primary);
+}
+.scroll,
+.scopes {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  line-height: 1.5;
+  font-size: 13px;
+}
+th,
+td {
+  font-weight: 400;
+  text-align: center;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--muyun-border-subtle, var(--muyun-border-color));
+  overflow-wrap: anywhere;
+}
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--muyun-surface-muted);
+  height: 40px;
+  font-weight: 500;
+}
+thead th:last-child {
+  width: 88px;
+}
+.module {
+  text-align: left;
+  padding-inline-start: calc(16px + var(--indent, 0px));
+  width: 20%;
+}
+.module :deep(.ant-checkbox-wrapper) {
+  align-items: center;
+}
+.app th {
+  background: var(--muyun-hover-subtle);
+  color: var(--muyun-text-muted);
+  padding: 6px 16px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+}
+.module-row:hover,
+.details {
+  background: var(--muyun-hover-subtle);
+}
+.changed .module {
+  box-shadow: inset 3px 0 var(--muyun-primary);
+}
+.notes td {
+  text-align: left;
+  color: var(--muyun-text-muted);
+  font-size: 12px;
+  padding: 4px 16px;
+  background: var(--muyun-surface-muted);
+}
+.notes span {
+  margin-right: 10px;
+}
+.details td {
+  padding: 10px 20px 10px 40px;
+  text-align: left;
+}
+.other-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+.row-tools {
+  color: var(--muyun-text-muted);
+  margin-top: 4px;
+}
+.scopes {
+  padding: 20px;
+  display: block;
 }
 h3 {
   font-size: 16px;
+  margin: 0;
+  font-weight: 600;
 }
 p,
 small {
   color: var(--muyun-text-muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
-small {
-  display: block;
-  margin-top: 3px;
+p {
+  margin: 6px 0 18px;
 }
-.authorization-layout {
+.default-fields {
   display: grid;
-  grid-template-columns: var(--muyun-management-explorer-width, 280px) minmax(0, 1fr);
-  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 16px;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
+  margin-bottom: 28px;
 }
-.authorization-layout--compact-actions {
-  grid-template-columns: var(--muyun-management-explorer-width, 280px) minmax(360px, 520px);
-  justify-content: start;
-}
-@media (max-width: 960px) {
-  .authorization-layout--compact-actions {
-    grid-template-columns: minmax(220px, var(--muyun-management-explorer-width, 280px)) minmax(0, 1fr);
-  }
-}
-.module-panel,
-.action-panel {
-  min-width: 0;
-}
-.module-panel {
-  min-height: 0;
-}
-.module-panel :deep(.record-explorer-panel-content) {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.module-panel :deep(.record-tree-selector),
-.module-panel :deep(.ant-tree) {
-  min-height: 0;
-}
-.module-panel :deep(.ant-tree) {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.action-panel {
-  min-height: 0;
-}
-.action-panel :deep(.record-explorer-panel-content) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-.action-panel :deep(.ui-data-table) {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.action-panel :deep(.ant-table-body) {
-  overscroll-behavior: contain;
-}
-.role-defaults {
-  display: flex;
-  flex-wrap: wrap;
+.default-fields label {
+  display: grid;
   gap: 8px;
-  padding-bottom: 8px;
+  background: var(--muyun-hover-subtle);
+  padding: 16px;
+  border: 1px solid var(--muyun-border-color);
+  border-radius: 8px;
 }
-.role-defaults label {
-  display: grid;
-  gap: 4px;
-  min-width: 128px;
+.exception-title {
+  justify-content: space-between;
+}
+.exception {
+  padding: 10px 0;
+  border-top: 1px solid var(--muyun-border-color);
+  font-size: 14px;
+}
+.exception > div {
   flex: 1;
+  min-width: 130px;
 }
-.authorization-table {
-  width: 100%;
-  border-collapse: collapse;
+.exception > small {
+  min-width: 90px;
+  text-align: center;
 }
-.authorization-table th,
-.authorization-table td {
-  padding: 11px 12px;
-  border-bottom: 1px solid var(--muyun-border-color);
-  text-align: left;
-  vertical-align: middle;
-}
-.authorization-table th {
-  color: var(--muyun-text-muted);
-  font-weight: 500;
-  background: var(--muyun-surface-muted);
-}
-.authorization-table th:nth-child(2),
-.authorization-table td:nth-child(2) {
-  width: 110px;
-}
-.authorization-table th:nth-child(3),
-.authorization-table td:nth-child(3) {
-  width: 260px;
-}
-.not-applicable {
-  color: var(--muyun-text-muted);
-}
-.authorization-column-header {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.data-scope-editor {
-  display: grid;
-  gap: 6px;
+@container role-matrix (max-width:760px) {
+  .tools {
+    padding: 12px;
+  }
+  .tools > :first-child {
+    max-width: none;
+  }
+  .tools :deep(.ant-select) {
+    flex: 1;
+  }
+  .hint,
+  .shortcuts {
+    margin: 0 12px 10px;
+  }
+  table,
+  thead,
+  tbody,
+  tr,
+  td,
+  th {
+    display: block;
+    width: auto;
+  }
+  thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  thead th:not(.module),
+  td.blank {
+    display: none;
+  }
+  .module-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+    gap: 6px 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--muyun-border-color);
+    position: relative;
+  }
+  .module-row td,
+  .module-row th {
+    padding: 0;
+    border: none;
+    text-align: left;
+  }
+  .module {
+    width: auto;
+    grid-column: 1 / -1;
+    padding-inline-end: 90px !important;
+  }
+  .module-row .module :deep(.ant-checkbox-wrapper) {
+    min-height: 26px;
+    font-weight: 600;
+  }
+  .more {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+  }
+  .changed .module {
+    box-shadow: none;
+  }
+  .changed .module-row {
+    box-shadow: inset 3px 0 var(--muyun-primary);
+  }
+  .details td,
+  .scopes {
+    padding: 12px;
+  }
 }
 </style>

@@ -73,6 +73,9 @@ import net.ximatai.muyun.spring.iam.role.Role;
 import net.ximatai.muyun.spring.iam.role.RolePermissionAction;
 import net.ximatai.muyun.spring.iam.role.RolePermissionMatrix;
 import net.ximatai.muyun.spring.iam.role.RoleService;
+import net.ximatai.muyun.spring.iam.role.RoleMemberDirectory;
+import net.ximatai.muyun.spring.iam.role.RoleMembershipService;
+import net.ximatai.muyun.spring.iam.role.RoleWorkspaceService;
 import net.ximatai.muyun.spring.iam.role.TenantScopePolicy;
 import net.ximatai.muyun.spring.iam.tenant.Tenant;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
@@ -193,6 +196,15 @@ class IamWebMvcSliceTest {
 
     @MockitoBean
     private RoleService roleService;
+
+    @MockitoBean
+    private RoleWorkspaceService roleWorkspaceService;
+
+    @MockitoBean
+    private RoleMemberDirectory memberDirectory;
+
+    @MockitoBean
+    private RoleMembershipService memberships;
 
     @MockitoBean
     private RoleGrantableActionResolver roleGrantableActionResolver;

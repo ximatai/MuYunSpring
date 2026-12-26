@@ -1923,7 +1923,12 @@ export function useModulePageSession(
   const listRowExpansionEnabled = computed(
     () => descriptorRelationExpansionEnabled.value || enhancementRowExpansion.value !== undefined,
   );
+  // A route or list selection can supply a record ID even when its detail fails to load.
+  const detailViewUnavailable = computed(
+    () => editorMode.value === 'view' && (detailLoading.value || detailLoadFailed.value),
+  );
   const enhancementDetailActions = computed<ModulePageRecordActionContribution[]>(() => {
+    if (detailViewUnavailable.value) return [];
     const record = selectedRecord.value;
     return (pageEnhancement.value?.detail?.actions ?? []).map(({ state, ...action }) => {
       const resolvedState = record ? state?.(record, modulePageActionStateContext()) : { visible: false };
@@ -2288,21 +2293,24 @@ export function useModulePageSession(
   const flatManagementEnhancementActions = computed<ModulePageRecordActionContribution[]>(() =>
     flatManagementAllowsDetailEnhancement() ? enhancementDetailActions.value : [],
   );
-  const flatManagementDetailActions = computed<RecordActionItem[]>(() => [
-    ...flatManagementActions.value,
-    ...flatManagementEnhancementActions.value,
-    ...(flatManagementAllowsDetailEnhancement() ? enhancementDetailControls.value : []),
-    ...detailPageActions.value,
-    ...(flatManagementAllowsDetailEnhancement() ? placedDetailButtons.value : []),
-    ...(!flatManagementRecycleBin.active.value && editorMode.value !== 'view'
-      ? placedFormActions.value.map((action) => ({
-          ...action,
-          disabled:
-            detailActionBusy.value || detailLoading.value || detailLoadFailed.value || action.disabled,
-          loading: action.loading || action.key === activeDetailActionKey.value,
-        }))
-      : []),
-  ]);
+  const flatManagementDetailActions = computed<RecordActionItem[]>(() => {
+    if (detailViewUnavailable.value) return recordSaveNeedsCheck.value ? flatManagementActions.value : [];
+    return [
+      ...flatManagementActions.value,
+      ...flatManagementEnhancementActions.value,
+      ...(flatManagementAllowsDetailEnhancement() ? enhancementDetailControls.value : []),
+      ...detailPageActions.value,
+      ...(flatManagementAllowsDetailEnhancement() ? placedDetailButtons.value : []),
+      ...(!flatManagementRecycleBin.active.value && editorMode.value !== 'view'
+        ? placedFormActions.value.map((action) => ({
+            ...action,
+            disabled:
+              detailActionBusy.value || detailLoading.value || detailLoadFailed.value || action.disabled,
+            loading: action.loading || action.key === activeDetailActionKey.value,
+          }))
+        : []),
+    ];
+  });
   const recycleBinDetailActive = computed(
     () => flatManagementRecycleBin.active.value || listMode.value === 'recycleBin',
   );
@@ -2603,6 +2611,7 @@ export function useModulePageSession(
   }
 
   function handleFlatManagementAction(action: RecordActionItem) {
+    if (detailViewUnavailable.value && action.key !== '__platform-check-save') return;
     if (action.key === 'create' && singleRecordScopeEmpty.value) {
       void createRootRecord();
       return;
@@ -2651,7 +2660,7 @@ export function useModulePageSession(
     contribution: ModulePageRecordActionContribution,
     record: QueryListRecord,
   ) {
-    if (detailActionBusy.value) return;
+    if (detailActionBusy.value || contribution.disabled || contribution.visible === false) return;
     detailEnhancementRunning.value = true;
     try {
       const succeeded = await runEnhancementAction(contribution, {
@@ -5135,7 +5144,8 @@ export function useModulePageSession(
   }
 
   function handleDetailAction(action: { key?: string }) {
-    if (workflowInteraction.value.editing || workflowInteraction.value.busy) return;
+    if (detailViewUnavailable.value || workflowInteraction.value.editing || workflowInteraction.value.busy)
+      return;
     markAssistantUserInteraction();
     if (detailPageActions.value.some((item) => item.key === action.key)) {
       handleConfiguredAction(action);

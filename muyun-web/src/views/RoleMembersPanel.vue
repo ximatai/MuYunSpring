@@ -1,0 +1,402 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { useLanguageContext } from '@muyun/web-core';
+import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
+import { confirmAction, UiButton, UiInput, UiEmpty, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
+import type { Role, RoleAssignment, RoleMemberSubject, RoleAssignmentChange } from '@muyun/web-contracts';
+import type { createRoleGrantClient } from './roleGrantClient';
+import { direct, membershipLabels, removal } from './roleMembership';
+import { usePermissionInspection } from './permissionQueryWorkspaceView';
+import RoleTenantPicker from './RoleTenantPicker.vue';
+import RoleMemberPicker from './RoleMemberPicker.vue';
+
+const props = defineProps<{
+  role: Role & { id: string };
+  client: ReturnType<typeof createRoleGrantClient>;
+  readonly: boolean;
+  canInspect?: boolean;
+}>();
+const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>();
+const language = useLanguageContext();
+const t = language.t;
+const { job, person, source } = membershipLabels(language);
+const { inspect, canNavigate } = usePermissionInspection();
+const type = computed(() => props.role.assignmentType ?? 'employment');
+const platform = computed(() => props.role.ownerScopeType === 'platform');
+const shared = computed(() => !platform.value || props.role.sharePolicy === 'platform');
+const tenantId = ref<string>();
+const ready = computed(() => shared.value && (!platform.value || !!tenantId.value));
+const items = shallowRef<RoleAssignment[]>([]);
+const pending = ref<RoleMemberSubject[]>([]);
+const removed = ref(new Set<string>());
+const keyword = ref('');
+const filter = ref('all');
+const loading = ref(false);
+const failed = ref(false);
+const picking = ref(false);
+const saving = ref(false);
+let revision = 0;
+
+const additions = computed<RoleAssignment[]>(() =>
+  pending.value.map((subject) => ({
+    subject,
+    roleId: props.role.id,
+    roleTitle: props.role.title ?? '',
+    roleKind: props.role.roleKind ?? 'standard',
+    grantId: '',
+    type: type.value,
+    source: 'manual',
+    systemManaged: false,
+  })),
+);
+const assigned = computed(
+  () => new Set([...items.value.filter(direct), ...additions.value].map((item) => item.subject.id)),
+);
+const dirty = computed(() => !!(pending.value.length || removed.value.size));
+const busy = computed(() => loading.value || saving.value);
+const filters = computed(() => [
+  { label: t('platform.role.all-members', '所有来源'), value: 'all' },
+  { label: t('platform.role.direct', '直接分配'), value: 'direct' },
+  { label: t('platform.role.from-group', '角色组继承'), value: 'group' },
+  { label: t('platform.role.directory', '目录同步'), value: 'directory' },
+  { label: t('platform.role.managed', '系统维护'), value: 'managed' },
+]);
+const visible = computed(() => {
+  const q = keyword.value.trim().toLocaleLowerCase();
+  return [...additions.value, ...items.value].filter((row) => {
+    if (
+      (filter.value === 'direct' && !direct(row)) ||
+      (filter.value === 'group' && !row.groupId) ||
+      (filter.value === 'directory' && row.source !== 'directory') ||
+      (filter.value === 'managed' && !row.systemManaged)
+    )
+      return false;
+    return (
+      !q ||
+      [person(row.subject), job(row.subject), row.subject.employeeNo, row.groupTitle]
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(q)
+    );
+  });
+});
+function reset() {
+  pending.value = [];
+  removed.value.clear();
+}
+function remove(row: RoleAssignment) {
+  if (!row.grantId) pending.value = pending.value.filter((s) => s.id !== row.subject.id);
+  else if (removed.value.has(row.grantId)) removed.value.delete(row.grantId);
+  else removed.value.add(row.grantId);
+}
+function add(subjects: RoleMemberSubject[]) {
+  pending.value.push(...subjects);
+  picking.value = false;
+  keyword.value = '';
+  filter.value = 'all';
+}
+async function load() {
+  const request = ++revision;
+  items.value = [];
+  failed.value = false;
+  reset();
+  if (!ready.value) return;
+  loading.value = true;
+  try {
+    const response = await props.client.members(props.role.id, type.value, tenantId.value);
+    if (request === revision) items.value = response;
+  } catch (cause) {
+    if (request !== revision) return;
+    failed.value = true;
+    presentPlatformError(cause, { language, source: 'role-members', phase: 'load' });
+  } finally {
+    if (request === revision) loading.value = false;
+  }
+}
+async function save() {
+  if (!dirty.value || props.readonly || busy.value || props.role.version == null || !ready.value) return;
+  const changes: RoleAssignmentChange[] = [
+    ...pending.value.map((s) => ({ roleId: props.role.id, subjectId: s.id })),
+    ...items.value.filter((r) => removed.value.has(r.grantId)).map(removal),
+  ];
+  if (
+    !(await confirmAction(
+      {
+        title: t('platform.role.save-members', '保存成员变更'),
+        content: t(
+          'platform.role.members-impact',
+          '新增 {added} 条，移除 {removed} 条。移除当前分配后，其他来源仍可能提供相同权限。',
+          { added: pending.value.length, removed: removed.value.size },
+        ),
+        details: {
+          title: props.role.title ?? '',
+          lines: [...additions.value, ...items.value.filter((r) => removed.value.has(r.grantId))].map((r) =>
+            [
+              r.grantId ? '−' : '+',
+              person(r.subject),
+              type.value === 'employment' ? job(r.subject) : '',
+            ].join(' '),
+          ),
+        },
+        okText: t('platform.role.save', '保存'),
+      },
+      language,
+    ))
+  )
+    return;
+  saving.value = true;
+  try {
+    const receipt = await props.client.saveMembers(
+      props.role.id,
+      type.value,
+      props.role.version,
+      changes,
+      tenantId.value,
+    );
+    await handlePlatformActionSuccess(receipt, {
+      language,
+      source: 'role-members',
+      phase: 'action',
+      fallbackMessage: t('platform.role.members-saved', '角色成员已保存'),
+    });
+    await load();
+  } catch (cause) {
+    presentPlatformError(cause, { language, source: 'role-members', phase: 'action' });
+  } finally {
+    saving.value = false;
+  }
+}
+watch(dirty, (value) => emit('dirty', value), { flush: 'sync' });
+watch(busy, (value) => emit('busy', value), { flush: 'sync' });
+watch(tenantId, () => void load(), { immediate: true });
+onBeforeUnmount(() => {
+  revision++;
+  emit('busy', false);
+  emit('dirty', false);
+});
+</script>
+<template>
+  <section class="members">
+    <div v-if="!shared" class="empty">
+      <UiEmpty
+        :description="
+          t(
+            'platform.role.private-platform',
+            '平台私有角色不能分配给租户成员。请先在基本设置中调整角色可用范围。',
+          )
+        "
+      />
+    </div>
+    <div v-else-if="platform" class="target">
+      <span>{{ t('platform.role.tenant', '目标租户') }}</span>
+      <RoleTenantPicker v-model:value="tenantId" :disabled="busy || dirty" />
+      <small v-if="dirty">{{ t('platform.role.save-first', '请先保存或撤销修改，再切换租户。') }}</small>
+    </div>
+    <template v-if="ready">
+      <div class="tools">
+        <UiInput
+          v-model:value="keyword"
+          allow-clear
+          type="search"
+          :placeholder="t('platform.role.find-member', '搜索成员、工号或岗位')"
+        />
+        <UiSelect
+          :value="filter"
+          :options="filters"
+          :allow-clear="false"
+          :aria-label="t('platform.role.filter-source', '筛选授权来源')"
+          @update:value="filter = String($event)"
+        />
+        <UiButton
+          v-if="!readonly"
+          type="primary"
+          icon-name="plus"
+          :disabled="busy || failed"
+          @click="picking = true"
+        >
+          {{ t('platform.role.add-member', '添加成员') }}
+        </UiButton>
+      </div>
+      <div class="list">
+        <UiSpin v-if="loading" :tip="t('platform.role.loading-members', '正在读取成员')" />
+        <UiButton v-else-if="failed" @click="load">{{ t('platform.role.retry', '重新加载') }}</UiButton>
+        <UiEmpty
+          v-else-if="!visible.length"
+          :description="t('platform.role.no-members', '没有符合条件的成员')"
+        />
+        <div
+          v-for="row in visible"
+          :key="[row.grantId, row.subject.id, row.groupId].join(':')"
+          class="row"
+          :class="{ removed: removed.has(row.grantId) }"
+        >
+          <div class="identity">
+            <strong>{{ person(row.subject) }}</strong>
+            <small v-if="type === 'employment'">{{ job(row.subject) }}</small>
+            <small v-if="!row.subject.active">{{
+              t('platform.role.inactive-member', '该账号或任职已不可用')
+            }}</small>
+          </div>
+          <span>{{
+            !row.grantId
+              ? t('platform.role.pending-add', '待添加')
+              : removed.has(row.grantId)
+                ? t('platform.role.pending-remove', '待移除')
+                : source(row)
+          }}</span>
+          <div class="operations">
+            <UiButton
+              v-if="canInspect && canNavigate && row.subject.userId"
+              type="link"
+              size="small"
+              :disabled="busy"
+              @click="inspect(row.subject.userId, tenantId || role.tenantId)"
+            >
+              {{ t('platform.role.inspection', '权限查询') }}
+            </UiButton>
+            <UiButton
+              v-if="direct(row) && !readonly"
+              type="text"
+              size="small"
+              :danger="!!row.grantId && !removed.has(row.grantId)"
+              :disabled="busy"
+              @click="remove(row)"
+            >
+              {{
+                !row.grantId || removed.has(row.grantId)
+                  ? t('platform.role.undo', '撤销')
+                  : t('platform.role.detach', '移除')
+              }}
+            </UiButton>
+          </div>
+        </div>
+      </div>
+      <footer v-if="!readonly && !failed">
+        <span>{{
+          dirty
+            ? t('platform.role.members-draft', '新增 {added} · 移除 {removed}', {
+                added: pending.length,
+                removed: removed.size,
+              })
+            : t('platform.role.member-count', '当前共有 {count} 条成员分配记录。', { count: items.length })
+        }}</span>
+        <UiButton :disabled="!dirty || busy" @click="reset">
+          {{ t('platform.role.reset', '撤销修改') }}
+        </UiButton>
+        <UiButton type="primary" :loading="saving" :disabled="!dirty || busy" @click="save">
+          {{ t('platform.role.save-members', '保存成员变更') }}
+        </UiButton>
+      </footer>
+    </template>
+    <div v-else-if="shared" class="empty">
+      <UiEmpty :description="t('platform.role.choose-target', '请选择要管理成员的租户。')" />
+    </div>
+    <RoleMemberPicker
+      v-if="picking"
+      :client="client"
+      :role-id="role.id"
+      :type="type"
+      :target-tenant-id="tenantId"
+      :assigned="assigned"
+      @cancel="picking = false"
+      @add="add"
+    />
+  </section>
+</template>
+<style scoped>
+.members {
+  display: flex;
+  flex-direction: column;
+  container: members / inline-size;
+}
+.tools,
+.target,
+.operations,
+.row,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tools,
+.target,
+footer {
+  padding: 14px 20px;
+}
+.tools > :first-child {
+  flex: 1 1 160px;
+  max-width: 360px;
+  min-width: 0;
+}
+.tools :deep(.ant-select) {
+  min-width: 125px;
+}
+.tools button {
+  margin-inline-start: auto;
+}
+.target {
+  background: var(--muyun-hover-subtle);
+}
+.target > :nth-child(2) {
+  flex: 1;
+  max-width: 320px;
+}
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.row {
+  padding: 14px 20px;
+  border-top: 1px solid var(--muyun-border-color);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.identity {
+  display: grid;
+  flex: 1 1 165px;
+  gap: 4px;
+}
+.row > span,
+small,
+footer span {
+  color: var(--muyun-text-muted);
+  font-size: 13px;
+}
+.removed .identity {
+  text-decoration: line-through;
+  color: var(--muyun-text-muted);
+}
+.removed > span {
+  color: var(--muyun-danger-text);
+}
+footer {
+  border-top: 1px solid var(--muyun-border-color);
+  justify-content: end;
+}
+footer span {
+  flex: 1;
+}
+@container members (max-width:510px) {
+  .tools,
+  .target,
+  .row,
+  footer {
+    padding: 12px;
+  }
+  .tools > :first-child,
+  footer span {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .operations {
+    margin-left: auto;
+  }
+}
+</style>

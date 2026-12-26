@@ -7,7 +7,6 @@ import type {
 } from '@muyun/web-contracts';
 import { internalMailRoute } from './internal-mail/internalMailRoute';
 
-const RoleAuthorizationView = defineAsyncComponent(() => import('../views/RoleAuthorizationView.vue'));
 const BusinessActivityLogView = defineAsyncComponent(() => import('../views/BusinessActivityLogView.vue'));
 const RequestErrorLogView = defineAsyncComponent(() => import('../views/RequestErrorLogView.vue'));
 const LoginAuditLogView = defineAsyncComponent(() => import('../views/LoginAuditLogView.vue'));
@@ -92,11 +91,16 @@ export const platformAdminRoutes: PlatformAdminRoute[] = [
     layout: 'workspace',
   },
   {
-    route: '/iam/role/authorization',
+    route: '/iam/role',
     moduleAlias: 'iam.role',
-    component: RoleAuthorizationView,
+    component: defineAsyncComponent(() => import('../views/RoleManagementView.vue')),
     layout: 'workspace',
-    menuEntry: false,
+  },
+  {
+    route: '/iam/permissions',
+    moduleAlias: 'iam.permission_query',
+    component: defineAsyncComponent(() => import('../views/PermissionQueryView.vue')),
+    layout: 'workspace',
   },
 ];
 

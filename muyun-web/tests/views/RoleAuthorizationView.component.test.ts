@@ -2,172 +2,399 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  configureModuleContext,
-  createHttpClient,
   createLanguageContext,
   provideLanguageContext,
+  provideModuleContextConfig,
+  provideWorkspaceUnsavedStateRegistrar,
 } from '@muyun/web-core';
-import RoleAuthorizationView from '@/views/RoleAuthorizationView.vue';
+import { confirmAction, UiInput, UiSelect, UiModal, UiCheckbox } from '@muyun/vue-ui-antdv';
+import RoleManagementView from '@/views/RoleManagementView.vue';
+import RolePermissionReview from '@/views/RolePermissionReview.vue';
+import RoleScopeEditor from '@/views/RoleScopeEditor.vue';
+import RoleMembersPanel from '@/views/RoleMembersPanel.vue';
+import { roleHttp, workspace } from './roleFixtures';
 
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('@muyun/vue-ui-antdv', async (load) => ({
+  ...(await load<typeof import('@muyun/vue-ui-antdv')>()),
+  confirmAction: vi.fn(async () => false),
+}));
 
-it('updates column titles without losing the edited account permissions and scope defaults', async () => {
-  const requests: string[] = [];
-  const saves: unknown[] = [];
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname;
-    requests.push(path);
-    if (path.startsWith('/iam.role/view/')) {
-      return Response.json({
-        id: 'role-1',
-        title: '业务角色原名',
-        roleKind: 'standard',
-        assignmentType: 'account',
-        version: 3,
-        defaultReadScope: 'owner',
-        defaultUpdateScope: 'owner',
-        defaultDeleteScope: 'owner',
-      });
-    }
-    if (path.includes('/authorizationModules/')) {
-      return Response.json({ records: [{ moduleAlias: 'sales.customer', title: '客户' }] });
-    }
-    if (path.endsWith('/replace')) {
-      saves.push(JSON.parse(String(init?.body)));
-      return Response.json(1);
-    }
-    if (path.includes('/permissionMatrix/')) {
-      return Response.json({
-        modules: [
-          {
-            moduleAlias: 'sales.customer',
-            actions: [
-              {
-                moduleAlias: 'sales.customer',
-                actionCode: 'view',
-                title: '业务动作原名',
-                granted: false,
-                dataAuth: true,
-                defaultScopeCategory: 'READ',
-              },
-            ],
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  cleanup.splice(0).forEach((f) => f());
+  document.body.replaceChildren();
+  vi.clearAllMocks();
+});
+async function setup(respond?: Parameters<typeof roleHttp>[0]) {
+  const { http, requests } = roleHttp(respond);
+  const language = createLanguageContext({ languageTag: 'zh-CN' });
+  let dirty = () => false;
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        provideModuleContextConfig({ http });
+        provideLanguageContext(language);
+        provideWorkspaceUnsavedStateRegistrar({
+          registerUnsavedState(_source, isDirty) {
+            dirty = isDirty;
+            return () => {};
           },
-        ],
-      });
-    }
-    if (path.includes('/dataScopePolicyCatalog/')) {
-      return Response.json({
-        options: [
-          { code: 'owner', title: '本人', allowedAsDefault: true },
-          { code: 'roleDefault', title: '使用角色默认范围', allowedAsDefault: false },
-          { code: 'member', title: '相关人', allowedAsDefault: true },
-        ],
-        referenceDependencies: [],
-      });
-    }
-    return Response.json({ moduleAlias: 'iam.role', capabilities: [], actions: [], uiDescriptor: {} });
-  });
-  configureModuleContext({ httpFactory: () => createHttpClient({ baseUrl: 'http://api.local' }) });
-  const language = createLanguageContext({ languageTag: 'en' });
-  const table = defineComponent({
-    name: 'UiDataTable',
-    props: ['columns', 'rows'],
-    setup(props, { slots }) {
-      return () => h('section', slots.cell?.({ column: { key: 'granted' }, record: props.rows[0] }));
-    },
-  });
-  const Harness = defineComponent({
-    setup() {
-      provideLanguageContext(language);
-      return () => h(RoleAuthorizationView, { roleId: 'role-1' });
-    },
-  });
-  const wrapper = mount(Harness, {
-    global: {
-      stubs: {
-        RecordDetailPanel: {
-          template: '<section><header><slot name="operation" /></header><slot /></section>',
-        },
-        RecordExplorerPanel: { template: '<section><slot /></section>' },
-        UiDataTable: table,
-        RecordTreeSelector: true,
-        UiSelect: {
-          name: 'UiSelect',
-          props: ['value', 'options'],
-          emits: ['update:value'],
-          template: '<button class="scope" @click="$emit(\'update:value\', \'member\')">{{value}}</button>',
-        },
-        UiCheckbox: {
-          emits: ['change'],
-          template: '<button @click="$emit(\'change\', true)">edit</button>',
-        },
-        UiButton: { template: '<button><slot /></button>' },
+        });
+        return () => h(RoleManagementView);
       },
-    },
-  });
-  try {
-    await flushPromises();
-    await flushPromises();
-    const grid = wrapper.findComponent(table);
-    expect(grid.exists()).toBe(true);
-    const titles = () => grid.props('columns').map((column: { title: string }) => column.title);
-    expect(titles()).toEqual(['Actions', 'Permissions', 'Data scope']);
-    const rows = grid.props('rows');
-    await grid.find('button').trigger('click');
-    expect(wrapper.findAll('button.scope')).toHaveLength(3);
-    expect(wrapper.getComponent({ name: 'UiSelect' }).props('options')).toEqual([
-      { value: 'owner', label: '本人' },
-      { value: 'member', label: '相关人' },
-    ]);
-    await wrapper.find('button.scope').trigger('click');
-    const loadedRequests = [...requests];
-    language.setLanguage('zh-CN');
-    await flushPromises();
-    expect(titles()).toEqual(['动作', '授权', '数据范围']);
-    expect(grid.props('rows')).toBe(rows);
-    expect(rows[0]).toMatchObject({
-      actionCode: 'view',
-      title: '业务动作原名',
-      granted: true,
-      dataScopePolicy: 'roleDefault',
-    });
-    language.setLanguage('en');
-    await flushPromises();
-    expect(titles()).toEqual(['Actions', 'Permissions', 'Data scope']);
-    expect(grid.props('rows')).toBe(rows);
-    expect(wrapper.findAll('button.scope').map((button) => button.text())).toEqual([
-      'member',
-      'owner',
-      'owner',
-    ]);
-    expect(requests).toEqual(loadedRequests);
-    const confirm = wrapper.get('header button');
-    await confirm.trigger('click');
-    await flushPromises();
-    expect(saves).toEqual([
-      {
-        version: 3,
-        defaults: { read: 'member', update: 'owner', delete: 'owner' },
-        actions: [
-          {
-            moduleAlias: 'sales.customer',
-            actionCode: 'view',
-            granted: true,
-            dataScopePolicy: 'roleDefault',
-          },
-        ],
-      },
-    ]);
-    expect(confirm.attributes('disabled')).toBeDefined();
-    await wrapper.findAll('button.scope')[1].trigger('click');
-    await confirm.trigger('click');
-    await flushPromises();
-    expect(saves[1]).toEqual({
-      version: 4,
-      defaults: { read: 'member', update: 'member', delete: 'owner' },
-      actions: [],
-    });
-  } finally {
-    wrapper.unmount();
+    }),
+    { attachTo: document.body },
+  );
+  cleanup.push(() => wrapper.unmount());
+  await flushPromises();
+  function button(name: string) {
+    const match = wrapper.findAll('button').find((b) => b.text() === name);
+    expect(match, wrapper.text().slice(0, 240)).toBeDefined();
+    return match!;
   }
+  return { wrapper, language, requests, button, dirty: () => dirty() };
+}
+it('keeps one reversible draft across tabs and saves a versioned subset after review', async () => {
+  const { wrapper, requests, button, dirty } = await setup();
+  expect(wrapper.text()).toContain('销售负责人');
+  expect(requests.find((r) => r.path === '/iam.role/query')?.headers?.['X-MuYun-Page-Selection']).toEqual(
+    JSON.stringify({ kind: 'roleScope', key: 'opaque' }),
+  );
+  expect(dirty()).toBe(false);
+  const scope = wrapper.get('[data-module="sales.m0"] [data-action="view"] .scope-link');
+  expect(scope.text()).toContain('本部门');
+  await scope.trigger('click');
+  await flushPromises();
+  const editor = wrapper.getComponent(RoleScopeEditor);
+  expect(editor.findComponent(UiCheckbox).exists()).toBe(false);
+  editor.getComponent(UiSelect).vm.$emit('update:value', 'owner');
+  await flushPromises();
+  editor.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  expect(dirty()).toBe(true);
+  await button('数据范围').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.scopes').text()).toContain('客户管理');
+  const read = wrapper.get('.default-fields').findAllComponents(UiSelect)[0]!;
+  read.vm.$emit('update:value', 'all');
+  await flushPromises();
+  await button('功能权限').trigger('click');
+  await flushPromises();
+  expect(scope.text()).toContain('本人归属');
+  expect(wrapper.get('[data-module="sales.m1"] [data-action="view"]').text()).toContain('全部数据');
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  const review = wrapper.getComponent(RolePermissionReview);
+  expect(review.props('memberCount')).toBe(3);
+  expect(review.props('summary').inheritedModules.map((item) => item.row.moduleAlias)).toEqual([
+    'sales.m4',
+    'sales.m1',
+    'sales.m2',
+  ]);
+  expect(review.props('summary').sensitive).toBe(true);
+  expect(requests.some((r) => r.path.endsWith('/replace'))).toBe(false);
+  review.vm.$emit('save');
+  await flushPromises();
+  const saves = requests.filter((r) => r.path.endsWith('/replace'));
+  expect(saves).toHaveLength(1);
+  expect(saves[0]?.body).toEqual({
+    version: 4,
+    defaults: { read: 'all', update: 'owner', delete: 'owner' },
+    actions: [
+      {
+        moduleAlias: 'sales.m0',
+        actionCode: 'view',
+        granted: true,
+        dataScopePolicy: 'owner',
+        tenantScopePolicy: 'currentTenant',
+      },
+    ],
+  });
+  expect(dirty()).toBe(false);
+});
+it('adds only server-declared shortcuts, keeps scope exceptions and preserves edits when language changes', async () => {
+  const { wrapper, language, button, dirty } = await setup();
+  const row = wrapper.get('[data-module="sales.m5"]');
+  row.getComponent(UiCheckbox).vm.$emit('change', true);
+  await flushPromises();
+  await button('添加编辑').trigger('click');
+  const checked = () =>
+    row
+      .findAll('[data-action]')
+      .filter((cell) => cell.getComponent(UiCheckbox).props('checked'))
+      .map((cell) => cell.attributes('data-action'));
+  expect(checked()).toEqual(['menu', 'view', 'create', 'update']);
+  expect(dirty()).toBe(true);
+  language.setLanguage('en');
+  await flushPromises();
+  expect(wrapper.get('nav').text()).toContain('Data scope');
+  expect(checked()).toEqual(['menu', 'view', 'create', 'update']);
+  language.setLanguage('zh-CN');
+  await flushPromises();
+  await button('撤销修改').trigger('click');
+  await flushPromises();
+  expect(dirty()).toBe(false);
+  expect(checked()).toEqual([]);
+});
+it('keeps export independent and requires an explicit range for a custom action', async () => {
+  const { wrapper, button } = await setup();
+  const row = wrapper.get('[data-module="sales.m5"]');
+  row.get('[data-action="export"]').getComponent(UiCheckbox).vm.$emit('change', true);
+  await flushPromises();
+  const dialog = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  expect(dialog.props('cancelText')).toBe('只添加导出');
+  dialog.vm.$emit('cancel');
+  await flushPromises();
+  expect(row.get('[data-action="view"]').getComponent(UiCheckbox).props('checked')).toBe(false);
+  await button('补充查看').trigger('click');
+  await flushPromises();
+  expect(row.get('[data-action="view"]').getComponent(UiCheckbox).props('checked')).toBe(true);
+  await row.get('.more button').trigger('click');
+  row.get('[data-action="approve"]').getComponent(UiCheckbox).vm.$emit('change', true);
+  await flushPromises();
+  expect(
+    wrapper
+      .getComponent(RoleScopeEditor)
+      .getComponent(UiSelect)
+      .props('options')
+      .some((o) => o.value === 'roleDefault'),
+  ).toBe(false);
+  expect(button('核对并保存').attributes('disabled')).toBeDefined();
+});
+it('distinguishes groups, managed roles and disabled roles, without loading disabled workspaces', async () => {
+  const { wrapper, button, requests } = await setup();
+  await wrapper.get('[data-role-id="group"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('nav').text()).toContain('包含的角色');
+  expect(wrapper.get('nav').text()).not.toContain('功能权限');
+  await button('权限概览').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.role-overview').text()).toContain('销售负责人');
+  await wrapper.get('[data-role-id="admin"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('租户管理员的权限');
+  expect(wrapper.get('.meta').text()).not.toContain('项授权');
+  expect(wrapper.find('.copy-role').exists()).toBe(false);
+  expect(wrapper.get('[data-module] .module').getComponent(UiCheckbox).props('disabled')).toBe(true);
+  await wrapper.get('[data-role-id="retired"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('nav').text()).toEqual('基本设置');
+  expect(requests.some((r) => r.path.includes('retired/permissions'))).toBe(false);
+});
+it('shows the source of system privileges instead of an empty grant matrix for administrators', async () => {
+  const data = workspace('admin');
+  for (const module of data.matrix!.modules) {
+    for (const action of module.actions) action.granted = false;
+  }
+  const { wrapper } = await setup((r) => (r.path.endsWith('/admin/permissions') ? data : undefined));
+  await wrapper.get('[data-role-id="admin"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('租户管理员的权限由系统身份提供');
+  expect(wrapper.get('.meta').text()).not.toContain('0 项授权');
+  expect(wrapper.get('nav').text()).toBe('角色成员基本设置');
+  expect(wrapper.getComponent(RoleMembersPanel).props('readonly')).toBe(true);
+  expect(wrapper.find('[data-module]').exists()).toBe(false);
+});
+it('loads members in a separate draft and never offers direct removal of inherited or directory rows', async () => {
+  const { button, wrapper, dirty } = await setup();
+  await button('角色成员').trigger('click');
+  await flushPromises();
+  const panel = wrapper.getComponent(RoleMembersPanel);
+  expect(panel.text()).toContain('目录同步');
+  expect(panel.text()).toContain('华东销售组');
+  expect(panel.findAll('button').filter((b) => b.text() === '移除')).toHaveLength(1);
+  await button('移除').trigger('click');
+  expect(dirty()).toBe(true);
+  await button('撤销修改').trigger('click');
+  expect(dirty()).toBe(false);
+});
+it('uses the backend scope defaults when creating a role and hides technical inputs', async () => {
+  const { button, requests, wrapper } = await setup((req) =>
+    req.path.endsWith('/insert') ? { data: { id: 'sales', title: '测试' } } : undefined,
+  );
+  await button('新建角色').trigger('click');
+  await flushPromises();
+  const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  expect(document.body.textContent).toContain('按任职分配');
+  modal.getComponent(UiInput).vm.$emit('update:value', '测试');
+  await flushPromises();
+  modal.vm.$emit('confirm');
+  await flushPromises();
+  expect(requests.find((r) => r.path.endsWith('/insert'))?.body).toMatchObject({
+    title: '测试',
+    roleKind: 'standard',
+    assignmentType: 'employment',
+    ownerScopeId: 'tenant1',
+    sharePolicy: 'tenant',
+  });
+});
+
+it('renders large catalogues incrementally and applies shortcuts to all filtered modules, including off-screen rows', async () => {
+  const data = workspace();
+  for (let i = 0; i < 40; i++) {
+    const moduleAlias = 'sales.extra' + i;
+    data.modules.push({
+      moduleAlias,
+      title: '项目 ' + i,
+      applicationAlias: 'sales',
+      applicationTitle: '销售管理',
+    });
+    data.matrix!.modules.push({
+      moduleAlias,
+      actions: [{ moduleAlias, actionCode: 'menu', shortcut: 'read', title: '菜单', granted: false }],
+    });
+  }
+  const { wrapper, button } = await setup((req) => (req.path.endsWith('/permissions') ? data : undefined));
+  const matrix = wrapper.get('.matrix');
+  expect(matrix.findAll('[data-module]').length).toBeLessThan(52);
+  matrix.getComponent(UiInput).vm.$emit('update:value', '项目');
+  await flushPromises();
+  matrix.get('thead').getComponent(UiCheckbox).vm.$emit('change', true);
+  await flushPromises();
+  expect(matrix.text()).toContain('选中 40 个模块');
+  await button('添加只读').trigger('click');
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  const summary = wrapper.getComponent(RolePermissionReview).props('summary');
+  expect(summary.actions).toHaveLength(40);
+  expect(summary.actions.every((action) => action.moduleAlias.startsWith('sales.extra'))).toBe(true);
+  expect(summary.actions.at(-1)?.moduleAlias).toEqual('sales.extra39');
+});
+
+it('names the old and new reference dependencies in the review and sends only their identifiers', async () => {
+  const data = workspace();
+  const action = data.matrix!.modules[0]!.actions.find((a) => a.actionCode === 'view')!;
+  Object.assign(action, {
+    dataScopePolicy: 'referenceDependency',
+    referenceFieldId: 'left',
+    referenceActionCode: 'view',
+  });
+  const catalog = data.catalog!;
+  catalog.options.push({ code: 'referenceDependency', title: '跟随关联记录', allowedAsDefault: false });
+  catalog.referenceDependencies = ['主合同', '补充合同'].map((title, i) => ({
+    title,
+    referenceFieldId: i ? 'right' : 'left',
+    targetModuleAlias: 'sales.agreement',
+    targetModuleTitle: '合同管理',
+    referenceActionCode: 'view',
+    referenceActionTitle: '查看',
+  }));
+  const { wrapper, button, requests } = await setup((r) =>
+    r.path.endsWith('/permissions') ? data : r.path.includes('dataScopePolicyCatalog') ? catalog : undefined,
+  );
+  const open = async () => {
+    await wrapper.get('[data-module="sales.m0"] [data-action="view"] .scope-link').trigger('click');
+    await flushPromises();
+    return wrapper.getComponent(RoleScopeEditor);
+  };
+  const editor = await open();
+  const picker = editor.findAllComponents(UiSelect).at(-1)!;
+  expect(picker.props('value')).toBe('0');
+  picker.vm.$emit('update:value', '1');
+  await flushPromises();
+  editor.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  const reopened = await open();
+  expect(reopened.findAllComponents(UiSelect).at(-1)!.props('value')).toBe('1');
+  expect(requests.filter((r) => r.path.includes('dataScopePolicyCatalog'))).toHaveLength(1);
+  reopened.getComponent(UiModal).vm.$emit('cancel');
+  await flushPromises();
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  expect(document.body.textContent).toMatch(/主合同 · 合同管理 · 查看.*→.*补充合同 · 合同管理 · 查看/s);
+  wrapper.getComponent(RolePermissionReview).vm.$emit('save');
+  await flushPromises();
+  expect(requests.find((r) => r.path.endsWith('/replace'))?.body).toMatchObject({
+    actions: [
+      { dataScopePolicy: 'referenceDependency', referenceFieldId: 'right', referenceActionCode: 'view' },
+    ],
+  });
+});
+
+it('distinguishes a cross-tenant grant from an inherited data range and restores both together', async () => {
+  const data = workspace();
+  data.catalog!.crossTenantAllowed = true;
+  const { wrapper, button, dirty, requests } = await setup((r) =>
+    r.path.endsWith('/permissions')
+      ? data
+      : r.path.includes('dataScopePolicyCatalog')
+        ? data.catalog
+        : undefined,
+  );
+  await wrapper.get('[data-module="sales.m0"] [data-action="view"] .scope-link').trigger('click');
+  await flushPromises();
+  const editor = wrapper.getComponent(RoleScopeEditor);
+  editor.getComponent(UiCheckbox).vm.$emit('change', true);
+  await flushPromises();
+  expect(document.body.textContent).toContain('实际访问仍受各自的管理范围');
+  editor.getComponent(UiModal).vm.$emit('confirm');
+  await flushPromises();
+  expect(dirty()).toBe(true);
+  await button('核对并保存').trigger('click');
+  await flushPromises();
+  const review = wrapper.getComponent(RolePermissionReview);
+  expect(review.props('summary').sensitive).toBe(true);
+  expect(review.props('summary').actions).toMatchObject([
+    { dataScopePolicy: 'roleDefault', tenantScopePolicy: 'allTenants' },
+  ]);
+  expect(document.body.textContent).toContain('本部门 · 默认 · 跨租户');
+  review.vm.$emit('cancel');
+  await flushPromises();
+  await button('数据范围').trigger('click');
+  await flushPromises();
+  const exception = wrapper.findAll('.exception').find((row) => row.text().includes('客户管理'))!;
+  expect(exception.text()).toContain('跨租户');
+  await exception
+    .findAll('button')
+    .find((b) => b.text() === '恢复默认范围')!
+    .trigger('click');
+  await flushPromises();
+  expect(dirty()).toBe(false);
+  expect(wrapper.get('.scopes').text()).not.toContain('跨租户');
+  expect(requests.some((r) => r.path.endsWith('/replace'))).toBe(false);
+});
+
+it('protects the same draft when leaving for members or another role and discards it only after confirmation', async () => {
+  const { button, wrapper, requests, dirty } = await setup();
+  const checkbox = wrapper.get('[data-module="sales.m5"] [data-action="view"]').getComponent(UiCheckbox);
+  checkbox.vm.$emit('change', true);
+  await flushPromises();
+  expect(dirty()).toBe(true);
+  await button('数据范围').trigger('click');
+  await flushPromises();
+  expect(confirmAction).not.toHaveBeenCalled();
+  await button('角色成员').trigger('click');
+  await flushPromises();
+  await wrapper.get('[data-role-id="consultant"]').trigger('click');
+  await flushPromises();
+  expect(confirmAction).toHaveBeenCalledTimes(2);
+  expect(dirty()).toBe(true);
+  expect(checkbox.props('checked')).toBe(true);
+  expect(requests.filter((r) => r.path.endsWith('-members') || r.path.includes('/consultant/'))).toEqual([]);
+  vi.mocked(confirmAction).mockResolvedValueOnce(true);
+  await wrapper.get('[data-role-id="consultant"]').trigger('click');
+  await flushPromises();
+  expect(dirty()).toBe(false);
+  expect(requests.some((r) => r.path.endsWith('/consultant/permissions'))).toBe(true);
+  expect(requests.some((r) => r.path.endsWith('/replace'))).toBe(false);
+});
+it('copies by identity and title without resubmitting the member list or authorization payload', async () => {
+  const { button, wrapper, requests, dirty } = await setup((r) =>
+    r.path.endsWith('/copy') ? { data: 'consultant' } : undefined,
+  );
+  await button('复制角色').trigger('click');
+  await flushPromises();
+  const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  expect(document.body.textContent).toContain('不会复制成员');
+  expect(modal.getComponent(UiInput).props('value')).toContain('销售负责人');
+  modal.getComponent(UiInput).vm.$emit('update:value', '  销售顾问  ');
+  await flushPromises();
+  modal.vm.$emit('confirm');
+  await flushPromises();
+  const copies = requests.filter((r) => r.path.endsWith('/copy'));
+  expect(copies).toHaveLength(1);
+  expect(copies[0]?.path).toBe('/iam.role/sales/copy');
+  expect(copies[0]?.body).toEqual({ title: '销售顾问' });
+  expect(requests.at(-1)?.path).toBe('/iam.role/consultant/permissions');
+  expect(dirty()).toBe(false);
 });

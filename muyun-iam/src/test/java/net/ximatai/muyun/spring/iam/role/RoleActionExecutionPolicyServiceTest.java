@@ -262,6 +262,24 @@ class RoleActionExecutionPolicyServiceTest {
     }
 
     @Test
+    void reservedIdentityOperationsCannotInheritOrdinaryOrAnonymousAccess() {
+        var roles = mock(RoleService.class);
+        var policy = policyFor(roles);
+        var user = CurrentUser.tenantUser("user-1", "Alice", "tenant_a");
+        when(roles.hasActionPermission("user-1", "iam.user", "view")).thenReturn(true);
+        var delegated = new ActionExecutionPolicy("manageRoles", PlatformActionLevel.RECORD,
+                ActionAccessMode.AUTH_REQUIRED, true, false, ActionDefaultGrantPolicy.NONE, "view");
+        assertThatThrownBy(() -> policy.authorize(ActionExecutionContext.ofPolicy(
+                "iam.user", delegated, Set.of(), Optional.of(user)))).isInstanceOf(PlatformAccessDeniedException.class);
+        verify(roles, never()).hasActionPermission("user-1", "iam.user", "view");
+
+        var anonymous = new ActionExecutionPolicy("overview", PlatformActionLevel.LIST,
+                ActionAccessMode.ANONYMOUS_ALLOWED, false, false, ActionDefaultGrantPolicy.NONE, null);
+        assertThatThrownBy(() -> policy.authorize(ActionExecutionContext.ofPolicy(
+                "iam.permission_query", anonymous, Set.of(), Optional.empty()))).isInstanceOf(AuthenticationRequiredException.class);
+    }
+
+    @Test
     void shouldAllowAnonymousPolicyWithoutCurrentUser() {
         RoleService roleService = mock(RoleService.class);
         RoleActionExecutionPolicyService policy = policyFor(roleService);

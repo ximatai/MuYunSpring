@@ -26,6 +26,9 @@ class TenantApplicationServiceContractTest {
                 org.mockito.ArgumentMatchers.<Sort[]>any())).thenReturn(List.of());
         var service = new TenantApplicationService(dao, catalog);
         service.requireModuleAvailable("tenant_a", "platform.shared");
+        service.requireModulesAvailable("tenant_a", java.util.Set.of("platform.shared"));
+        assertThatThrownBy(() -> service.requireModulesAvailable("tenant_a",
+                java.util.Set.of("platform.shared", "platform.private"))).isInstanceOf(ApplicationNotOpenedException.class);
         assertThat(service.isApplicationAvailable("tenant_a", "platform")).isFalse();
         assertThatThrownBy(() -> service.requireModuleAvailable("tenant_a", "platform.private"))
                 .isInstanceOf(ApplicationNotOpenedException.class);

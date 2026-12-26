@@ -319,7 +319,7 @@
 
 ## 角色、角色绑定与授权
 
-根路径：`/iam.role`
+角色管理使用 `/iam.role`，人员侧分配使用对应的人员模块，权限查询使用 `/iam.permission_query`。
 
 角色授权设计见 [角色授权设计](ROLE_AUTHORIZATION_DESIGN.md)。账号授权落到 `AccountRoleGrant`，任职授权落到 `EmploymentRoleGrant`；不开放职员级角色授权和账号级通配数据范围入口。
 
@@ -348,12 +348,31 @@
 | `POST` | `/iam.role/permissionMatrix/{roleId}/replace` | 在同一事务中提交动作目标状态和可选的角色默认范围。 |
 | `POST` | `/iam.role/permissionMatrix/{roleId}` | 按模块列表返回授权矩阵。每项的 `defaultScopeCategory` 为 `READ`、`UPDATE`、`DELETE` 或 `EXPLICIT`。 |
 | `POST` | `/iam.role/permissions/explain` | 诊断当前租户内指定账号的动作资格和可选记录范围。 |
-| `GET`  | `/iam.role/dataScopePolicyCatalog/{roleId}`             | 返回当前角色可配置的数据范围策略。`options[].allowedAsDefault` 标记能否用作角色默认值。传入 `moduleAlias` 时同时返回可用的引用依赖候选。 |
+| `GET`  | `/iam.role/dataScopePolicyCatalog/{roleId}`             | 返回当前角色可配置的数据范围策略。`options[].allowedAsDefault` 标记能否用作角色默认值。仅平台管理员在平台范围维护平台角色时，`crossTenantAllowed` 才为真。传入 `moduleAlias` 时同时返回可用的引用依赖候选。 |
 | `GET`  | `/iam.role/menuMatrix/{roleId}/{schemeId}`              | 按菜单方案返回菜单树和角色对模块菜单的授权状态。                                          |
 | `GET`  | `/iam.role/scope-selection/descriptor`                 | 返回当前身份可用于角色归属范围的直接选择与导航层级。                                      |
 | `POST` | `/iam.role/scope-selection/candidates`                 | 在描述允许的导航键和层级下分页查询租户或机构候选；服务端重新校验角色查询授权与范围。       |
 
-角色基础字段：
+### 角色管理工作区
+
+角色列表、详情和表单沿用 `roleScope` 页面选择，归属选择键由服务端提供。工作区只展示当前记录允许的操作。管理范围确定角色定义的归属，数据范围决定业务记录的可见性。
+
+| 方法 | URL | 功能 |
+| --- | --- | --- |
+| `GET` | `/iam.role/{roleId}/permissions` | 同一快照返回角色版本、默认范围、模块、动作矩阵和范围目录。角色组返回 `memberPermissions`，不提供可编辑矩阵。 |
+| `POST` | `/iam.role/{roleId}/copy` | 请求传 `title`。需要原角色的授权管理权限和新建权限。仅复制可完整解析的普通角色，在同一归属下创建，返回新角色 ID。 |
+| `GET`、`POST` | `/iam.role/{roleId}/account-members` | 按角色查看或批量调整账号分配。 |
+| `GET`、`POST` | `/iam.role/{roleId}/employment-members` | 按角色查看或批量调整任职分配，显示所经角色组和来源。 |
+| `GET` | 上述两条成员路径追加 `/count` | 在同一管理范围统计授权分配记录，包括任职角色组来源。 |
+| `POST` | `/iam.role/{roleId}/employment-members/candidates` | 按职员分页，支持 `keyword`、`page` 和 `targetTenantId`，每位职员附所有有效任职。 |
+| `GET`、`POST` | `/iam.user/{id}/roles` | 读取账号的角色来源与候选，批量调整该账号的直接分配。 |
+| `GET`、`POST` | `/iam.employee/{id}/roles` | 读取职员的账号及任职角色来源，批量调整该职员各任职的直接分配，可选角色组。 |
+
+成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职，移除时再传原 `removeGrantId`。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
+
+人员侧要求管理员身份、人员记录的 `manageRoles` 权限及写入目标角色的对应分配权限。角色组继承、其他身份和非手工来源只读。人员侧返回的 `tenantId` 用于在正确租户内打开权限查询。
+
+角色基础字段
 
 | 字段             | 说明                                                                                                                                                              |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -393,7 +412,7 @@
 
 ### 提交角色授权
 
-修改默认范围时，随 `actions` 传入 `defaults` 的三个值和角色详情的 `version`。只修改默认值可以传空数组。省略 `defaults` 保留现有默认值，未提交的动作保持原状态。版本过期、角色不可配置或任一动作校验失败时整次回滚。返回实际变更数。
+工作区提交 `/iam.role/permissionMatrix/{roleId}/replace` 时总是回传快照的 `version`，仅修改动作也会进行版本检查。矩阵中 `shortcut` 标记只读或编辑操作可添加的动作，`sensitive` 用于提交前提示。修改默认范围时，随 `actions` 传入 `defaults` 的三个值和角色详情的 `version`。只修改默认值可以传空数组。省略 `defaults` 保留现有默认值，未提交的动作保持原状态。版本过期、角色不可配置或任一动作校验失败时整次回滚。返回实际变更数。
 
 ```json
 {
@@ -409,6 +428,15 @@
 `dataAuth` 为真且 `defaultScopeCategory` 为 `EXPLICIT` 时需选具体范围。查询、树、批量删除和停用按最终权限动作授权。同一份提交中，每个模块的同一权限动作只接受一次决定，例如同时提交 `query` 和 `view` 会被拒绝。引用选择与导出默认独立授权，导出范围还受查看范围约束。
 
 ### 权限解释
+
+`iam.permission_query` 是身份权限下的独立菜单。账号列表和概览需要 `inspectAccount`，诊断使用 `iam.role` 的 `explainPermissions`。三者均要求当前有效租户内的管理员身份，不接受代办或后台任务上下文。平台管理员先选择租户。普通角色不能授予这些管理员能力。
+
+| 方法 | URL | 功能 |
+| --- | --- | --- |
+| `POST` | `/iam.permission_query/accounts` | 传 `keyword`、`page`，按账号名分页查询当前租户的启用账号。 |
+| `GET` | `/iam.permission_query/overview/{userId}` | 返回账号、管理员标记、有效角色来源 `sources`、按任职 ID 索引的组织、部门和职位名称 `positions`、按角色归集的授权 `roles`，以及可供诊断的 `modules` 和 `actions`。 |
+
+概览展示各来源的授权配置。判断具体操作能否执行时，应使用诊断接口核对动作资格和记录条件。
 
 `POST /iam.role/permissions/explain` 接收以下请求。前三项必填，`recordId` 可省略。
 

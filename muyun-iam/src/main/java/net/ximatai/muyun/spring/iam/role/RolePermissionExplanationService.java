@@ -6,9 +6,7 @@ import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.GlobalScopedAbility;
 import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
-import net.ximatai.muyun.spring.common.identity.ActingContextHolder;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
-import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.DataScopeFieldMapping;
@@ -16,14 +14,9 @@ import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.PlatformActionGroup;
 import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
-import net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier;
-import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.util.Preconditions;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordRuntime;
 import net.ximatai.muyun.spring.iam.role.RolePermissionExplanation.RecordResult;
-import net.ximatai.muyun.spring.iam.user.UserAccountIdentity;
-import net.ximatai.muyun.spring.iam.user.UserAccountService;
-import net.ximatai.muyun.spring.iam.user.UserSessionCollaborators;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
 import net.ximatai.muyun.spring.platform.reference.StaticAbilityCatalog;
 import org.springframework.stereotype.Service;
@@ -39,25 +32,21 @@ import java.util.Set;
 /** Evaluates a direct tenant account. The operator's login and audit identity stay intact. */
 @Service
 public class RolePermissionExplanationService {
+    public static final String MODULE_ALIAS = "iam.permission_query";
     private final RoleService roles;
-    private final UserAccountService accounts;
-    private final UserAccountIdentity identities;
-    private final ActiveTenantVerifier tenants;
+    private final RoleAdministrationAccess access;
     private final PlatformModuleActionService catalog;
     private final RoleActionExecutionPolicyService actions;
     private final RoleDataScopeCriteriaService scopes;
     private final StaticAbilityCatalog statics;
     private final DynamicRecordRuntime dynamic;
 
-    public RolePermissionExplanationService(RoleService roles, UserAccountService accounts,
-                                            UserSessionCollaborators sessions, ActiveTenantVerifier tenants,
+    public RolePermissionExplanationService(RoleService roles, RoleAdministrationAccess access,
                                             PlatformModuleActionService catalog, RoleActionExecutionPolicyService actions,
                                             RoleDataScopeCriteriaService scopes, StaticAbilityCatalog statics,
                                             DynamicRecordRuntime dynamic) {
         this.roles = Objects.requireNonNull(roles, "roles");
-        this.accounts = Objects.requireNonNull(accounts, "accounts");
-        this.identities = new UserAccountIdentity(sessions);
-        this.tenants = Objects.requireNonNull(tenants, "tenants");
+        this.access = Objects.requireNonNull(access, "access");
         this.catalog = Objects.requireNonNull(catalog, "catalog");
         this.actions = Objects.requireNonNull(actions, "actions");
         this.scopes = Objects.requireNonNull(scopes, "scopes");
@@ -67,12 +56,8 @@ public class RolePermissionExplanationService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RolePermissionExplanation explain(String userId, String moduleAlias, String actionCode, String recordId) {
-        String tenant = requireAdministrator();
-        var account = accounts.selectActiveRaw(Preconditions.requireText(userId, "userId"));
-        if (account == null || !Boolean.TRUE.equals(account.getEnabled()) || !tenant.equals(account.getTenantId())) {
-            throw new PlatformAccessDeniedException("An active account in the selected tenant is required");
-        }
-        CurrentUser user = identities.currentUserOf(account, false);
+        String tenant = access.requireAdministrator();
+        CurrentUser user = access.requireTarget(tenant, userId);
         String module = Preconditions.requireText(moduleAlias, "moduleAlias");
         String code = Preconditions.requireText(actionCode, "actionCode");
         String id = recordId == null ? null : Preconditions.requireText(recordId, "recordId");
@@ -107,23 +92,6 @@ public class RolePermissionExplanationService {
                 : matches(target, id, criteria) ? RecordResult.MATCHED : RecordResult.OUTSIDE_SCOPE_OR_MISSING;
         return new RolePermissionExplanation(user.userId(), module, code, policy.permissionActionCode(),
                 true, decision, grants, actionRoles, evidence, status);
-    }
-
-    private String requireAdministrator() {
-        CurrentUser operator = CurrentUserContext.currentUser().orElseThrow(RolePermissionExplanationService::denied);
-        String tenant = TenantContext.currentTenantId().orElseThrow(RolePermissionExplanationService::denied);
-        if (operator.passwordChangeRequired() || TenantContext.tenantFilterBypassed()
-                || ActingContextHolder.current().isPresent() || TenantContext.backgroundJobType().isPresent()
-                || !operator.system() && (!tenant.equals(operator.tenantId())
-                || !roles.hasTenantAdministratorAccess(operator.userId(), tenant))) {
-            throw denied();
-        }
-        tenants.verifyActiveTenant(tenant);
-        return tenant;
-    }
-
-    private static PlatformAccessDeniedException denied() {
-        return new PlatformAccessDeniedException("Permission explanations require an administrator in an active tenant");
     }
 
     private RolePermissionExplanation denied(CurrentUser user, String module, String action, String id,

@@ -27,8 +27,8 @@ const emit = defineEmits<{
 }>();
 
 const selectedRoleIds = computed(() => parseRoleIds(props.value));
-const options = computed(() =>
-  props.candidates
+const options = computed(() => {
+  const active = props.candidates
     .filter(
       (role) =>
         role.assignmentType === 'employment' &&
@@ -39,8 +39,17 @@ const options = computed(() =>
     .map((role) => ({
       label: roleTitle(role),
       value: role.id!,
-    })),
-);
+    }));
+  const available = new Set(active.map((item) => item.value));
+  // Preserve an existing inactive or out-of-scope association until the administrator explicitly removes it.
+  const inactive = selectedRoleIds.value
+    .filter((id) => !available.has(id))
+    .map((id) => ({
+      value: id,
+      label: language.t('platform.role.inactive-inclusion', '已停用或不可用的角色'),
+    }));
+  return [...active, ...inactive];
+});
 
 function updateValue(value: OptionValue | OptionValueList | null) {
   if (!Array.isArray(value)) {
@@ -80,6 +89,7 @@ function roleTitle(record: Partial<Role> | undefined) {
     }}</span>
     <UiSelect
       mode="multiple"
+      show-search
       :value="selectedRoleIds"
       :options="options"
       :placeholder="
