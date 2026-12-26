@@ -72,14 +72,14 @@ public class RoleMemberDirectory {
         for (var role : roles) {
             var owner = role.getOwnerScopeType() == RoleOwnerScopeType.ORGANIZATION
                     ? owners.get(role.getOwnerScopeId()) : null;
-            result.put(role.getId(), new RoleOrigin(role.getOwnerScopeType(), role.getAssignmentType(),
+            result.put(role.getId(), new RoleOrigin(role.getOwnerScopeType(), role.getAssignmentType(), role.getOwnerScopeKey(),
                     owner == null ? null : owner.getTitle(), owner == null ? null : owner.getCode()));
         }
         return result;
     }
 
     public record RoleOrigin(RoleOwnerScopeType ownerScopeType, RoleAssignmentType assignmentType,
-                             String organizationTitle, String organizationCode) {}
+                             String selectionKey, String organizationTitle, String organizationCode) {}
 
     /** Page people, never positions. A page boundary must not hide a second eligible position. */
     public PageResult<Person> people(String keyword, PageRequest page) {

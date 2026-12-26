@@ -52,7 +52,7 @@ export interface RoleScopeSelectionCandidatesQuery {
 }
 
 export interface RoleScopeSelectionClient {
-  descriptor(): Promise<RoleScopeSelectionDescriptor>;
+  descriptor(selectionKey?: string): Promise<RoleScopeSelectionDescriptor>;
   candidates(query: RoleScopeSelectionCandidatesQuery): Promise<RoleScopeSelectionCandidatePage>;
 }
 
@@ -66,8 +66,13 @@ const candidatesPath = '/iam.role/scope-selection/candidates';
  */
 export function createRoleScopeSelectionClient(http: HttpClient): RoleScopeSelectionClient {
   return {
-    async descriptor() {
-      return normalizeDescriptor(await http.request<unknown>({ path: descriptorPath }));
+    async descriptor(selectionKey) {
+      return normalizeDescriptor(
+        await http.request<unknown>({
+          path: descriptorPath,
+          ...(selectionKey ? { query: { selectionKey } } : {}),
+        }),
+      );
     },
     async candidates(query) {
       const pageNum = positiveInteger(query.pageNum) ?? 1;

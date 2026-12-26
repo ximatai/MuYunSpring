@@ -4,6 +4,7 @@ import type {
   RoleAssignmentType,
   RoleMemberSubject,
   RoleOrigin,
+  RolePermissionWorkspace,
 } from '@muyun/web-contracts';
 import type { LanguageContext } from '@muyun/web-core';
 
@@ -18,6 +19,7 @@ export function changesForPerson(
   type: RoleAssignmentType,
   chosen: Map<string, string[]>,
   editableIds: Set<string>,
+  expectedUserId?: string,
 ) {
   const changes: RoleAssignmentChange[] = [];
   for (const [subjectId, ids] of chosen) {
@@ -30,6 +32,8 @@ export function changesForPerson(
       if (editableIds.has(roleId) && !current.some((row) => row.roleId === roleId))
         changes.push({ subjectId, roleId });
   }
+  if (type === 'employment' && expectedUserId)
+    for (const change of changes) change.expectedUserId = expectedUserId;
   return changes;
 }
 
@@ -97,4 +101,24 @@ export function membershipLabels(language: LanguageContext) {
       : counts;
   }
   return { person, job, source, roleNames, assignmentCounts, assignmentImpact };
+}
+
+/** The shortcut names the exact action. Ambiguous roles open the account overview instead. */
+export function verificationAction(definition?: RolePermissionWorkspace) {
+  if (!definition) return;
+  const granted = definition.matrix
+    ? definition.matrix.modules.flatMap((m) => m.actions.filter((action) => action.granted))
+    : definition.memberPermissions.flatMap((role) => role.actions);
+  const actions = [
+    ...new Map(
+      granted
+        .filter((a) => a.actionCode !== 'menu')
+        .map((a) => [JSON.stringify([a.moduleAlias, a.actionCode]), a]),
+    ).values(),
+  ];
+  if (actions.length === 1) return actions[0];
+  const sensitive = actions.filter((a) => a.sensitive);
+  if (sensitive.length === 1) return sensitive[0];
+  const specific = actions.filter((a) => a.actionCode !== 'view' && a.actionCode !== 'query');
+  return specific.length === 1 ? specific[0] : undefined;
 }

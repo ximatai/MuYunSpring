@@ -1,7 +1,8 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
-import { provideWorkbenchNavigation } from '@muyun/platform-workbench';
+import { defineComponent, h, ref, KeepAlive } from 'vue';
+import { provideCurrentUserContext } from '@/platform-admin-runtime/currentUserContext';
+import { createWorkbenchRecordNavigation, provideWorkbenchNavigation } from '@muyun/platform-workbench';
 import type { ModulePageDrawerContext, ModulePageRecordActionContext } from '@muyun/dynamic-page-runtime';
 import type { PersonRoles, Role, RoleAssignmentType } from '@muyun/web-contracts';
 import { confirmAction, UiCheckbox, UiInput, UiModal, UiSelect } from '@muyun/vue-ui-antdv';
@@ -12,7 +13,7 @@ import { personRoleActions } from '@/platform-admin-runtime/role/personRoleActio
 import { permissionQueryWorkspaceView } from '@/views/permissionQueryWorkspaceView';
 import PersonRolesDrawer from '@/platform-admin-runtime/role/PersonRolesDrawer.vue';
 import { createRoleGrantClient } from '@/views/roleGrantClient';
-import { roleHttp, assignment } from './roleFixtures';
+import { roleHttp, assignment, workspace } from './roleFixtures';
 
 vi.mock('@muyun/vue-ui-antdv', async (load) => ({
   ...(await load<typeof import('@muyun/vue-ui-antdv')>()),
@@ -77,9 +78,9 @@ it('collects position IDs for one-job and multi-job employees and preserves pend
   expect(requests.find((r) => r.method === 'POST' && r.path.endsWith('-members'))?.body).toEqual({
     version: 4,
     changes: [
-      { roleId: 'sales', subjectId: 'pos2' },
+      { roleId: 'sales', subjectId: 'pos2', expectedUserId: 'user1' },
       { roleId: 'sales', subjectId: 'pos3' },
-      { roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1' },
+      { roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1', expectedUserId: 'user1' },
     ],
   });
   expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false]);
@@ -120,7 +121,7 @@ it('groups each position once and keeps hidden assignment sources in the removal
   ]);
   expect(requests.find((r) => r.method === 'POST')?.body).toEqual({
     version: 4,
-    changes: [{ roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1' }],
+    changes: [{ roleId: 'sales', subjectId: 'pos1', removeGrantId: 'grant1', expectedUserId: 'user1' }],
   });
 });
 
@@ -263,11 +264,12 @@ it.each(['account', 'employment'] as const)(
     expect(requests).toHaveLength(1);
     await operation.mock.lastCall![0]!.actions.find((a) => a.key === 'save')!.run();
     await flushPromises();
+    const guard = type === 'employment' ? { expectedUserId: 'user1' } : {};
     expect(requests.filter((r) => r.method === 'POST').map((r) => r.body)).toEqual([
       {
         changes: [
-          { subjectId: subject.id, roleId: 'sales', removeGrantId: 'grant1' },
-          { subjectId: subject.id, roleId: 'second' },
+          { subjectId: subject.id, roleId: 'sales', removeGrantId: 'grant1', ...guard },
+          { subjectId: subject.id, roleId: 'second', ...guard },
         ],
       },
     ]);
@@ -401,4 +403,170 @@ it('keeps employee numbers in a mixed review for two namesakes without accounts'
   ).toMatchObject({
     changes: [{ subjectId: 'job-B003' }, { subjectId: 'job-A011', removeGrantId: 'grant1' }],
   });
+});
+
+it.each([0, 1])(
+  'links the correct employee and only offers verification of a committed removal (%i changed)',
+  async (changed) => {
+    let committed = false;
+    const { http } = roleHttp((req) => {
+      if (!req.path.endsWith('/employment-members')) return;
+      if (req.method === 'POST') {
+        committed = true;
+        return { data: changed };
+      }
+      return committed ? [] : [assignment()];
+    });
+    const definition = workspace();
+    definition.matrix!.modules = [
+      {
+        moduleAlias: 'sales.m0',
+        actions: [{ moduleAlias: 'sales.m0', actionCode: 'export', title: '导出', granted: true }],
+      },
+    ];
+    const openPage = vi.fn();
+    const records = createWorkbenchRecordNavigation(
+      () => [
+        {
+          record: {
+            id: 'employee',
+            schemeId: 's',
+            title: '职员管理',
+            openMode: 'tab',
+            entryType: 'module',
+            moduleAlias: 'iam.employee',
+          },
+          children: [],
+        },
+      ],
+      () => ({}),
+    );
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          provideCurrentUserContext(ref({ userId: 'admin', system: false, tenantId: 't1' }));
+          provideWorkbenchNavigation({ openPage, records } as never);
+          return () =>
+            h(RoleMembersPanel, {
+              role: {
+                id: 'sales',
+                title: '销售负责人',
+                assignmentType: 'employment',
+                tenantId: 't1',
+                version: 4,
+              },
+              client: createRoleGrantClient(http),
+              readonly: false,
+              canInspect: true,
+              definition,
+            });
+        },
+      }),
+    );
+    cleanup.push(() => wrapper.unmount());
+    await flushPromises();
+    await click(wrapper, '职员详情');
+    expect(openPage.mock.calls[0]?.[0]).toMatchObject({
+      pageType: 'dynamic-module',
+      target: { moduleAlias: 'iam.employee', pageMode: 'DETAIL' },
+      params: { recordId: 'e1' },
+    });
+    await click(wrapper, '移除');
+    await click(wrapper, '保存成员变更');
+    expect(wrapper.find('.row').exists()).toBe(false);
+    if (!changed) {
+      expect(wrapper.find('.verification').exists()).toBe(false);
+      return;
+    }
+    expect(wrapper.get('.verification').text()).toContain('张三 · zsan');
+    await click(wrapper, '验证「导出」权限');
+    expect(openPage.mock.calls[1]?.[0]).toMatchObject({
+      target: { query: { userId: 'user1', tenantId: 't1', moduleAlias: 'sales.m0', actionCode: 'export' } },
+    });
+  },
+);
+it('opens the selected role through its route menu, protects pending edits and drops the old person on reload failure', async () => {
+  const subject = assignment().subject;
+  const result: PersonRoles = {
+    tenantId: 't1',
+    userId: 'user1',
+    subjects: [subject],
+    assignments: [assignment()],
+    choices: [{ id: 'sales', title: '销售负责人', roleKind: 'standard', ownerScopeType: 'tenant' }],
+    roleOrigins: {
+      sales: { ownerScopeType: 'tenant', assignmentType: 'employment', selectionKey: 'opaque' },
+    },
+  };
+  let queries = 0;
+  const { http } = roleHttp((req) => {
+    if (req.path === '/iam.employee/e1/roles') {
+      if (req.method === 'POST') return 1;
+      if (++queries > 3) throw new Error('unavailable');
+      if (queries === 3) return { ...result, userId: 'user2', subjects: [{ ...subject, userId: 'user2' }] };
+      return result;
+    }
+  });
+  const visible = ref(true),
+    openPage = vi.fn();
+  const records = createWorkbenchRecordNavigation(
+    () => [
+      {
+        record: {
+          id: 'roles',
+          schemeId: 's',
+          title: '角色管理',
+          openMode: 'tab',
+          entryType: 'route',
+          route: '/iam/role',
+          moduleAlias: 'iam.role',
+        },
+        children: [],
+      },
+    ],
+    () => ({}),
+  );
+  const operation = vi.fn<ModulePageDrawerContext['setOperation']>();
+  const context = {
+    record: { id: 'e1' },
+    module: { moduleAlias: 'iam.employee', http, can: () => true },
+    setOperation: operation,
+    setBeforeClose: vi.fn(),
+    refreshDetailExtensions: vi.fn(),
+    setCloseBlocked: vi.fn(),
+  } as unknown as ModulePageDrawerContext;
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        provideCurrentUserContext(ref({ userId: 'admin', system: false, tenantId: 't1' }));
+        provideWorkbenchNavigation({ openPage, records } as never);
+        return () => h(KeepAlive, () => (visible.value ? h(PersonRolesDrawer, { context }) : null));
+      },
+    }),
+  );
+  cleanup.push(() => wrapper.unmount());
+  await flushPromises();
+  await click(wrapper, '销售负责人');
+  expect(openPage.mock.calls[0]?.[0]).toMatchObject({
+    target: { route: '/iam/role', query: { roleId: 'sales', selectionKey: 'opaque', memberTenantId: 't1' } },
+  });
+  const returnToTab = async () => {
+    visible.value = false;
+    await flushPromises();
+    visible.value = true;
+    await flushPromises();
+  };
+  wrapper.getComponent(UiSelect).vm.$emit('update:value', []);
+  await returnToTab();
+  expect(queries).toBe(1);
+  await operation.mock.lastCall?.[0]?.actions.find((a) => a.key === 'save')?.run();
+  await flushPromises();
+  expect(queries).toBe(2);
+  expect(wrapper.text()).toContain('验证权限');
+  await returnToTab();
+  expect(wrapper.text()).not.toContain('验证权限');
+  expect(wrapper.text()).toContain('权限查询');
+  await returnToTab();
+  expect(queries).toBe(4);
+  expect(wrapper.text()).not.toContain('销售负责人');
+  expect(wrapper.text()).toContain('重新加载');
 });

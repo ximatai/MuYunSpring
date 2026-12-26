@@ -3,7 +3,15 @@ import { createWorkspaceViewDescriptor, useWorkbenchNavigation } from '@muyun/pl
 import { useLanguageContext } from '@muyun/web-core';
 import { defineWorkspaceView } from '../platform-admin-runtime/workspaceViewContract';
 
-export const permissionQueryWorkspaceView = defineWorkspaceView<{ userId: string; tenantId?: string }>({
+export interface InspectionAction {
+  moduleAlias: string;
+  actionCode: string;
+}
+export interface InspectionTarget extends Partial<InspectionAction> {
+  userId: string;
+  tenantId?: string;
+}
+export const permissionQueryWorkspaceView = defineWorkspaceView<InspectionTarget>({
   type: 'iam.permissions.account',
   route: '/iam/permissions',
   moduleAlias: 'iam.permission_query',
@@ -15,22 +23,34 @@ export const permissionQueryWorkspaceView = defineWorkspaceView<{ userId: string
   titleKey: 'platform.role.inspection',
   titleOf: () => '权限查询',
   parse(query) {
-    const userId = query.userId;
-    const tenantId = query.tenantId;
-    return typeof userId === 'string' && userId.trim()
-      ? { userId, ...(typeof tenantId === 'string' && tenantId ? { tenantId } : {}) }
-      : undefined;
+    const { userId, tenantId, moduleAlias, actionCode } = query;
+    if (typeof userId !== 'string' || !userId.trim()) return;
+    if (tenantId !== undefined && (typeof tenantId !== 'string' || !tenantId.trim())) return;
+    const target = { userId, ...(tenantId ? { tenantId } : {}) };
+    if (moduleAlias === undefined && actionCode === undefined) return target;
+    if (
+      typeof moduleAlias !== 'string' ||
+      !moduleAlias.trim() ||
+      typeof actionCode !== 'string' ||
+      !actionCode.trim()
+    )
+      return;
+    return { ...target, moduleAlias, actionCode };
   },
 });
 
 export function usePermissionInspection() {
   const navigation = useWorkbenchNavigation();
   const language = useLanguageContext();
-  function inspect(userId: string, tenantId?: string) {
+  function inspect(userId: string, tenantId?: string, action?: InspectionAction) {
     navigation?.openPage(
       createWorkspaceViewDescriptor(
         permissionQueryWorkspaceView,
-        { userId, ...(tenantId ? { tenantId } : {}) },
+        {
+          userId,
+          ...(tenantId ? { tenantId } : {}),
+          ...(action ? { moduleAlias: action.moduleAlias, actionCode: action.actionCode } : {}),
+        },
         'tab',
         undefined,
         language,

@@ -1,3 +1,4 @@
+import { h } from 'vue';
 import { mount } from '@vue/test-utils';
 import { expect, it } from 'vitest';
 import { page } from 'vitest/browser';
@@ -34,3 +35,38 @@ it.each([true, false])(
     }
   },
 );
+
+it('keeps custom selected labels interactive without opening the popup or losing tag removal', async () => {
+  let opens = 0;
+  const wrapper = mount(UiSelect, {
+    props: {
+      options: [{ value: 'r1', label: '经理' }],
+      value: ['r1'],
+      mode: 'multiple',
+      ariaLabel: '选择角色',
+    },
+    slots: {
+      selectedLabel: ({ value, label }) =>
+        h(
+          'button',
+          {
+            onClick: () => {
+              if (value === 'r1') opens++;
+            },
+          },
+          String(label),
+        ),
+    },
+    attachTo: document.body,
+  });
+  try {
+    await page.getByRole('button', { name: '经理' }).click();
+    expect(opens).toBe(1);
+    expect(wrapper.emitted('update:value')).toBeUndefined();
+    await expect.element(page.getByRole('listbox')).not.toBeInTheDocument();
+    await page.getByRole('img', { name: 'close' }).first().click();
+    expect(wrapper.emitted('update:value')).toEqual([[[]]]);
+  } finally {
+    wrapper.unmount();
+  }
+});

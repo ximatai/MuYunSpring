@@ -14,6 +14,15 @@ export {
   type WorkspaceViewPresentation,
 } from './workspaceViewContract';
 
+/** Explicit view links must never fall through to an unrelated default page when parsing fails. */
+export function requestsWorkspaceView(descriptor: Pick<BusinessRoutePageDescriptor, 'target'>) {
+  const query = descriptor.target.query;
+  if (query?.workspaceView === undefined && query?.workspacePresentation === undefined) return false;
+  return workspaceViewRegistry.definitions.some((view) =>
+    descriptor.target.route ? view.route === descriptor.target.route : view.type === query?.workspaceView,
+  );
+}
+
 export interface ResolvedWorkspaceView {
   view: WorkspaceViewDefinition<WorkspaceViewInput>;
   input: WorkspaceViewInput;
@@ -54,11 +63,13 @@ export function createWorkspaceViewRegistry(
     definitions: [...definitionsByType.values()],
     resolve(descriptor) {
       const query = descriptor.target.query ?? {};
-      const type = String(query.workspaceView ?? '');
+      const type = query.workspaceView;
+      if (typeof type !== 'string') return undefined;
       const presentation = query.workspacePresentation;
       if (presentation !== 'drawer' && presentation !== 'tab') return undefined;
       const view = definitionsByType.get(type);
-      const input = view?.parse(query);
+      if (!view || (descriptor.target.route && descriptor.target.route !== view.route)) return undefined;
+      const input = view.parse(query);
       return view && input && view.presentations.includes(presentation)
         ? { view, input, presentation }
         : undefined;

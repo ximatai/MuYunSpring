@@ -210,6 +210,18 @@ public class RoleMembershipService {
 
     private int apply(RoleAssignmentType type, List<Change> changes,
                       java.util.function.Supplier<List<Assignment>> existing) {
+        var checked = changes.stream().filter(change -> change.expectedUserId() != null)
+                .map(Change::subjectId).collect(Collectors.toSet());
+        if (!checked.isEmpty()) {
+            if (type != RoleAssignmentType.EMPLOYMENT) throw invalid();
+            var positions = directory.positions(checked);
+            for (var change : changes) {
+                if (change.expectedUserId() != null &&
+                        !change.expectedUserId().equals(subject(positions, change.subjectId()).userId())) {
+                    throw new OptimisticLockException("任职关联的账号已变更，请刷新后重试");
+                }
+            }
+        }
         var removals = changes.stream().anyMatch(c -> c.removeGrantId() != null)
                 ? existing.get().stream().filter(row -> "manual".equals(row.source()) && row.groupId() == null
                 && !row.systemManaged() && row.type() == type)
@@ -263,7 +275,7 @@ public class RoleMembershipService {
 
     private record Binding(String roleId, String subjectId) {}
     public record Changes(Integer version, List<Change> changes) {}
-    public record Change(String roleId, String subjectId, String removeGrantId) {}
+    public record Change(String roleId, String subjectId, String removeGrantId, String expectedUserId) {}
     public record Assignment(String roleId, String roleTitle, RoleAssignmentType type, RoleKind roleKind,
                              Subject subject, String grantId, String source, boolean systemManaged,
                              String groupId, String groupTitle) {}

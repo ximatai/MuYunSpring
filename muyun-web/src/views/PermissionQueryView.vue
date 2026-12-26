@@ -24,7 +24,9 @@ import PermissionDiagnosis from './PermissionDiagnosis.vue';
 import { useAuthenticationScope, useCurrentUserContext } from '../platform-admin-runtime/currentUserContext';
 import RoleTenantPicker from './RoleTenantPicker.vue';
 
-const props = defineProps<{ userId?: string; tenantId?: string }>();
+import type { InspectionTarget } from './permissionQueryWorkspaceView';
+import RoleSourceLink from './RoleSourceLink.vue';
+const props = defineProps<Partial<InspectionTarget>>();
 const user = useCurrentUserContext();
 const authentication = useAuthenticationScope();
 const identity = computed(() => JSON.stringify([user?.value?.userId, user?.value?.tenantId]));
@@ -181,7 +183,7 @@ function recordKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.isComposing) void inspect();
 }
 watch([moduleAlias, actionCode, recordId, recordMode, invalidRecordLink], clearResult, { flush: 'sync' });
-async function chooseAccount(value: unknown) {
+async function chooseAccount(value: unknown, verify = false) {
   const userId = String(value ?? '');
   const request = ++accountRevision;
   selected.value = userId;
@@ -194,7 +196,15 @@ async function chooseAccount(value: unknown) {
   if (!userId) return;
   try {
     const account = await client.overview(userId);
-    if (accountRevision === request && userId === account.userId) snapshot.value = account;
+    if (accountRevision !== request || userId !== account.userId) return;
+    snapshot.value = account;
+    if (verify && props.moduleAlias && props.actionCode) {
+      // URL state may only select an action in this account's authorized catalogue.
+      const action = account.actions.find(
+        (item) => item.moduleAlias === props.moduleAlias && item.actionCode === props.actionCode,
+      );
+      if (action && account.modules.some((m) => m.moduleAlias === action.moduleAlias)) diagnose(action);
+    }
   } catch (cause) {
     if (accountRevision !== request) return;
     overviewError.value = true;
@@ -252,7 +262,17 @@ onActivated(() => {
   visible.value = true;
 });
 watch(
-  [() => props.userId, tenant, system, visible, identity, () => authentication?.value, canBrowse],
+  [
+    () => props.userId,
+    tenant,
+    system,
+    visible,
+    identity,
+    () => authentication?.value,
+    canBrowse,
+    () => props.moduleAlias,
+    () => props.actionCode,
+  ],
   ([userId, value, isSystem, shown, principal, session, allowed], previous) => {
     const scopeChanged =
       previous[1] !== value ||
@@ -277,7 +297,7 @@ watch(
       : !props.tenantId || !user?.value?.tenantId || user.value.tenantId === props.tenantId;
     const target =
       userId && matchesTenant ? userId : returning && !userId && !previous[0] ? selected.value : undefined;
-    void chooseAccount(target);
+    void chooseAccount(target, !!target && target === userId);
   },
   { immediate: true },
 );
@@ -304,7 +324,7 @@ onBeforeUnmount(() => {
         :title="t('platform.role.account', '账号')"
         :placeholder="t('platform.role.search-user', '输入账号名搜索')"
         :search-placeholder="t('platform.role.search-user', '输入账号名搜索')"
-        @update:value="chooseAccount"
+        @update:value="chooseAccount($event)"
       />
       <UiButton
         :disabled="loading || inspecting || !canBrowse"
@@ -345,10 +365,23 @@ onBeforeUnmount(() => {
               {{ t('platform.role.admin-help', '此账号是租户管理员，部分操作由管理员身份直接允许。') }}
             </p>
             <div v-for="(source, i) in overview.sources" :key="i" class="source">
-              <strong>{{ titles.get(source.roleId) }}</strong>
-              <small v-if="source.groupRoleId">{{
-                t('platform.role.via-group', '来自角色组「{name}」', { name: titles.get(source.groupRoleId) })
-              }}</small>
+              <RoleSourceLink
+                :tenant-id="system ? tenant : user?.tenantId"
+                :role-id="source.roleId"
+                :origin="overview.roleOrigins?.[source.roleId]"
+                :title="titles.get(source.roleId)"
+              />
+              <small v-if="source.groupRoleId"
+                ><RoleSourceLink
+                  :tenant-id="system ? tenant : user?.tenantId"
+                  :role-id="source.groupRoleId"
+                  :origin="overview.roleOrigins?.[source.groupRoleId]"
+                  :title="
+                    t('platform.role.via-group', '来自角色组「{name}」', {
+                      name: titles.get(source.groupRoleId),
+                    })
+                  "
+              /></small>
               <small v-else>{{
                 source.sourceType === 'employment'
                   ? t('platform.role.by-job', '按任职分配')
@@ -454,6 +487,7 @@ onBeforeUnmount(() => {
           <PermissionDiagnosis
             v-else-if="result"
             :has-record="!!recordId.trim()"
+            :tenant-id="system ? tenant : user?.tenantId"
             :result="result"
             :overview="overview"
           />

@@ -8,6 +8,7 @@ import type { BusinessRoutePageDescriptor, PageDescriptor, PageLayoutMode } from
 import {
   moduleDetailRecordId,
   createWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
   syncModulePageWorkspaceViewContributions,
   WorkspaceViewOutlet,
@@ -109,11 +110,15 @@ providePageDescriptor(() => props.pageDescriptor);
     >
       <WorkbenchOutlet :descriptor="workspaceDescriptor">
         <ModuleContextProvider v-if="moduleAlias" :module-alias="moduleAlias">
-          <WorkspaceViewOutlet v-if="workspaceView" :key="pageContentKey" :descriptor="workspaceDescriptor" />
+          <WorkspaceViewOutlet
+            v-if="requestsWorkspaceView(workspaceDescriptor)"
+            :key="pageContentKey"
+            :descriptor="workspaceDescriptor"
+          />
           <component :is="component" v-else :key="pageContentKey" />
         </ModuleContextProvider>
         <WorkspaceViewOutlet
-          v-else-if="workspaceView"
+          v-else-if="requestsWorkspaceView(workspaceDescriptor)"
           :key="pageContentKey"
           :descriptor="workspaceDescriptor"
         />

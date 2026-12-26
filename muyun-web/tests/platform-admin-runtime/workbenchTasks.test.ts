@@ -7,6 +7,7 @@ import {
   defineWorkspaceView,
 } from '@/platform-admin-runtime/workspaceViews.ts';
 import { canPromoteWorkspaceView } from '@/platform-admin-runtime/useWorkspaceViewPromotion.ts';
+import { roleMembersWorkspaceView } from '@/views/roleMembersWorkspaceView.ts';
 import { roleDetailWorkspaceView } from '@/views/roleDetailWorkspaceView.ts';
 import { permissionQueryWorkspaceView } from '@/views/permissionQueryWorkspaceView.ts';
 
@@ -146,6 +147,37 @@ it('restores permission inspection as a tenant-bound account tab', () => {
     registry.resolve({
       ...descriptor,
       target: { ...descriptor.target, query: { ...descriptor.target.query, userId: '' } },
+    }),
+    undefined,
+  );
+});
+
+it('requires a single role, scope and member tenant and separates shared-role tabs by tenant', () => {
+  const registry = createWorkspaceViewRegistry([roleMembersWorkspaceView, permissionQueryWorkspaceView]);
+  const input = { roleId: 'staff', selectionKey: 'platform', memberTenantId: 'one' };
+  const page = createWorkspaceViewDescriptor(roleMembersWorkspaceView, input);
+  const other = createWorkspaceViewDescriptor(roleMembersWorkspaceView, { ...input, memberTenantId: 'two' });
+  assert.notDeepEqual(page.params, other.params);
+  assert.deepEqual(registry.resolve(page)?.input, input);
+  for (const invalid of [{ roleId: ['one', 'two'] }, { memberTenantId: '' }, { selectionKey: undefined }]) {
+    assert.equal(
+      registry.resolve({ ...page, target: { ...page.target, query: { ...page.target.query, ...invalid } } }),
+      undefined,
+    );
+  }
+  const verification = {
+    userId: 'user',
+    tenantId: 'one',
+    moduleAlias: 'sales.contract',
+    actionCode: 'export',
+  };
+  const verify = createWorkspaceViewDescriptor(permissionQueryWorkspaceView, verification);
+  assert.deepEqual(registry.resolve(verify)?.input, verification);
+  assert.equal(registry.resolve({ ...verify, target: { ...verify.target, route: '/iam/role' } }), undefined);
+  assert.equal(
+    registry.resolve({
+      ...verify,
+      target: { ...verify.target, query: { ...verify.target.query, tenantId: ['one', 'two'] } },
     }),
     undefined,
   );

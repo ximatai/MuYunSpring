@@ -25,7 +25,10 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.clearAllMocks();
 });
-async function setup(respond?: Parameters<typeof roleHttp>[0]) {
+async function setup(
+  respond?: Parameters<typeof roleHttp>[0],
+  target?: { roleId: string; selectionKey: string; memberTenantId: string },
+) {
   const { http, requests } = roleHttp(respond);
   const language = createLanguageContext({ languageTag: 'zh-CN' });
   let dirty = () => false;
@@ -40,7 +43,7 @@ async function setup(respond?: Parameters<typeof roleHttp>[0]) {
             return () => {};
           },
         });
-        return () => h(RoleManagementView);
+        return () => h(RoleManagementView, target);
       },
     }),
     { attachTo: document.body },
@@ -680,4 +683,70 @@ it('does not mistake a failed role action lookup for an unsaved edit', async () 
   await flushPromises();
   expect(wrapper.get('.role-row[aria-current="true"]').attributes('data-role-id')).toBe('sales');
   expect(confirmAction).not.toHaveBeenCalled();
+});
+
+it('uses the exact scoped role and exposes only its member list in a linked tab', async () => {
+  const target = { roleId: 'consultant', selectionKey: 'west', memberTenantId: 'tenant1' };
+  const { wrapper, requests } = await setup(
+    (req) =>
+      req.path.endsWith('/scope-selection/descriptor')
+        ? {
+            directSelections: [
+              { selectionKey: 'opaque', title: '当前租户' },
+              { selectionKey: 'west', title: '销售部 · WEST' },
+            ],
+          }
+        : undefined,
+    target,
+  );
+  expect(requests.find((r) => r.path.endsWith('/scope-selection/descriptor'))?.query).toEqual({
+    selectionKey: 'west',
+  });
+  expect(requests.find((r) => r.path === '/iam.role/query')).toMatchObject({
+    headers: { 'X-MuYun-Page-Selection': JSON.stringify({ kind: 'roleScope', key: 'west' }) },
+    body: { conditions: [{ fieldName: 'id', operator: 'EQ', values: ['consultant'] }] },
+  });
+  expect(wrapper.text()).toContain('销售部 · WEST');
+  expect(wrapper.get('article h2').text()).toBe('销售顾问');
+  expect(wrapper.find('aside').exists()).toBe(false);
+  expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('复制角色');
+  expect(wrapper.findComponent(RoleMembersPanel).exists()).toBe(true);
+  expect(requests.filter((r) => r.path.endsWith('-members')).map((r) => r.path)).toEqual([
+    '/iam.role/consultant/employment-members',
+  ]);
+});
+it.each([
+  ['missing', 'not-visible', 'opaque', 'tenant1'],
+  ['mismatched-tenant', 'sales', 'opaque', 'tenant2'],
+  ['unknown-scope', 'sales', 'forged', 'tenant1'],
+  ['inactive', 'retired', 'opaque', 'tenant1'],
+])(
+  'never substitutes another role or editing surface for a %s member link',
+  async (_cause, roleId, selectionKey, memberTenantId) => {
+    const { wrapper, requests } = await setup(undefined, { roleId, selectionKey, memberTenantId });
+    expect(wrapper.findComponent(RoleMembersPanel).exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('新建角色');
+    expect(wrapper.text()).not.toContain('基本设置');
+    expect(wrapper.find('.role-row').exists()).toBe(false);
+    expect(requests.some((r) => r.path.endsWith('-members'))).toBe(false);
+  },
+);
+it('pins the member tenant for a shared platform role', async () => {
+  const { requests, wrapper } = await setup(
+    (req) =>
+      req.path === '/iam.role/query'
+        ? {
+            records: [{ ...roles[0], ownerScopeType: 'platform', sharePolicy: 'platform' }],
+            pageNum: 1,
+            pageSize: 1,
+            pages: 1,
+          }
+        : undefined,
+    { roleId: 'sales', selectionKey: 'opaque', memberTenantId: 'tenant2' },
+  );
+  expect(wrapper.getComponent(RoleMembersPanel).props('fixedTenantId')).toBe('tenant2');
+  expect(requests.find((r) => r.path.endsWith('/employment-members'))?.query).toEqual({
+    targetTenantId: 'tenant2',
+  });
 });

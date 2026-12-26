@@ -1,5 +1,6 @@
 import type { WorkspaceViewDefinition, WorkspaceViewInput } from './workspaceViewContract';
 import { codeConfigurationWorkspaceView } from '../views/codeConfigurationWorkspaceView';
+import { roleMembersWorkspaceView } from '../views/roleMembersWorkspaceView';
 import { roleDetailWorkspaceView } from '../views/roleDetailWorkspaceView';
 import { permissionQueryWorkspaceView } from '../views/permissionQueryWorkspaceView';
 
@@ -7,5 +8,6 @@ import { permissionQueryWorkspaceView } from '../views/permissionQueryWorkspaceV
 export const workspaceViewContributions: readonly WorkspaceViewDefinition<WorkspaceViewInput>[] = [
   codeConfigurationWorkspaceView,
   roleDetailWorkspaceView,
+  roleMembersWorkspaceView,
   permissionQueryWorkspaceView,
 ];

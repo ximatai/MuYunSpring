@@ -36,7 +36,8 @@ import static org.mockito.Mockito.when;
 class RoleScopeSelectionFacadeTest {
     private final TenantService tenantService = mock(TenantService.class);
     private final OrganizationService organizationService = mock(OrganizationService.class);
-    private final RoleScopeSelectionFacade facade = new RoleScopeSelectionFacade(tenantService, organizationService);
+    private final RoleScopeSelectionFacade facade = new RoleScopeSelectionFacade(tenantService, organizationService,
+            new RoleScopePageSelectionResolver(tenantService, organizationService));
 
     @AfterEach
     void clearContexts() {
@@ -54,6 +55,28 @@ class RoleScopeSelectionFacadeTest {
         assertThat(descriptor.navigations()).containsExactly(RoleScopeSelectionFacade.Navigation.declared("iam.role.scope.tenants",
                 RoleScopeSelectionFacade.TENANT_LIST_NAVIGATION_KEY,
                 RoleScopeSelectionFacade.ScopeLevel.TENANT, "租户"));
+    }
+
+    @Test
+    void targetedSelectionMustBeResolvedForTheCurrentAdministrator() {
+        var user = CurrentUser.tenantUser("admin", "Admin", "tenant-a");
+        var organization = new Organization();
+        organization.setTenantId("tenant-a");
+        organization.setTitle("Sales");
+        organization.setCode("WEST");
+        when(organizationService.requireEnabled("west", "role owner organization is not active: west"))
+                .thenReturn(organization);
+
+        var descriptor = inAuthorizedQuery(user, () -> facade.descriptor("organization:west"));
+        assertThat(descriptor.directSelections().getFirst()).isEqualTo(
+                new RoleScopeSelectionFacade.DirectSelection("organization:west", "Sales · WEST"));
+        assertThatThrownBy(() -> inAuthorizedQuery(user, () -> facade.descriptor("platform")))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        assertThatThrownBy(() -> inAuthorizedQuery(user, () -> facade.descriptor("tenant:tenant-b")))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        organization.setTenantId("tenant-b");
+        assertThatThrownBy(() -> inAuthorizedQuery(user, () -> facade.descriptor("organization:west")))
+                .isInstanceOf(PlatformAccessDeniedException.class);
     }
 
     @Test

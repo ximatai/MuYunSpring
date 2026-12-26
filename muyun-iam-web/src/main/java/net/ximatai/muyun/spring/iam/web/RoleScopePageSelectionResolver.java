@@ -59,18 +59,19 @@ final class RoleScopePageSelectionResolver implements PageSelectionContextResolv
         ));
     }
 
-    private Scope resolveScope(String selectionKey, CurrentUser currentUser) {
+    Scope resolveScope(String selectionKey, CurrentUser currentUser) {
         if (PLATFORM_KEY.equals(selectionKey)) {
             if (!currentUser.system()) {
                 throw denied("platform role scope requires a system user");
             }
-            return new Scope(RoleOwnerScopeType.PLATFORM, null, PLATFORM_KEY, null);
+            return new Scope(RoleOwnerScopeType.PLATFORM, null, PLATFORM_KEY, null, null);
         }
         if (selectionKey.startsWith(TENANT_PREFIX)) {
             String tenantId = requireId(selectionKey, TENANT_PREFIX, "tenant");
-            tenantService.requireActiveTenant(tenantId);
             requireCurrentTenantOrSystem(currentUser, tenantId);
-            return new Scope(RoleOwnerScopeType.TENANT, tenantId, TENANT_PREFIX + tenantId, tenantId);
+            var tenant = tenantService.requireActiveTenant(tenantId);
+            return new Scope(RoleOwnerScopeType.TENANT, tenantId, TENANT_PREFIX + tenantId, tenantId,
+                    currentUser.system() ? tenant.getTitle() : null);
         }
         if (selectionKey.startsWith(ORGANIZATION_PREFIX)) {
             String organizationId = requireId(selectionKey, ORGANIZATION_PREFIX, "organization");
@@ -80,10 +81,12 @@ final class RoleScopePageSelectionResolver implements PageSelectionContextResolv
             if (tenantId == null || tenantId.isBlank()) {
                 throw new IllegalStateException("role owner organization requires a tenant: " + organizationId);
             }
-            tenantService.requireActiveTenant(tenantId);
             requireCurrentTenantOrSystem(currentUser, tenantId);
+            tenantService.requireActiveTenant(tenantId);
+            String code = organization.getCode();
+            String label = code == null || code.isBlank() ? organization.getTitle() : organization.getTitle() + " · " + code;
             return new Scope(RoleOwnerScopeType.ORGANIZATION, organizationId, ORGANIZATION_PREFIX + organizationId,
-                    tenantId);
+                    tenantId, label);
         }
         throw new IllegalArgumentException("unsupported role scope selection: " + selectionKey);
     }
@@ -134,6 +137,6 @@ final class RoleScopePageSelectionResolver implements PageSelectionContextResolv
         return new PlatformAccessDeniedException(message);
     }
 
-    private record Scope(RoleOwnerScopeType type, String id, String key, String tenantId) {
+    record Scope(RoleOwnerScopeType type, String id, String key, String tenantId, String title) {
     }
 }

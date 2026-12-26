@@ -34,6 +34,7 @@ import {
 } from '@muyun/platform-workbench';
 import {
   createWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
 } from '../platform-admin-runtime/workspaceViews';
 import {
@@ -356,6 +357,14 @@ function restoredWorkspaceViewDescriptor(
 ) {
   if (descriptor.pageType !== 'business-route') return undefined;
   const workspaceView = resolveWorkspaceView(descriptor);
+  if (!workspaceView && requestsWorkspaceView(descriptor)) {
+    return {
+      ...descriptor,
+      menuId: undefined,
+      params: descriptor.target.query,
+      tabPolicy: { identity: 'by-params' as const },
+    };
+  }
   return workspaceView
     ? createWorkspaceViewDescriptor(
         workspaceView.view,

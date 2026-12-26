@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watchEffect } from 'vue';
+import {
+  computed,
+  onActivated,
+  onDeactivated,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watchEffect,
+} from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import type { PersonRoles, RoleAssignmentType, RoleKind } from '@muyun/web-contracts';
 import type { ModulePageDrawerContext } from '@muyun/dynamic-page-runtime';
 import { UiButton, UiEmpty, UiSelect, UiSpin, confirmAction } from '@muyun/vue-ui-antdv';
 import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
 import { useWorkspaceViewUnsavedState } from '@muyun/platform-workbench';
+import RoleSourceLink from '../../views/RoleSourceLink.vue';
 import { usePermissionInspection } from '../../views/permissionQueryWorkspaceView';
 import { createRoleGrantClient } from '../../views/roleGrantClient';
 import { changesForPerson, direct, membershipLabels } from '../../views/roleMembership';
@@ -23,6 +33,7 @@ const value = shallowRef<PersonRoles>();
 const chosen = ref(new Map<string, string[]>());
 const loading = ref(false);
 const saving = ref(false);
+const verifiedChange = shallowRef<{ userId: string; tenantId: string }>();
 const names = computed(() =>
   roleNames(
     [
@@ -44,7 +55,13 @@ const choices = computed(() =>
 );
 const editableIds = computed(() => new Set(choices.value.map((c) => c.value)));
 const changes = computed(() =>
-  changesForPerson(value.value?.assignments ?? [], type, chosen.value, editableIds.value),
+  changesForPerson(
+    value.value?.assignments ?? [],
+    type,
+    chosen.value,
+    editableIds.value,
+    value.value?.userId,
+  ),
 );
 const dirty = computed(() => changes.value.length > 0);
 const assignedElsewhere = computed(() =>
@@ -71,11 +88,18 @@ function reset() {
   chosen.value = selections;
 }
 async function load() {
+  value.value = undefined;
+  chosen.value.clear();
   if (!personId || module.can('manageRoles', personId) !== true) return;
   loading.value = true;
   try {
     const result = await client.personRoles(personId, type);
     if (!active) return;
+    if (
+      verifiedChange.value &&
+      (result.tenantId !== verifiedChange.value.tenantId || result.userId !== verifiedChange.value.userId)
+    )
+      verifiedChange.value = undefined;
     value.value = result;
     reset();
   } catch (cause) {
@@ -120,7 +144,9 @@ async function save() {
   saving.value = true;
   props.context.setCloseBlocked(true);
   try {
-    const receipt = await client.savePersonRoles(personId, type, changes.value);
+    const { userId, tenantId } = value.value;
+    const submitted = changes.value;
+    const receipt = await client.savePersonRoles(personId, type, submitted);
     await handlePlatformActionSuccess(receipt, {
       language,
       source: 'person-roles',
@@ -129,6 +155,10 @@ async function save() {
     });
     chosen.value.clear();
     value.value = undefined;
+    verifiedChange.value =
+      userId && (typeof receipt === 'number' ? receipt : receipt.data) === submitted.length
+        ? { userId, tenantId }
+        : undefined;
     props.context.refreshDetailExtensions();
     await load();
   } catch (cause) {
@@ -171,6 +201,14 @@ watchEffect(() => {
   });
 });
 onMounted(() => void load());
+let returning = false;
+onDeactivated(() => {
+  returning = true;
+});
+onActivated(() => {
+  if (returning && !dirty.value && !busy.value) void load();
+  returning = false;
+});
 onBeforeUnmount(() => {
   active = false;
   props.context.setBeforeClose(undefined);
@@ -199,12 +237,14 @@ onBeforeUnmount(() => {
         {{
           dirty
             ? t('platform.role.saved-lookup', '查询已生效权限')
-            : t('platform.role.inspection', '权限查询')
+            : verifiedChange
+              ? t('platform.role.verify', '验证权限')
+              : t('platform.role.inspection', '权限查询')
         }}
       </UiButton>
     </header>
     <UiEmpty v-if="!value.subjects.length" :description="t('platform.role.no-position', '暂无有效任职')" />
-    <label v-for="s in value.subjects" :key="s.id">
+    <div v-for="s in value.subjects" :key="s.id" class="subject">
       <strong>{{ type === 'account' ? person(s) : job(s) }}</strong>
       <small v-if="!s.active">{{ t('platform.role.inactive-member', '该账号或任职已不可用') }}</small>
       <UiSelect
@@ -213,11 +253,23 @@ onBeforeUnmount(() => {
         show-search
         :options="choices"
         :value="chosen.get(s.id)"
+        :aria-label="type === 'account' ? person(s) : job(s)"
         :disabled="busy || !s.active"
         :placeholder="t('platform.role.choose-roles', '选择角色')"
         @update:value="update(s.id, $event)"
-      />
-    </label>
+      >
+        <template #selectedLabel="{ value: id, label, disabled }">
+          <span v-if="disabled">{{ label }}</span>
+          <RoleSourceLink
+            v-else
+            :tenant-id="value.tenantId"
+            :role-id="String(id)"
+            :origin="value.roleOrigins?.[String(id)]"
+            :title="String(label)"
+          />
+        </template>
+      </UiSelect>
+    </div>
     <section v-if="assignedElsewhere.length">
       <h3>{{ t('platform.role.other-sources', '其他来源（只读）') }}</h3>
       <div
@@ -225,8 +277,13 @@ onBeforeUnmount(() => {
         :key="[row.roleId, row.subject.id, row.grantId, row.groupId].join(':')"
         class="origin"
       >
-        <strong>{{ displayName(row.roleId, row.roleTitle, row.roleKind) }}</strong
-        ><span>{{ source(row, names) }}</span>
+        <RoleSourceLink
+          :tenant-id="value.tenantId"
+          :role-id="row.roleId"
+          :origin="value.roleOrigins?.[row.roleId]"
+          :title="displayName(row.roleId, row.roleTitle, row.roleKind)"
+        />
+        <span>{{ source(row, names) }}</span>
         <small>{{ row.type === 'account' ? person(row.subject) : job(row.subject) }}</small>
       </div>
     </section>
@@ -256,14 +313,14 @@ small,
   color: var(--muyun-text-muted);
   line-height: 1.6;
 }
-label {
+.subject {
   display: grid;
   gap: 8px;
   padding: 12px;
   border-radius: 6px;
   margin: 12px 0;
 }
-label :deep(.role-select) {
+.subject :deep(.role-select) {
   min-width: 0;
 }
 section {

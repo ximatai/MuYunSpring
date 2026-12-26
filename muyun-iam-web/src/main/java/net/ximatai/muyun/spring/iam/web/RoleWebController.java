@@ -171,8 +171,9 @@ public class RoleWebController extends WebSupport<RoleService> implements
 
     @GetMapping("/scope-selection/descriptor")
     @ActionEndpoint(PlatformAction.QUERY)
-    public RoleScopeSelectionFacade.RoleScopeSelectionDescriptor roleScopeSelectionDescriptor() {
-        return requireRoleScopeSelectionFacade().descriptor();
+    public RoleScopeSelectionFacade.RoleScopeSelectionDescriptor roleScopeSelectionDescriptor(
+            @RequestParam(required = false) String selectionKey) {
+        return requireRoleScopeSelectionFacade().descriptor(selectionKey);
     }
 
     @PostMapping("/scope-selection/candidates")

@@ -230,6 +230,12 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         byCode.forEach((code, id) -> {
             assertThat(find(person.path("choices"), "id", id).path("title").asText()).isEqualTo("Reviewer");
             var origin = person.path("roleOrigins").path(id);
+            String selectionKey = origin.path("selectionKey").asText();
+            assertThat(selectionKey).isEqualTo("organization:" + code + "_" + tenant);
+            var selection = get("/iam.role/scope-selection/descriptor?selectionKey=" + selectionKey)
+                    .path("directSelections").get(0);
+            assertThat(selection.path("selectionKey").asText()).isEqualTo(selectionKey);
+            assertThat(selection.path("title").asText()).isEqualTo("Sales · " + code);
             assertThat(origin.path("organizationTitle").asText()).isEqualTo("Sales");
             assertThat(origin.path("organizationCode").asText()).isEqualTo(code);
             assertThat(origin.path("ownerScopeType").asText()).isEqualTo("organization");
@@ -292,6 +298,9 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         var candidate = people.path("records").get(0).path("positions").get(0);
         assertThat(candidate.toString()).contains("Sales", "West");
         String reverse = "/iam.employee/" + employee + "/roles";
+        reject(roster, Map.of("version", role.path("version").asInt(), "changes", List.of(
+                add(id, second), Map.of("roleId", id, "subjectId", first, "expectedUserId", "previous-account"))), admin);
+        assertThat(get(roster)).isEmpty();
         post(reverse, Map.of("changes", List.of(add(id, first), add(groupId, second))), admin);
         try (var ignored = TenantContext.use(tenant)) {
             roleService.ensureDirectoryEmploymentRole(id, first, "external");

@@ -10,17 +10,21 @@ import {
 
 // A direct detail may reuse an unambiguous list title, never the menu's scope or tab identity.
 export function recordListMenu(nodes: MenuTreeNode[], moduleAlias: string): MenuRecord | undefined {
+  return uniqueMenu(nodes, (menu) => {
+    const target = getMenuNavigationTarget(menu);
+    return (
+      target?.menuType === 'module' &&
+      target.moduleAlias === moduleAlias &&
+      (target.pageMode ?? 'LIST') === 'LIST'
+    );
+  });
+}
+function uniqueMenu(nodes: MenuTreeNode[], matchesMenu: (menu: MenuRecord) => boolean) {
   const matches: MenuRecord[] = [];
   function visit(items: MenuTreeNode[]) {
     for (const { record, children } of items) {
       if (record.enabled === false) continue;
-      const target = getMenuNavigationTarget(record);
-      if (
-        target?.menuType === 'module' &&
-        target.moduleAlias === moduleAlias &&
-        (target.pageMode ?? 'LIST') === 'LIST'
-      )
-        matches.push(record);
+      if (matchesMenu(record)) matches.push(record);
       visit(children);
     }
   }
@@ -94,7 +98,35 @@ export function createWorkbenchRecordNavigation(
       .replace(/^\/+|\/+$/g, '');
     return path ? '/' + path : '';
   }
+  function standardList(moduleAlias: string) {
+    const menu = recordListMenu(menus(), moduleAlias);
+    if (
+      !menu ||
+      menu.entryParamsJson ||
+      menu.defaultQueryTemplateId ||
+      options().businessModuleRoutes?.[moduleAlias]
+    )
+      return;
+    return menu;
+  }
   return {
+    workspaceMenu(moduleAlias: string, route: string) {
+      return uniqueMenu(menus(), (record) => {
+        const target = getMenuNavigationTarget(record);
+        return (
+          target?.menuType === 'route' &&
+          target.openMode === 'tab' &&
+          target.moduleAlias === moduleAlias &&
+          target.route === route &&
+          !target.routeOverride &&
+          !target.entryParamsJson
+        );
+      });
+    },
+    detail(moduleAlias: string, recordId: string) {
+      if (!standardList(moduleAlias)) return;
+      return moduleRecordDescriptor(moduleAlias, recordId, options());
+    },
     link(moduleAlias: string, recordId: string) {
       const routes = options();
       const page = moduleRecordDescriptor(moduleAlias, recordId, routes);
@@ -106,16 +138,6 @@ export function createWorkbenchRecordNavigation(
       return parseModuleRecordLink(text, options(), base());
     },
     // A scoped menu cannot be used as permission to browse an unscoped business list.
-    standardList(moduleAlias: string) {
-      const menu = recordListMenu(menus(), moduleAlias);
-      if (
-        !menu ||
-        menu.entryParamsJson ||
-        menu.defaultQueryTemplateId ||
-        options().businessModuleRoutes?.[moduleAlias]
-      )
-        return;
-      return menu;
-    },
+    standardList,
   };
 }

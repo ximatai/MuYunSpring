@@ -51,13 +51,36 @@ public final class RoleScopeSelectionFacade {
     private final TenantService tenantService;
     private final OrganizationService organizationService;
 
-    public RoleScopeSelectionFacade(TenantService tenantService, OrganizationService organizationService) {
+    private final RoleScopePageSelectionResolver selections;
+
+    public RoleScopeSelectionFacade(TenantService tenantService, OrganizationService organizationService,
+                                    RoleScopePageSelectionResolver selections) {
+        this.selections = Objects.requireNonNull(selections, "selections must not be null");
         this.tenantService = Objects.requireNonNull(tenantService, "tenantService must not be null");
         this.organizationService = Objects.requireNonNull(organizationService, "organizationService must not be null");
     }
 
     public RoleScopeSelectionDescriptor descriptor() {
+        return descriptor(null);
+    }
+
+    /** Reopen a role from a person or an explanation using the same boundary as the scoped list. */
+    public RoleScopeSelectionDescriptor descriptor(String selectionKey) {
         CurrentUser user = requireAuthorizedRoleQuery();
+        var defaults = defaultDescriptor(user);
+        if (selectionKey == null || defaults.directSelections().getFirst().selectionKey().equals(selectionKey)) {
+            return defaults;
+        }
+        if (selectionKey.length() > MAXIMUM_NAVIGATION_KEY_LENGTH) {
+            throw new IllegalArgumentException("role scope key is too long");
+        }
+        var scope = selections.resolveScope(selectionKey, user);
+        return new RoleScopeSelectionDescriptor(
+                List.of(new DirectSelection(scope.key(), scope.title()), defaults.directSelections().getFirst()),
+                defaults.navigations());
+    }
+
+    private RoleScopeSelectionDescriptor defaultDescriptor(CurrentUser user) {
         if (user.system()) {
             return new RoleScopeSelectionDescriptor(
                     List.of(DirectSelection.declared("iam.role.scope.platform", PLATFORM_SELECTION_KEY, "平台角色")),

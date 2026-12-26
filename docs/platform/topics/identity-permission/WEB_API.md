@@ -345,7 +345,7 @@
 | `POST` | `/iam.role/permissions/explain` | 诊断当前租户内指定账号的动作资格和可选记录范围。 |
 | `GET`  | `/iam.role/dataScopePolicyCatalog/{roleId}`             | 返回当前角色可配置的数据范围策略。`options[].allowedAsDefault` 标记能否用作角色默认值。仅平台管理员在平台范围维护平台角色时，`crossTenantAllowed` 才为真。传入 `moduleAlias` 时同时返回可用的引用依赖候选。 |
 | `GET`  | `/iam.role/menuMatrix/{roleId}/{schemeId}`              | 按菜单方案返回菜单树和角色对模块菜单的授权状态。                                          |
-| `GET`  | `/iam.role/scope-selection/descriptor`                 | 返回当前身份可用于角色归属范围的直接选择与导航层级。                                      |
+| `GET`  | `/iam.role/scope-selection/descriptor`                 | 返回当前身份可用于角色归属范围的直接选择与导航层级。可用 `selectionKey` 恢复指定范围，服务端重新核验归属。                                      |
 | `POST` | `/iam.role/scope-selection/candidates`                 | 在描述允许的导航键和层级下分页查询租户或机构候选；服务端重新校验角色查询授权与范围。       |
 
 ### 角色管理工作区
@@ -363,11 +363,11 @@
 | `GET`、`POST` | `/iam.user/{id}/roles` | 读取账号的角色来源与候选，批量调整该账号的直接分配。 |
 | `GET`、`POST` | `/iam.employee/{id}/roles` | 读取职员的账号及任职角色来源，批量调整该职员各任职的直接分配，可选角色组。 |
 
-成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职，移除时再传原 `removeGrantId`。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
+成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职，移除时再传原 `removeGrantId`。按任职提交时可附 `expectedUserId`，若职员已换绑或原账号已不可用，整批拒绝。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
 
 人员侧要求管理员身份、人员记录的 `manageRoles` 权限及写入目标角色的对应分配权限。角色组继承、其他身份和非手工来源只读。人员侧返回的 `tenantId` 用于在正确租户内打开权限查询。
 
-人员侧的 `roleOrigins` 只包含可选角色和已有分配涉及的角色，以角色 ID 为键。每项给出归属类别 `ownerScopeType` 和分配方式 `assignmentType`。机构角色另附可解析的机构名称 `organizationTitle` 和机构编码 `organizationCode`，用来区分同名角色。角色归属与接受授权的任职是两件事，写入仍按角色 ID 和账号或任职 ID 核对。
+人员侧的 `roleOrigins` 只包含可选角色和已有分配涉及的角色，以角色 ID 为键。每项给出归属类别 `ownerScopeType`、分配方式 `assignmentType` 及不透明的范围键 `selectionKey`。范围键仅供导航，不能替代角色权限和租户校验。机构角色另附可解析的机构名称 `organizationTitle` 和机构编码 `organizationCode`，用来区分同名角色。角色归属与接受授权的任职是两件事，写入仍按角色 ID 和账号或任职 ID 核对。
 
 角色基础字段
 

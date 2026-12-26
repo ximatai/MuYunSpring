@@ -21,7 +21,10 @@ afterEach(() => {
 });
 async function setup(
   system = false,
-  initial: { userId?: string; tenantId?: string } = { userId: 'user1', tenantId: 'tenant1' },
+  initial: { userId?: string; tenantId?: string; moduleAlias?: string; actionCode?: string } = {
+    userId: 'user1',
+    tenantId: 'tenant1',
+  },
   handle?: Parameters<typeof roleHttp>[0],
   records?: WorkbenchNavigation['records'],
 ) {
@@ -646,3 +649,35 @@ it.each([true, false])(
     }
   },
 );
+
+it('verifies a revoked action from the authorized catalogue even when all grants are gone', async () => {
+  const { wrapper, requests } = await setup(
+    false,
+    { userId: 'user2', tenantId: 'tenant1', moduleAlias: 'sales.m0', actionCode: 'export' },
+    (req) => {
+      if (req.path.endsWith('/permissions/explain'))
+        return {
+          ...explanation(req.body as Parameters<typeof explanation>[0]),
+          actionRoleIds: [],
+          actionAllowed: false,
+          decision: 'ACTION_DENIED',
+        };
+    },
+  );
+  expect(wrapper.text()).toContain('未获得「导出」权限');
+  expect(requests.map((r) => r.path).filter((path) => path !== '/iam.permission_query/accounts')).toEqual([
+    '/iam.permission_query/overview/user2',
+    '/iam.role/permissions/explain',
+  ]);
+  expect(requests.at(-1)?.body).toEqual({ userId: 'user2', moduleAlias: 'sales.m0', actionCode: 'export' });
+});
+it('never uses an unlisted action from a URL to request a diagnosis', async () => {
+  const { requests } = await setup(false, {
+    userId: 'user1',
+    moduleAlias: 'sales.m0',
+    actionCode: 'notListed',
+  });
+  expect(requests.map((r) => r.path).filter((path) => path !== '/iam.permission_query/accounts')).toEqual([
+    '/iam.permission_query/overview/user1',
+  ]);
+});

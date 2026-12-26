@@ -2,12 +2,14 @@
 import { computed } from 'vue';
 import type { RolePermissionExplanation, RolePermissionOverview } from '@muyun/web-contracts';
 import { useLanguageContext } from '@muyun/web-core';
+import RoleSourceLink from './RoleSourceLink.vue';
 import { membershipLabels } from './roleMembership';
 import { rolePresentation } from './rolePresentation';
 const props = defineProps<{
   result: RolePermissionExplanation;
   overview: RolePermissionOverview;
   hasRecord?: boolean;
+  tenantId?: string;
 }>();
 const language = useLanguageContext();
 const t = language.t;
@@ -109,7 +111,15 @@ function actionName(code: string) {
           <template v-if="result.decision !== 'ROLE_GRANTED'">
             {{ t('platform.role.grant-from', '授权角色') }} ·
           </template>
-          {{ result.actionRoleIds.map(roleTitle).join(' / ') }}
+          <template v-for="(id, i) in result.actionRoleIds" :key="id">
+            <template v-if="i"> / </template>
+            <RoleSourceLink
+              :role-id="id"
+              :origin="overview.roleOrigins?.[id]"
+              :tenant-id="tenantId"
+              :title="roleTitle(id)"
+            />
+          </template>
         </template>
       </div>
       <span v-if="result.decision === 'ACTION_DENIED' && result.actionCode === 'export'">{{
@@ -132,16 +142,26 @@ function actionName(code: string) {
       </p>
       <div v-for="(s, i) in result.scopes" :key="i" class="evidence">
         <div>
-          <strong
-            >{{ actionName(s.actionCode) }} ·
-            {{ s.roleId ? roleTitle(s.roleId) : t('platform.role.action-default', '动作默认规则') }}</strong
-          >
+          <strong>{{ actionName(s.actionCode) }} · </strong>
+          <RoleSourceLink
+            v-if="s.roleId"
+            :role-id="s.roleId"
+            :origin="overview.roleOrigins?.[s.roleId]"
+            :tenant-id="tenantId"
+            :title="roleTitle(s.roleId)"
+          />
+          <strong v-else>{{ t('platform.role.action-default', '动作默认规则') }}</strong>
           <span v-if="s.groupRoleId">
             ·
-            {{
-              t('platform.role.via-group', '来自角色组「{name}」', { name: roleTitle(s.groupRoleId) })
-            }}</span
-          >
+            <RoleSourceLink
+              :role-id="s.groupRoleId"
+              :origin="overview.roleOrigins?.[s.groupRoleId]"
+              :tenant-id="tenantId"
+              :title="
+                t('platform.role.via-group', '来自角色组「{name}」', { name: roleTitle(s.groupRoleId) })
+              "
+            />
+          </span>
           <div v-if="s.sourceId && overview.positions[s.sourceId]">
             {{ job(overview.positions[s.sourceId]!) }}
           </div>

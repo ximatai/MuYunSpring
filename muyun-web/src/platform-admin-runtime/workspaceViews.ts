@@ -51,6 +51,7 @@ export {
   createWorkspaceViewDescriptor,
   createWorkspaceViewRegistry,
   dismissWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
   type ResolvedWorkspaceView,
   type WorkspaceViewRegistry,

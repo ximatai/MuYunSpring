@@ -14,6 +14,7 @@ import type { ModulePageNavigatorExtensionContext } from '@muyun/dynamic-page-ru
 import { createRoleScopeSelectionClient } from '../platform-admin-runtime/role/roleScopeSelectionClient';
 import { createRoleGrantClient } from './roleGrantClient';
 import { createPermissionDraft, summarizePermissions, type PermissionDraft } from './rolePermissionDraft';
+import type { RoleMembersTarget } from './roleMembersWorkspaceView';
 import { rolePresentation } from './rolePresentation';
 
 export type RoleTab = 'permissions' | 'scopes' | 'group' | 'members' | 'overview' | 'settings';
@@ -24,7 +25,7 @@ interface ScopeSelection {
 }
 export type RoleFormMode = 'standard' | 'group' | 'copy';
 
-export function useRoleManagement() {
+export function useRoleManagement(target?: RoleMembersTarget) {
   const language = useLanguageContext();
   const t = language.t;
   const { assignment, changesLabel } = rolePresentation(language);
@@ -71,7 +72,7 @@ export function useRoleManagement() {
   const membersRevision = ref(0);
   const pendingTarget = shallowRef<{ id: string; tab?: RoleTab }>();
   const missingRole = computed(() => (!loading.value && !error.value ? pendingTarget.value?.id : undefined));
-  const compactList = ref(true);
+  const compactList = ref(!target);
   let revision = 0;
   const permissionsTab = computed(() => tab.value === 'permissions' || tab.value === 'scopes');
   const settingsDirty = computed(
@@ -207,7 +208,8 @@ export function useRoleManagement() {
       context.invalidateRecordActions?.([role.id]);
       await context.recordActions(role.id);
       if (request !== revision) return;
-      if (canPermissions.value) {
+      if (target) tab.value = 'members';
+      if (canPermissions.value && (!target || canMembers.value)) {
         const result = await client.workspace(role.id);
         if (request !== revision) return;
         if (result.roleId !== role.id || result.version !== role.version) {
@@ -217,9 +219,10 @@ export function useRoleManagement() {
           moduleFilters.application = '';
         }
         definition.value = result;
-        reset();
+        if (!target) reset();
       }
-      tab.value = wanted && tabs.value.some((i) => i.key === wanted) ? wanted : tabs.value[0]!.key;
+      if (!target)
+        tab.value = wanted && tabs.value.some((i) => i.key === wanted) ? wanted : tabs.value[0]!.key;
     } catch (cause) {
       if (request !== revision) return;
       roleError.value = true;
@@ -238,9 +241,11 @@ export function useRoleManagement() {
     try {
       await context.runtime.ready;
       if (!selection.value) {
-        const descriptor = await scopes.descriptor();
+        const descriptor = await scopes.descriptor(target?.selectionKey);
         if (request !== revision) return;
-        const first = descriptor.directSelections[0];
+        const first = target
+          ? descriptor.directSelections.find((item) => item.selectionKey === target.selectionKey)
+          : descriptor.directSelections[0];
         if (!first) throw new Error(t('platform.role.no-scope', '当前没有可管理的范围。'));
         selection.value = {
           key: first.selectionKey,
@@ -251,11 +256,15 @@ export function useRoleManagement() {
       const result = new Map<string, IdentifiedRole>();
       const api = crud();
       for (let pageNum = 1; ; pageNum++) {
-        const page = await api.query({ page: { pageNum, pageSize: 100 } });
+        const page = await api.query({
+          ...(target ? { conditions: [{ fieldName: 'id', operator: 'EQ', values: [target.roleId] }] } : {}),
+          page: { pageNum, pageSize: target ? 1 : 100 },
+        });
         if (request !== revision) return;
         const count = result.size;
         for (const record of page.records) if (record.id) result.set(record.id, { ...record, id: record.id });
         if (
+          target ||
           !page.records.length ||
           count === result.size ||
           (page.pages > 0 && pageNum >= page.pages) ||
@@ -264,7 +273,14 @@ export function useRoleManagement() {
           break;
       }
       roles.value = Array.from(result.values());
-      if (id !== undefined && !result.has(id)) {
+      const requested = target && result.get(target.roleId);
+      if (
+        id !== undefined &&
+        (!result.has(id) ||
+          (target &&
+            requested?.ownerScopeType !== 'platform' &&
+            requested?.tenantId !== target.memberTenantId))
+      ) {
         // Never substitute another editable role after a save or targeted refresh.
         compactList.value = true;
         return;
@@ -455,7 +471,7 @@ export function useRoleManagement() {
       id: action === 'delete' ? undefined : role.id,
     }));
   }
-  onMounted(() => void load());
+  onMounted(() => void load(target?.roleId, target ? 'members' : undefined));
   onBeforeUnmount(() => {
     revision++;
   });

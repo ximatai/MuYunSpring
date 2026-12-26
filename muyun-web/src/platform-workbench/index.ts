@@ -18,6 +18,7 @@ export {
   createWorkspaceViewDescriptor,
   createWorkspaceViewRegistry,
   dismissWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
 } from './workspaceViews';
 export { provideWorkspaceViewHost, useWorkspaceViewHost } from './workspaceViewHost';

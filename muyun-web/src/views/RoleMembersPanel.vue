@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onDeactivated, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { handlePlatformActionSuccess, presentPlatformError } from '@muyun/platform-components';
 import { confirmAction, UiButton, UiInput, UiEmpty, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
-import type { Role, RoleAssignment, RoleMemberSubject, RoleAssignmentChange } from '@muyun/web-contracts';
+import type {
+  Role,
+  RolePermissionWorkspace,
+  RoleAssignment,
+  RoleMemberSubject,
+  RoleAssignmentChange,
+} from '@muyun/web-contracts';
 import type { createRoleGrantClient } from './roleGrantClient';
-import { direct, membershipLabels, removal } from './roleMembership';
+import { rolePresentation } from './rolePresentation';
+import { useMembershipNavigation } from './roleMembersWorkspaceView';
+import { direct, membershipLabels, removal, verificationAction } from './roleMembership';
 import { usePermissionInspection } from './permissionQueryWorkspaceView';
 import RoleTenantPicker from './RoleTenantPicker.vue';
 import RoleMemberPicker from './RoleMemberPicker.vue';
@@ -15,16 +23,23 @@ const props = defineProps<{
   client: ReturnType<typeof createRoleGrantClient>;
   readonly: boolean;
   canInspect?: boolean;
+  definition?: RolePermissionWorkspace;
+  fixedTenantId?: string;
 }>();
 const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean] }>();
 const language = useLanguageContext();
 const t = language.t;
 const { job, person, source, assignmentCounts, assignmentImpact } = membershipLabels(language);
 const { inspect, canNavigate } = usePermissionInspection();
+const { personPage } = useMembershipNavigation();
+const { actionTitle } = rolePresentation(language);
+const affected = shallowRef<{ value: string; label: string }[]>([]);
+const verifyUser = ref('');
+const verifyAction = computed(() => verificationAction(props.definition));
 const type = computed(() => props.role.assignmentType ?? 'employment');
 const platform = computed(() => props.role.ownerScopeType === 'platform');
 const shared = computed(() => !platform.value || props.role.sharePolicy === 'platform');
-const tenantId = ref<string>();
+const tenantId = ref(platform.value ? props.fixedTenantId : undefined);
 const ready = computed(() => shared.value && (!platform.value || !!tenantId.value));
 const items = shallowRef<RoleAssignment[]>([]);
 const pending = ref<RoleMemberSubject[]>([]);
@@ -103,7 +118,15 @@ const visible = computed(() => {
     );
     if (!matches.length) return [];
     const removing = matches.some((r) => removed.value.has(r.grantId));
-    return [{ subject, matches, removing, hiddenSources: matches.length !== rows.length }];
+    return [
+      {
+        subject,
+        matches,
+        removing,
+        hiddenSources: matches.length !== rows.length,
+        detail: personPage(subject, type.value, tenantId.value || props.role.tenantId),
+      },
+    ];
   });
 });
 const count = computed(() => {
@@ -152,10 +175,26 @@ async function save() {
   if (!dirty.value || props.readonly || busy.value || props.role.version == null || !ready.value) return;
   const request = revision;
   const version = props.role.version;
+  const accounts = new Map<string, string>();
+  const subjects = [
+    ...pending.value,
+    ...items.value.filter((r) => removed.value.has(r.grantId)).map((r) => r.subject),
+  ];
+  const expectedUsers = new Map<string, string>();
+  for (const subject of subjects) {
+    if (subject.userId) {
+      accounts.set(subject.userId, person(subject));
+      if (type.value === 'employment') expectedUsers.set(subject.id, subject.userId);
+    }
+  }
   const changes: RoleAssignmentChange[] = [
     ...pending.value.map((s) => ({ roleId: props.role.id, subjectId: s.id })),
     ...items.value.filter((r) => removed.value.has(r.grantId)).map(removal),
   ];
+  for (const change of changes) {
+    const userId = expectedUsers.get(change.subjectId);
+    if (userId) change.expectedUserId = userId;
+  }
   if (
     !(await confirmAction(
       {
@@ -199,6 +238,11 @@ async function save() {
       phase: 'action',
       fallbackMessage: t('platform.role.members-saved', '角色成员已保存'),
     });
+    if (request !== revision) return;
+    const changed = typeof receipt === 'number' ? receipt : receipt.data;
+    affected.value =
+      changed === changes.length ? [...accounts].map(([value, label]) => ({ value, label })) : [];
+    verifyUser.value = affected.value[0]?.value ?? '';
     await load();
   } catch (cause) {
     presentPlatformError(cause, { language, source: 'role-members', phase: 'action' });
@@ -208,7 +252,23 @@ async function save() {
 }
 watch(dirty, (value) => emit('dirty', value), { flush: 'sync' });
 watch(busy, (value) => emit('busy', value), { flush: 'sync' });
-watch(tenantId, () => void load(), { immediate: true });
+watch(
+  [tenantId, () => props.role.id, () => props.role.tenantId, type],
+  () => {
+    affected.value = [];
+    verifyUser.value = '';
+    void load();
+  },
+  { immediate: true },
+);
+let returning = false;
+onDeactivated(() => {
+  returning = true;
+});
+onActivated(() => {
+  if (returning && !dirty.value && !busy.value) void load();
+  returning = false;
+});
 onBeforeUnmount(() => {
   revision++;
   emit('busy', false);
@@ -229,7 +289,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="platform" class="target">
       <span>{{ t('platform.role.tenant', '目标租户') }}</span>
-      <RoleTenantPicker v-model:value="tenantId" :disabled="busy || dirty" />
+      <RoleTenantPicker v-model:value="tenantId" :disabled="busy || dirty || !!fixedTenantId" />
       <small v-if="dirty">{{ t('platform.role.save-first', '请先保存或撤销修改，再切换租户。') }}</small>
     </div>
     <template v-if="ready">
@@ -258,6 +318,31 @@ onBeforeUnmount(() => {
           {{ t('platform.role.add-member', '添加成员') }}
         </UiButton>
       </div>
+      <div v-if="canInspect && canNavigate && affected.length && !dirty" class="verification" role="status">
+        <UiSelect
+          v-if="affected.length > 1"
+          v-model:value="verifyUser"
+          :options="affected"
+          :allow-clear="false"
+          :aria-label="t('platform.role.changed-account', '本次变更的账号')"
+        />
+        <span v-else>{{ affected[0]?.label }}</span>
+        <UiButton
+          type="link"
+          size="small"
+          icon-name="search"
+          :disabled="busy || !verifyUser"
+          @click="inspect(verifyUser, tenantId || role.tenantId, verifyAction)"
+        >
+          {{
+            verifyAction
+              ? t('platform.role.verify-action', '验证「{action}」权限', {
+                  action: actionTitle(verifyAction),
+                })
+              : t('platform.role.verify', '验证权限')
+          }}
+        </UiButton>
+      </div>
       <div class="list">
         <UiSpin v-if="loading" :tip="t('platform.role.loading-members', '正在读取成员')" />
         <UiButton v-else-if="failed" @click="load">{{ t('platform.role.retry', '重新加载') }}</UiButton>
@@ -266,7 +351,7 @@ onBeforeUnmount(() => {
           :description="t('platform.role.no-members', '没有符合条件的成员')"
         />
         <div
-          v-for="{ subject, matches, removing, hiddenSources } in visible"
+          v-for="{ subject, matches, removing, hiddenSources, detail } in visible"
           :key="subject.id"
           class="row"
           :class="{ removed: removing && !retained.has(subject.id) }"
@@ -306,19 +391,24 @@ onBeforeUnmount(() => {
               retained.get(subject.id)
             }}</small>
           </div>
-          <UiButton
-            v-if="canInspect && canNavigate && subject.userId"
-            type="link"
-            size="small"
-            :disabled="busy"
-            @click="inspect(subject.userId, tenantId || role.tenantId)"
-          >
-            {{
-              dirty
-                ? t('platform.role.saved-lookup', '查询已生效权限')
-                : t('platform.role.inspection', '权限查询')
-            }}
-          </UiButton>
+          <div class="member-links">
+            <UiButton v-if="detail" type="link" size="small" :disabled="busy" @click="detail.open">
+              {{ detail.title }}
+            </UiButton>
+            <UiButton
+              v-if="canInspect && canNavigate && subject.userId"
+              type="link"
+              size="small"
+              :disabled="busy"
+              @click="inspect(subject.userId, tenantId || role.tenantId)"
+            >
+              {{
+                dirty
+                  ? t('platform.role.saved-lookup', '查询已生效权限')
+                  : t('platform.role.inspection', '权限查询')
+              }}
+            </UiButton>
+          </div>
         </div>
       </div>
       <footer v-if="!failed && !loading">
@@ -352,6 +442,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   container: members / inline-size;
 }
+.verification,
+.member-links,
 .tools,
 .target,
 .sources,
@@ -366,6 +458,19 @@ footer {
 .target,
 footer {
   padding: 12px 0;
+}
+.verification {
+  padding: 6px 10px;
+  background: var(--muyun-hover-subtle);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.verification :deep(.ant-select) {
+  min-width: 160px;
+  max-width: 100%;
+}
+.member-links {
+  gap: 2px;
 }
 .tools > :first-child {
   flex: 1 1 160px;

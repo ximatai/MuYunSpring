@@ -2066,6 +2066,7 @@ export interface EffectiveRoleGrant {
 }
 
 export interface RoleOrigin {
+  selectionKey?: string;
   ownerScopeType: RoleOwnerScopeType;
   assignmentType: RoleAssignmentType;
   organizationTitle?: string;
@@ -2151,6 +2152,7 @@ export interface RoleAssignmentChange {
   roleId: string;
   subjectId: string;
   removeGrantId?: string;
+  expectedUserId?: string;
 }
 export interface PersonRoles {
   roleOrigins?: Record<string, RoleOrigin>;

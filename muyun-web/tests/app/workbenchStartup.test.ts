@@ -1587,3 +1587,15 @@ it('borrows only a unique visible list title for a direct record without inherit
     '用户管理',
   );
 });
+
+it('isolates incomplete registered member links from the normal role editor tab', () => {
+  const state = { session: { currentUser }, menus: [], tabs: [] };
+  const normal = restoreWorkbenchStartupStateFromUrl(state, '/iam/role');
+  const invalid = restoreWorkbenchStartupStateFromUrl(
+    normal,
+    '/iam/role?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
+  );
+  assert.equal(invalid.tabs?.length, 2);
+  assert.notEqual(invalid.activeTabKey, normal.activeTabKey);
+  assert.equal(businessRouteTargetOf(invalid.tabs?.[1]).query?.workspaceView, 'iam.role.members');
+});

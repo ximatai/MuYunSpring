@@ -18,6 +18,14 @@ import RolePermissionOverviewPanel from './RolePermissionOverviewPanel.vue';
 import RoleMembersPanel from './RoleMembersPanel.vue';
 import { useRoleManagement } from './useRoleManagement';
 
+import type { RoleMembersTarget } from './roleMembersWorkspaceView';
+import { useWorkspaceViewHost } from '../platform-admin-runtime/workspaceViewHost';
+const props = defineProps<Partial<RoleMembersTarget>>();
+const target =
+  props.roleId && props.selectionKey && props.memberTenantId
+    ? { roleId: props.roleId, selectionKey: props.selectionKey, memberTenantId: props.memberTenantId }
+    : undefined;
+const host = useWorkspaceViewHost();
 const {
   t,
   client,
@@ -60,6 +68,7 @@ const {
   canCreate,
   canCopy,
   canInspect,
+  canMembers,
   isEnabled,
   compactList,
   applyScope,
@@ -73,7 +82,7 @@ const {
   lifecycle,
   reset,
   assignment,
-} = useRoleManagement();
+} = useRoleManagement(target);
 const filteredOut = computed(
   () => !!current.value && !sections.value.some((s) => s.items.some((role) => role.id === current.value?.id)),
 );
@@ -86,6 +95,7 @@ const collapsed = ref(new Set<string>());
 const roleList = ref<HTMLElement>();
 watch(current, (role) => {
   if (!role) return;
+  if (target && role.title) host?.setTitle(role.title);
   const section = sections.value.find((s) => s.items.some((item) => item.id === role.id));
   if (section) collapsed.value.delete(section.key);
 });
@@ -108,6 +118,7 @@ const countIncluded = computed(() => settings.value.memberRoleIds?.split(',').fi
 const subtitle = computed(() => {
   if (!current.value) return;
   return [
+    target ? t('platform.role.members', '角色成员') : undefined,
     group.value ? t('platform.role.group', '角色组') : assignment(current.value),
     selection.value?.label,
     group.value
@@ -127,8 +138,14 @@ function collapse(key: string) {
 
 <template>
   <div class="role-page">
-    <ManagementWorkspace v-slot="{ compact }" class="role-layout" compact-navigation :editing="busy">
-      <ManagementExplorerColumn v-show="!compact || compactList || !current">
+    <ManagementWorkspace
+      v-slot="{ compact }"
+      class="role-layout"
+      :explorer-count="target ? 0 : 1"
+      compact-navigation
+      :editing="busy"
+    >
+      <ManagementExplorerColumn v-if="!target" v-show="!compact || compactList || !current">
         <RecordExplorerPanel
           :title="t('platform.role.management', '角色管理')"
           :refresh-title="t('platform.role.reload', '刷新列表')"
@@ -229,9 +246,9 @@ function collapse(key: string) {
           </aside>
         </RecordExplorerPanel>
       </ManagementExplorerColumn>
-      <article v-if="current" v-show="!filteredOut && (!compact || !compactList)">
+      <article v-if="current" v-show="!filteredOut && (target || !compact || !compactList)">
         <RecordDetailPanel :title="current.title ?? ''" :subtitle="subtitle">
-          <template v-if="compact" #title-prefix>
+          <template v-if="compact && !target" #title-prefix>
             <UiButton
               type="text"
               icon-name="left"
@@ -245,22 +262,35 @@ function collapse(key: string) {
             <span v-if="managed" class="badge">{{ t('platform.role.managed', '系统维护') }}</span>
             <span v-if="!isEnabled" class="badge">{{ t('platform.role.inactive', '已停用') }}</span>
           </template>
-          <template v-if="canCopy" #actions>
+          <template v-if="target" #actions>
+            <UiButton
+              icon-name="reload"
+              icon-only
+              :aria-label="t('platform.role.reload', '刷新列表')"
+              :disabled="busy"
+              @click="refresh"
+            />
+          </template>
+          <template v-else-if="canCopy" #actions>
             <UiButton class="copy-role" :disabled="!editable" @click="begin('copy')">
               {{ t('platform.role.copy', '复制角色') }}
             </UiButton>
           </template>
           <div class="role-content">
             <p v-if="managed" class="callout">{{ purpose }}</p>
-            <p v-else-if="!isEnabled" class="callout">
+            <p v-else-if="!isEnabled && !target" class="callout">
               {{ t('platform.role.disabled-help', '此角色已停用。重新启用后可以配置权限和成员。') }}
             </p>
             <UiSpin v-if="loadingRole" :tip="t('platform.role.loading', '正在加载角色')" />
             <div v-else-if="roleError" class="center">
               <UiButton @click="refresh">{{ t('platform.role.retry', '重新加载') }}</UiButton>
             </div>
+            <div v-else-if="target && !canMembers" class="center">
+              <UiEmpty :description="t('platform.role.unavailable-members', '当前无法查看此角色的成员。')" />
+            </div>
             <template v-else>
               <ManagementTabs
+                v-if="!target"
                 class="role-tabs"
                 :tabs="tabs"
                 :active-key="tab"
@@ -289,6 +319,8 @@ function collapse(key: string) {
                 :role="current"
                 :readonly="managed"
                 :can-inspect="canInspect"
+                :definition="definition"
+                :fixed-tenant-id="target?.memberTenantId"
                 @busy="memberBusy = $event"
                 @dirty="memberDirty = $event"
               />
@@ -330,7 +362,7 @@ function collapse(key: string) {
                     :candidates="groupCandidates"
                     :disabled="!editable || !may('update')"
                   />
-                  <div v-if="!managed" class="lifecycle">
+                  <div v-if="!managed && !target" class="lifecycle">
                     <UiButton
                       v-if="isEnabled && may('disable')"
                       :disabled="busy"
@@ -390,6 +422,16 @@ function collapse(key: string) {
           </div>
         </RecordDetailPanel>
       </article>
+      <div v-else-if="target" class="center">
+        <UiSpin v-if="loading" :tip="t('platform.role.loading', '正在加载角色')" />
+        <template v-else>
+          <UiEmpty
+            v-if="!error"
+            :description="t('platform.role.target-missing', '列表中未找到目标角色，请刷新或重新选择。')"
+          />
+          <UiButton @click="refresh">{{ t('platform.role.retry', '重新加载') }}</UiButton>
+        </template>
+      </div>
       <div v-else-if="!compact" class="center">
         <UiEmpty v-if="!loading" :description="t('platform.role.select', '选择或新建一个角色')" />
       </div>
