@@ -484,7 +484,7 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.entryRoute()).isEqualTo("/iam/role");
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
-                                "sort", "enable", "disable", "accountRoleGrants", "employmentRoleGrants",
+                                "sort", "enable", "disable", "reference", "accountRoleGrants", "employmentRoleGrants",
                                 "rolePermissions", "explainPermissions");
                 assertThat(definition.actions()).filteredOn(action -> List.of("view", "query", "update", "delete")
                         .contains(action.actionCode())).hasSize(4).allMatch(action -> !action.dataAuth());
@@ -545,7 +545,7 @@ class StaticModuleDefinitionScannerTest {
                         });
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
-                                "enable", "disable", "managePermissions", "manageRoles", "userSelector", "changePassword", "resetPassword",
+                                "enable", "disable", "managePermissions", "reference", "manageRoles", "userSelector", "changePassword", "resetPassword",
                                 "forceLogout", "sessions", "sessionStatuses", "revokeSession", "revokeSessions",
                                 "employeeBinding", "selfProfile", "loginContext");
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("selfProfile"))
@@ -677,7 +677,7 @@ class StaticModuleDefinitionScannerTest {
                 });
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
-                                "sort", "enable", "disable");
+                                "sort", "enable", "disable", "reference");
             });
             assertThat(byAlias.get("iam.password_security_policy")).satisfies(definition -> {
                 assertThat(definition.applicationAlias()).isEqualTo("iam");
@@ -1441,6 +1441,19 @@ class StaticModuleDefinitionScannerTest {
                             assertThat(measureUnit.conversionScopeFieldName()).isEqualTo("skuId");
                         }));
             });
+        }
+    }
+
+    @Test
+    void candidateOnlyServicePublishesAReferenceActionWithoutNavigatorOrSourceFields() {
+        var target = mock(net.ximatai.muyun.spring.ability.reference.ReferenceAbility.class);
+        try (GenericApplicationContext context = new GenericApplicationContext()) {
+            context.registerBean(ServiceDeclaredAbilityWeb.class, () -> new ServiceDeclaredAbilityWeb(target));
+            context.refresh();
+            var module = new StaticModuleDefinitionScanner(context).scan().getFirst();
+            assertThat(module.capabilities()).contains(EntityCapability.REFERENCE);
+            assertThat(module.actions()).extracting(StaticModuleActionDefinition::actionCode).containsOnly("reference");
+            assertThat(module.actions().getFirst().dataAuth()).isFalse();
         }
     }
 

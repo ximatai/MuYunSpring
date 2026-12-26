@@ -528,6 +528,41 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(get(roster).size()).isEqualTo(3);
     }
 
+    @Test
+    void staticReferenceCandidatesRequireTheTargetsOwnReferenceGrant() {
+        openTenant(this::insertActiveTenant);
+        String category = "cat_" + tenant;
+        jdbcTemplate.update("""
+                insert into iam_position_category (id, tenant_id, code, title, parent_id, enabled, deleted)
+                values (?, ?, 'category', 'Local category', 'root', true, false),
+                       (?, ?, 'category', 'Other tenant category', 'root', true, false)
+                """, category, tenant, "other_" + tenant, insertActiveTenant("other_" + tenant));
+        var id = create("Reference operator", "account", "standard").path("id").asText();
+        var grant = "/iam.role/grant/" + id;
+        var view = Map.of("moduleAlias", "iam.position_category", "actionCode", "view");
+        post(grant + "/batch", Map.of("actions", List.of(
+                Map.of("moduleAlias", "iam.position", "actionCode", "reference"), view)), admin);
+        post("/iam.user/" + account + "/roles", Map.of("changes", List.of(add(id, account))), admin);
+        var user = bearerHeaders(issueActiveSessionToken(tenant, account, account));
+        var endpoint = "/platform.module/iam.position/references/categoryId/resolve";
+        var requests = List.of(Map.of("mode", "QUERY"), Map.of("mode", "TRANSLATE", "values", List.of(category)),
+                Map.of("mode", "TREE"), Map.of("mode", "TREE_CHILDREN"));
+        for (var body : requests) {
+            var denied = restTemplate.exchange(endpoint, HttpMethod.POST, new HttpEntity<>(body, user), JsonNode.class);
+            assertThat(denied.getStatusCode()).as("%s %s", body, denied.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+        }
+
+        post("/iam.role/revoke/" + id, view, admin);
+        post(grant, Map.of("moduleAlias", "iam.position_category", "actionCode", "reference"), admin);
+        for (var body : requests) {
+            assertThat(post(endpoint, body, user).toString()).as("%s", body)
+                    .contains(category, "Local category").doesNotContain("Other tenant category");
+        }
+        var detail = restTemplate.exchange("/iam.position_category/view/" + category, HttpMethod.GET,
+                new HttpEntity<>(user), JsonNode.class);
+        assertThat(detail.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
     private Sales exportableSales() {
         var sales = salesWithTwoPositions(Map.of(EntityCapability.EXCHANGE, true));
         post("/iam.role/grant/" + sales.standard() + "/batch", Map.of("actions", List.of(

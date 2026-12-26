@@ -2,7 +2,11 @@ package net.ximatai.muyun.spring.platform.exchange.template;
 
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.spring.ability.reference.ReferenceOption;
+import net.ximatai.muyun.spring.ability.reference.ReferenceTarget;
+import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.dynamic.descriptor.DynamicReferenceDescriptor;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
 
@@ -22,6 +26,13 @@ public class DynamicRecordReferenceDropdownResolver implements DynamicReferenceD
     @Override
     public List<String> resolve(DynamicReferenceDescriptor reference, int limit) {
         if (reference == null || limit <= 0) {
+            return List.of();
+        }
+        try {
+            PlatformAbilityRuntime.referenceTargetResolver().requireCandidateAccess(
+                    ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias()));
+        } catch (PlatformAccessDeniedException | ApplicationNotOpenedException denied) {
+            // The optional dropdown must not reveal names or prevent downloading a blank template.
             return List.of();
         }
         var options = recordService.referenceOptions(

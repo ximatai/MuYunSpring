@@ -2,6 +2,10 @@ package net.ximatai.muyun.spring.dynamic.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.spring.ability.OptimisticLockException;
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
+import net.ximatai.muyun.spring.ability.reference.ReferenceTargetResolver;
+import net.ximatai.muyun.spring.ability.reference.ReferenceTarget;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.ability.action.FormActionResult;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.CriteriaClause;
@@ -172,8 +176,17 @@ class DynamicRecordWebControllerTest {
         return mvc;
     }
 
+    private ReferenceTargetResolver targets;
+
+    @org.junit.jupiter.api.AfterEach
+    void resetCandidateAccess() {
+        PlatformAbilityRuntime.resetReferenceTargetResolver();
+    }
+
     @BeforeEach
     void setUp() {
+        targets = mock(ReferenceTargetResolver.class);
+        PlatformAbilityRuntime.configureReferenceTargetResolver(targets);
         service = mock(DynamicRecordService.class);
         mainEntity = mock(DynamicEntityOperations.class);
         activeTenantVerifier = mock(ActiveTenantVerifier.class);
@@ -3588,6 +3601,21 @@ class DynamicRecordWebControllerTest {
     }
 
     @Test
+    void rejectsUnpublishedOrUnauthorizedTargetsBeforeReadingDynamicCandidatesOrTrees() throws Exception {
+        var target = ReferenceTarget.of("crm.customer", "customer");
+        org.mockito.Mockito.doThrow(new PlatformAccessDeniedException("No target access"))
+                .when(targets).requireCandidateAccess(target);
+        for (var mode : List.of("QUERY", "TRANSLATE", "TREE", "TREE_CHILDREN")) {
+            mvc().perform(post("/{moduleAlias}/references/{fieldName}/resolve", MODULE, "customerId")
+                            .contentType("application/json").content(json(Map.of("mode", mode))))
+                    .andExpect(status().isForbidden());
+        }
+        verify(targets, times(4)).requireCandidateAccess(target);
+        verify(service, never()).childrenForAction(anyString(), anyString(), anyString(), any(), anyString());
+        verify(service, never()).resolveReference(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
     void shouldPreserveCandidateContextForDynamicSourceTreeSelection() throws Exception {
         var target = net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of("crm.customer", "customer");
         var definition = net.ximatai.muyun.spring.dynamic.metadata.EntityReferenceDefinition.to(ENTITY, "customerId", target)
@@ -3607,26 +3635,20 @@ class DynamicRecordWebControllerTest {
         @SuppressWarnings("unchecked") var ability = mock(net.ximatai.muyun.spring.ability.reference.ReferenceAbility.class);
         when(ability.projections(List.of("root-1", "child-1"), List.of("code")))
                 .thenReturn(Map.of("root-1", Map.of("code", "南店"), "child-1", Map.of("code", "北店")));
-        net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTargetResolver(
-                key -> target.equals(key) ? java.util.Optional.of(ability) : java.util.Optional.empty());
-        try {
-            mvc().perform(post("/{moduleAlias}/references/{fieldName}/resolve", MODULE, "customerId")
-                            .contentType("application/json").content("{\"mode\":\"TREE\"}"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.tree[0].record.subtitle").value("南店"))
-                    .andExpect(jsonPath("$.tree[0].children[0].record.subtitle").value("北店"));
-            verify(ability).projections(List.of("root-1", "child-1"), List.of("code"));
-        } finally {
-            net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.resetReferenceTargetResolver();
-        }
+        when(targets.resolve(target)).thenReturn(java.util.Optional.of(ability));
+        when(service.referenceLabel(any(), eq(root))).thenReturn("脱敏客户");
+        mvc().perform(post("/{moduleAlias}/references/{fieldName}/resolve", MODULE, "customerId")
+                        .contentType("application/json").content("{\"mode\":\"TREE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tree[0].record.title").value("脱敏客户"))
+                .andExpect(jsonPath("$.tree[0].record.subtitle").value("南店"))
+                .andExpect(jsonPath("$.tree[0].children[0].record.subtitle").value("北店"));
+        verify(ability).projections(List.of("root-1", "child-1"), List.of("code"));
     }
 
     @Test
     void shouldResolveDynamicReferenceInsideThePersistedSourceTenant() throws Exception {
-        DynamicRecord source = new DynamicRecord(entity());
-        source.setId("contract-1");
-        source.setTenantId("tenant-b");
-        when(service.select(MODULE, ENTITY, "contract-1")).thenReturn(source);
+        when(service.referenceSourceTenant(MODULE, ENTITY, "contract-1")).thenReturn("tenant-b");
         AtomicReference<String> observedTenant = new AtomicReference<>();
         var presentation = mock(net.ximatai.muyun.spring.platform.web.RecordTextPresentationService.class);
         AtomicReference<String> presentationTenant = new AtomicReference<>();
@@ -3659,7 +3681,8 @@ class DynamicRecordWebControllerTest {
 
         assertThat(observedTenant.get()).isEqualTo("tenant-b");
         assertThat(presentationTenant.get()).isEqualTo("tenant-b");
-        verify(service).select(MODULE, ENTITY, "contract-1");
+        verify(service).referenceSourceTenant(MODULE, ENTITY, "contract-1");
+        verify(service, never()).select(MODULE, ENTITY, "contract-1");
     }
 
     @Test

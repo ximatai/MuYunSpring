@@ -228,15 +228,13 @@ public interface ReferenceAbility<T extends EntityContract & TitledCapable> exte
     }
 
     private ReferenceOption referenceOption(T entity, ReferencePlan plan) {
-        return new ReferenceOption(entity.getId(), referenceLabelForOutput(entity, plan));
+        return new ReferenceOption(entity.getId(), referenceLabelForOutput(entity, plan.targetLabelField()));
     }
 
-    private String referenceLabelForOutput(T entity, ReferencePlan plan) {
-        if (plan.targetLabelField() == null) {
-            return referenceTitleForOutput(entity);
-        }
-        Object value = referenceProjectionValue(plan.targetLabelField(),
-                referenceFieldValue(entity, plan.targetLabelField()));
+    /** Render any authorized picker row through the same declared label and field protection. */
+    default String referenceLabelForOutput(T entity, String field) {
+        if (field == null) return referenceTitleForOutput(entity);
+        Object value = referenceProjectionValue(field, referenceFieldValue(entity, field));
         return value == null ? null : String.valueOf(value);
     }
 

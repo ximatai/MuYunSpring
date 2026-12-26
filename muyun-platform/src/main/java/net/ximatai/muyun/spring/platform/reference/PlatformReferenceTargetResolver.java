@@ -19,12 +19,14 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /** Resolves static and dynamic reference targets through one platform boundary. */
 public final class PlatformReferenceTargetResolver implements ReferenceTargetResolver {
     private final StaticAbilityCatalog staticAbilities;
     private final DynamicRecordRuntime dynamicRuntime;
     private final DynamicRecordService dynamicRecords;
+    private final Consumer<String> authorizeCandidates;
 
     public PlatformReferenceTargetResolver(StaticAbilityCatalog staticAbilities,
                                            DynamicRecordRuntime dynamicRuntime) {
@@ -34,9 +36,30 @@ public final class PlatformReferenceTargetResolver implements ReferenceTargetRes
     public PlatformReferenceTargetResolver(StaticAbilityCatalog staticAbilities,
                                            DynamicRecordRuntime dynamicRuntime,
                                            DynamicRecordService dynamicRecords) {
+        this(staticAbilities, dynamicRuntime, dynamicRecords, null);
+    }
+
+    public PlatformReferenceTargetResolver(StaticAbilityCatalog staticAbilities,
+                                           DynamicRecordRuntime dynamicRuntime,
+                                           DynamicRecordService dynamicRecords,
+                                           Consumer<String> authorizeCandidates) {
         this.staticAbilities = staticAbilities;
         this.dynamicRuntime = dynamicRuntime;
         this.dynamicRecords = dynamicRecords;
+        this.authorizeCandidates = authorizeCandidates;
+    }
+
+    @Override
+    public void requireCandidateAccess(ReferenceTarget target) {
+        if (authorizeCandidates == null) {
+            ReferenceTargetResolver.super.requireCandidateAccess(target);
+            return;
+        }
+        // Static targets split the service alias at its last dot. Dynamic targets store the
+        // owning module alias and entity alias separately.
+        String module = staticAbilities == null ? target.moduleAlias() : staticAbilities.findReference(target)
+                .map(CrudAbility::getModuleAlias).orElse(target.moduleAlias());
+        authorizeCandidates.accept(module);
     }
 
     @Override

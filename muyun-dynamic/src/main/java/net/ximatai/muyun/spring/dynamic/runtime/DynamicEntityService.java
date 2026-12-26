@@ -742,8 +742,7 @@ public class DynamicEntityService implements
         if (entity == null) {
             return null;
         }
-        Object rendered = maskProtectedValue(PlatformAbilityFields.TITLE_FIELD, entity.title(), FieldOutputContext.REFERENCE);
-        return rendered == null ? null : String.valueOf(rendered);
+        return referenceLabel(entity, null);
     }
 
     public Map<String, String> titles(Collection<String> ids) {
@@ -786,7 +785,7 @@ public class DynamicEntityService implements
         requireReferenceTargetFields(plan);
         PageResult<DynamicRecord> page = pageQuery(criteria, pageRequest);
         List<ReferenceOption> options = page.getRecords().stream()
-                .map(record -> new ReferenceOption(record.getId(), referenceLabel(record, plan)))
+                .map(record -> new ReferenceOption(record.getId(), referenceLabel(record, plan.targetLabelField())))
                 .toList();
         return PageResult.of(options, page.getTotal(), pageRequest);
     }
@@ -1325,11 +1324,10 @@ public class DynamicEntityService implements
         }
     }
 
-    private String referenceLabel(DynamicRecord record, ReferencePlan plan) {
-        Object value = plan.targetLabelField() == null ? record.title()
-                : referenceFieldValue(record, plan.targetLabelField());
-        Object rendered = maskProtectedValue(plan.targetLabelField() == null ? PlatformAbilityFields.TITLE_FIELD
-                : plan.targetLabelField(), value, FieldOutputContext.REFERENCE);
+    String referenceLabel(DynamicRecord record, String field) {
+        Object value = field == null ? record.title() : referenceFieldValue(record, field);
+        Object rendered = maskProtectedValue(field == null ? PlatformAbilityFields.TITLE_FIELD : field,
+                value, FieldOutputContext.REFERENCE);
         return rendered == null ? null : String.valueOf(rendered);
     }
 

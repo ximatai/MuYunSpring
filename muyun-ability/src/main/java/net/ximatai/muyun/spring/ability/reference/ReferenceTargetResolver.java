@@ -11,6 +11,19 @@ public interface ReferenceTargetResolver {
     Optional<ReferenceAbility<?>> resolve(ReferenceTarget target);
 
     /**
+     * Authorize a picker request independently of the source action. Metadata lookup, integrity
+     * checks and enriching a record already authorized by its owner do not enter this boundary.
+     * Standalone metadata resolvers cannot act as the permission provider for a live request.
+     */
+    default void requireCandidateAccess(ReferenceTarget target) {
+        if (net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder.current().isPresent()
+                || net.ximatai.muyun.spring.common.identity.CurrentUserContext.currentUser().isPresent()) {
+            throw new net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException(
+                    "Reference candidate authorization is unavailable");
+        }
+    }
+
+    /**
      * Resolves the declared outgoing reference of one target entity.
      *
      * <p>Selection projections use this metadata to compile a relative dot path into the

@@ -20,7 +20,7 @@ import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.TreeAbility;
 import net.ximatai.muyun.spring.ability.reference.ReferenceCandidateCriteria;
-import net.ximatai.muyun.spring.ability.reference.ReferenceTenantScope;
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.spring.ability.query.QuerySchema;
 import net.ximatai.muyun.spring.web.ActionWeb;
 import net.ximatai.muyun.spring.web.StandardMutationResultSupport;
@@ -1302,7 +1302,7 @@ public class DynamicRecordWebController implements
         new ReferenceReadPipeline<DynamicRecord>(PlatformTenantReferences.availablePlans(), List.of(),
                 PlatformTenantReferences::values,
                 (record, output) -> output.forEach(record::putReadProjectionValue),
-                target -> net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTargetResolver()
+                target -> PlatformAbilityRuntime.referenceTargetResolver()
                         .resolve(target).orElseThrow(),
                 net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceReadObserver())
                 .populate(records);
@@ -1639,13 +1639,17 @@ public class DynamicRecordWebController implements
         String moduleAlias = DynamicWebRequest.moduleAlias();
         WebReferenceResolveRequest normalized = request == null ? WebReferenceResolveRequest.empty() : request;
         DynamicReferenceDescriptor reference = recordService.reference(moduleAlias, entityAlias, fieldName);
+        if (reference == null) throw new PlatformException("dynamic reference is not available");
         validateReferenceUiContexts(moduleAlias, reference, normalized);
-        return WebReferenceTenantScope.within(normalized,
-                reference == null ? ReferenceTenantScope.SAME_TENANT : reference.tenantScope(),
-                sourceRecordId -> dynamicSourceTenant(moduleAlias, entityAlias, sourceRecordId),
-                () -> withReferenceTexts(reference, normalized.mode() == WebReferenceResolveMode.TREE
-                        ? dynamicReferenceTree(reference, normalized)
-                        : resolveReferenceCandidates(moduleAlias, entityAlias, fieldName, normalized, reference)));
+        return WebReferenceTenantScope.within(normalized, reference.tenantScope(),
+                sourceRecordId -> recordService.referenceSourceTenant(moduleAlias, entityAlias, sourceRecordId),
+                () -> {
+                    PlatformAbilityRuntime.referenceTargetResolver()
+                            .requireCandidateAccess(ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias()));
+                    return withReferenceTexts(reference, normalized.mode() == WebReferenceResolveMode.TREE
+                            ? dynamicReferenceTree(reference, normalized)
+                            : resolveReferenceCandidates(moduleAlias, entityAlias, fieldName, normalized, reference));
+                });
     }
 
     private WebReferenceResolveResponse resolveReferenceCandidates(String moduleAlias, String entityAlias, String fieldName,
@@ -1663,7 +1667,7 @@ public class DynamicRecordWebController implements
         var target = ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias());
         net.ximatai.muyun.spring.ability.CrudAbility<?> producer = recordService.hasRegisteredDynamicEntity(target.moduleAlias(), target.entityAlias())
                 ? recordService.entity(target.moduleAlias(), target.entityAlias())
-                : net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTargetResolver().resolve(target).orElse(null);
+                : PlatformAbilityRuntime.referenceTargetResolver().resolve(target).orElse(null);
         return producer == null ? user : contentUserCriteria(producer, user);
     }
 
@@ -1677,12 +1681,6 @@ public class DynamicRecordWebController implements
                         : new net.ximatai.muyun.spring.ability.reference.ReferenceSelectionProjection(reference.candidateSubtitleProjection()).key(), projected);
     }
 
-    private String dynamicSourceTenant(String moduleAlias, String entityAlias, String sourceRecordId) {
-        net.ximatai.muyun.spring.dynamic.runtime.DynamicRecord source = recordService.select(
-                moduleAlias, entityAlias, sourceRecordId);
-        return source == null ? null : source.getTenantId();
-    }
-
     private WebReferenceResolveResponse dynamicReferenceTree(DynamicReferenceDescriptor reference,
                                                               WebReferenceResolveRequest request) {
         if (reference == null) {
@@ -1694,7 +1692,7 @@ public class DynamicRecordWebController implements
                 throw new PlatformException("static reference tree resolver is not configured");
             }
             return withTreeCandidateSubtitles(reference, staticReferenceResolveFacade.resolveTargetTree(
-                    ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias()), criteria));
+                    ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias()), criteria, reference.labelField()));
         }
         List<WebTreeNode<WebReferenceResolveItem>> tree = dynamicReferenceChildren(reference, criteria, TreeAbility.ROOT_ID)
                 .stream().map(record -> dynamicReferenceTreeNode(reference, criteria, record)).toList();
@@ -1709,7 +1707,7 @@ public class DynamicRecordWebController implements
         return net.ximatai.muyun.spring.web.WebReferenceCandidateSubtitles.apply(response,
                 ReferenceTarget.of(reference.targetModuleAlias(), reference.targetEntityAlias()),
                 path == null ? null : new net.ximatai.muyun.spring.ability.reference.ReferenceSelectionProjection(path),
-                net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTargetResolver());
+                PlatformAbilityRuntime.referenceTargetResolver());
     }
 
     private List<DynamicRecord> dynamicReferenceChildren(DynamicReferenceDescriptor reference,
@@ -1722,7 +1720,8 @@ public class DynamicRecordWebController implements
     private WebTreeNode<WebReferenceResolveItem> dynamicReferenceTreeNode(DynamicReferenceDescriptor reference,
                                                                            Criteria criteria,
                                                                            DynamicRecord record) {
-        return new WebTreeNode<>(new WebReferenceResolveItem(record.getId(), record.getTitle(), null, null, null),
+        return new WebTreeNode<>(new WebReferenceResolveItem(record.getId(),
+                recordService.referenceLabel(reference, record), null, null, null),
                 dynamicReferenceChildren(reference, criteria, record.getId()).stream()
                         .map(child -> dynamicReferenceTreeNode(reference, criteria, child)).toList());
     }

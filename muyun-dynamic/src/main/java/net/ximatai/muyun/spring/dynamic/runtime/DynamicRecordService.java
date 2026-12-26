@@ -19,6 +19,8 @@ import net.ximatai.muyun.spring.common.exception.ErrorScope;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
 import net.ximatai.muyun.spring.common.platform.AllowAllActionExecutionPolicyService;
@@ -960,6 +962,33 @@ public class DynamicRecordService {
 
     public Criteria queryCriteria(String moduleAlias, String entityAlias, Collection<DynamicQueryCondition> conditions) {
         return entityService(moduleAlias, entityAlias).queryCriteria(conditions);
+    }
+
+    /**
+     * The source can declare a picker without being a candidate itself. Its published module
+     * action still governs which persisted source may supply the tenant of a SAME_TENANT read.
+     */
+    public String referenceSourceTenant(String moduleAlias, String entityAlias, String id) {
+        if (id == null || id.isBlank()) return null;
+        var policy = ActionExecutionContextHolder.current()
+                .filter(context -> moduleAlias.equals(context.moduleAlias())
+                        && PlatformAction.REFERENCE.code().equals(context.actionCode()))
+                .map(ActionExecutionContext::actionPolicy)
+                .orElseGet(() -> access.readPolicy(moduleAlias, entityAlias, PlatformAction.REFERENCE));
+        access.authorize(moduleAlias, policy, Set.of());
+        var criteria = Criteria.of().eq("id", id);
+        var scope = policy.requiresDataScope() && access.supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
+                ? access.readScope(moduleAlias, policy, criteria)
+                : DataScopeCriteriaResult.unrestricted(criteria);
+        return access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias)
+                .listRaw(scope.criteria(), PageRequest.of(1, 1)).stream().findFirst()
+                .map(DynamicRecord::getTenantId).orElse(null));
+    }
+
+    /** Use the declared picker label and its REFERENCE output policy for an authorized tree row. */
+    public String referenceLabel(DynamicReferenceDescriptor reference, DynamicRecord record) {
+        return entityService(reference.targetModuleAlias(), reference.targetEntityAlias())
+                .referenceLabel(record, reference.labelField());
     }
 
     public String title(String moduleAlias, String entityAlias, String id) {

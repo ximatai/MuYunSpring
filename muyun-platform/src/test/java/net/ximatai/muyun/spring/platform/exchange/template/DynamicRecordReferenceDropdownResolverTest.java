@@ -25,6 +25,21 @@ class DynamicRecordReferenceDropdownResolverTest {
             new DynamicRecordReferenceDropdownResolver(recordService);
 
     @Test
+    void deniedTargetDoesNotSupplyNamesToTheBlankTemplate() {
+        var guard = mock(net.ximatai.muyun.spring.ability.reference.ReferenceTargetResolver.class);
+        var previous = net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTargetResolver();
+        org.mockito.Mockito.doThrow(new net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException("disabled"))
+                .when(guard).requireCandidateAccess(net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of(MODULE, "customer"));
+        net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTargetResolver(guard);
+        try {
+            assertThat(resolver.resolve(reference(), 500)).isEmpty();
+            org.mockito.Mockito.verifyNoInteractions(recordService);
+        } finally {
+            net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTargetResolver(previous);
+        }
+    }
+
+    @Test
     void shouldReturnEmptyOptionsWhenReferenceTitlesAreDuplicated() {
         when(recordService.referenceOptions(eq(MODULE), eq("customer"), any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(PageResult.of(List.of(

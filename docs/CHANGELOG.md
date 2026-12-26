@@ -16,11 +16,14 @@
 
 ### Fixed
 
+- 两种导出入口统一校验整批选中项。查询导出先取查看与导出范围的交集，再判定行数上限。权限判断和文件内容使用同一数据库快照。
+- 静态、动态引用候选均校验目标模块的引用权限。树形候选标题与列表使用相同的字段脱敏规则。
 - 从工作区恢复诊断时重新核对记录可见性。修复窄屏下长标题挤占操作区、嵌套抽屉和权限操作提示难以定位的问题。
 
 ### Compatibility
 
 - 前后端请同版升级。在 `iam_account_role_grant` 和 `iam_employment_role_grant` 两张表中确认已添加可空的 `expires_at` 和 `reason` 字段。旧分配默认长期有效。历史临时授权需单独核对，见[存量权限校准](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/PERMISSION_CALIBRATION.md)。
+- 按来源字段选择或翻译引用值时，请核对来源与目标模块各自的 `reference` 授权。仅授予 `view` 不再允许获取候选。只用作候选目标的静态模块也会发布独立的引用动作。
 - 自定义客户端调整、续期或移除分配时需提交原分配的 `grantVersion`。权限矩阵保存必须携带角色快照的 `version`，单项和批量授权、撤权也会推进该版本。角色默认范围通过权限矩阵提交，常规角色编辑不再修改默认范围。详见[权限接口](https://github.com/ximatai/MuYunSpring/blob/v0.26.48/docs/platform/topics/identity-permission/WEB_API.md)。
 
 ## 0.26.47 - 2026-12-12

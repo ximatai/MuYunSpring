@@ -155,6 +155,8 @@ class FieldProtectionAbilityTest {
 
         assertThat(projections.get(id)).containsEntry("phone", "138****5678");
         assertThat(service.title(id)).isEqualTo("P************o");
+        assertThat(service.referenceLabelForOutput(record, null)).isEqualTo("P************o");
+        assertThat(service.referenceLabelForOutput(record, "phone")).isEqualTo("138****5678");
         assertThat(service.referenceOptions(Criteria.of(), PageRequest.of(1, 10)).getRecords().getFirst().title())
                 .isEqualTo("P************o");
     }

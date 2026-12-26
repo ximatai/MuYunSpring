@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.ability.reference;
 
+import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 
 import java.util.LinkedHashMap;
@@ -23,7 +25,7 @@ public final class ReferenceCandidateSubtitleReader {
         Map<String, ReferenceLoadReader.ResolvedValue> result;
         try {
             result = readAuthorized(target, ids, projection, resolver);
-        } catch (net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException denied) {
+        } catch (PlatformAccessDeniedException | ApplicationNotOpenedException denied) {
             // Optional context cannot widen access or prevent an already-authorized candidate selection.
             result = Map.of();
         }
