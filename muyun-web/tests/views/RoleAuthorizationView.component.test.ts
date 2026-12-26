@@ -178,7 +178,8 @@ it('distinguishes groups, managed roles and disabled roles, without loading disa
   expect(wrapper.get('[data-module] .module').getComponent(UiCheckbox).props('disabled')).toBe(true);
   await wrapper.get('[data-role-id="retired"]').trigger('click');
   await flushPromises();
-  expect(wrapper.get('nav').text()).toEqual('基本设置');
+  expect(wrapper.find('[role="tablist"]').exists()).toBe(false);
+  expect(wrapper.get('.role-form').text()).toContain('分配方式');
   expect(requests.some((r) => r.path.includes('retired/permissions'))).toBe(false);
 });
 it('shows the source of system privileges instead of an empty grant matrix for administrators', async () => {
@@ -394,6 +395,7 @@ it('protects the same draft when leaving for members or another role and discard
   await wrapper.get('[data-role-id="consultant"]').trigger('click');
   await flushPromises();
   expect(confirmAction).toHaveBeenCalledTimes(2);
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('数据范围');
   expect(dirty()).toBe(true);
   expect(checkbox.props('checked')).toBe(true);
   expect(requests.filter((r) => r.path.endsWith('-members') || r.path.includes('/consultant/'))).toEqual([]);

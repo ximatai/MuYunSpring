@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useWorkspaceDetailSurface } from '@muyun/platform-components';
 import { useLanguageContext } from '@muyun/web-core';
 import { UiButton, UiCheckbox, UiEmpty, UiInput, UiModal, UiSelect } from '@muyun/vue-ui-antdv';
 import type { RolePermissionAction } from '@muyun/web-contracts';
@@ -30,6 +31,8 @@ const props = defineProps<{
   tab: 'permissions' | 'scopes';
   disabled: boolean;
 }>();
+const matrix = ref<HTMLElement>();
+const narrow = useWorkspaceDetailSurface(matrix, 761);
 const language = useLanguageContext();
 const t = language.t;
 const { scopeTitle, actionTitle, scopeLabel, defaultFields } = rolePresentation(language);
@@ -208,7 +211,7 @@ const countFor = (field: ScopeKey) =>
 </script>
 
 <template>
-  <div class="matrix">
+  <div ref="matrix" class="matrix" :class="{ narrow }">
     <div v-show="tab === 'permissions'" class="permissions">
       <div class="tools">
         <UiInput
@@ -220,13 +223,16 @@ const countFor = (field: ScopeKey) =>
         />
         <UiSelect
           v-if="applications.length > 1"
+          class="module-filter"
           show-search
           :value="application || undefined"
           :options="applications"
+          :aria-label="t('platform.role.all-apps', '全部应用')"
           :placeholder="t('platform.role.all-apps', '全部应用')"
           @update:value="application = String($event ?? '')"
         />
         <UiSelect
+          class="module-filter"
           :options="filters"
           :value="filter"
           :allow-clear="false"
@@ -260,20 +266,13 @@ const countFor = (field: ScopeKey) =>
           )
         }}</small>
       </div>
-      <div v-else class="hint">
-        {{
-          t(
-            'platform.role.matrix-help',
-            '勾选模块可批量设置。点击动作下方的范围可单独调整，横线表示模块不支持。',
-          )
-        }}
-      </div>
       <div v-if="filtered.length" ref="viewport" class="scroll" @scroll.passive="scroll">
         <table>
           <thead>
             <tr>
               <th scope="col" class="module">
                 <UiCheckbox
+                  class="module-check"
                   :aria-label="t('platform.role.select-visible', '选择当前筛选的全部模块')"
                   :checked="selectedRows.length === filtered.length"
                   :indeterminate="!!selectedRows.length && selectedRows.length < filtered.length"
@@ -302,6 +301,7 @@ const countFor = (field: ScopeKey) =>
             <tr class="module-row">
               <th scope="row" class="module" :style="{ '--indent': Math.min(3, row.depth) * 12 + 'px' }">
                 <UiCheckbox
+                  class="module-check"
                   :aria-label="t('platform.role.select-module', '选择模块 {name}', { name: row.title })"
                   :checked="selected.has(row.moduleAlias)"
                   :disabled="disabled"
@@ -312,6 +312,7 @@ const countFor = (field: ScopeKey) =>
               </th>
               <td v-for="(action, j) in common" :key="columns[j]!.code" :class="{ blank: !action }">
                 <RolePermissionCell
+                  :show-title="narrow"
                   :action="action"
                   :module-title="row.title"
                   :draft="draft"
@@ -370,7 +371,7 @@ const countFor = (field: ScopeKey) =>
                   <RolePermissionCell
                     v-for="a in extra"
                     :key="permissionKey(a)"
-                    extra
+                    show-title
                     :action="a"
                     :module-title="row.title"
                     :draft="draft"
@@ -507,7 +508,6 @@ const countFor = (field: ScopeKey) =>
 .matrix {
   height: 100%;
   min-height: 0;
-  container: role-matrix / inline-size;
 }
 .permissions,
 .scopes {
@@ -527,14 +527,14 @@ const countFor = (field: ScopeKey) =>
   flex-wrap: wrap;
 }
 .tools {
-  padding: 16px 20px 10px;
+  padding: 12px 16px;
 }
 .tools > :first-child {
   flex: 1 1 190px;
   max-width: 340px;
   min-width: 0;
 }
-.tools :deep(.ant-select) {
+.tools :deep(.module-filter) {
   min-width: 125px;
 }
 .tools > span:last-child {
@@ -542,13 +542,10 @@ const countFor = (field: ScopeKey) =>
   color: var(--muyun-text-muted);
   font-size: 13px;
 }
-.hint,
 .shortcuts {
-  margin: 0 20px 12px;
+  margin: 0 16px 12px;
   font-size: 13px;
   color: var(--muyun-text-muted);
-}
-.shortcuts {
   padding: 8px 12px;
   background: var(--muyun-selected);
   border-radius: 6px;
@@ -575,14 +572,14 @@ td {
   font-weight: 400;
   text-align: center;
   padding: 8px 4px;
-  border-bottom: 1px solid var(--muyun-border-subtle, var(--muyun-border-color));
+  border-bottom: 1px solid var(--muyun-border-subtle);
   overflow-wrap: anywhere;
 }
 thead th {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
   height: 40px;
   font-weight: 500;
 }
@@ -594,7 +591,7 @@ thead th:last-child {
   padding-inline-start: calc(16px + var(--indent, 0px));
   width: 20%;
 }
-.module :deep(.ant-checkbox-wrapper) {
+.module .module-check {
   align-items: center;
 }
 .app th {
@@ -617,7 +614,7 @@ thead th:last-child {
   color: var(--muyun-text-muted);
   font-size: 12px;
   padding: 4px 16px;
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
 }
 .notes span {
   margin-right: 10px;
@@ -664,7 +661,6 @@ p {
   gap: 8px;
   background: var(--muyun-hover-subtle);
   padding: 16px;
-  border: 1px solid var(--muyun-border-color);
   border-radius: 8px;
 }
 .exception-title {
@@ -672,7 +668,7 @@ p {
 }
 .exception {
   padding: 10px 0;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   font-size: 14px;
 }
 .exception > div {
@@ -683,17 +679,16 @@ p {
   min-width: 90px;
   text-align: center;
 }
-@container role-matrix (max-width:760px) {
+.narrow {
   .tools {
     padding: 12px;
   }
   .tools > :first-child {
     max-width: none;
   }
-  .tools :deep(.ant-select) {
+  .tools :deep(.module-filter) {
     flex: 1;
   }
-  .hint,
   .shortcuts {
     margin: 0 12px 10px;
   }
@@ -720,7 +715,7 @@ p {
     grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
     gap: 6px 12px;
     padding: 10px 12px;
-    border-bottom: 1px solid var(--muyun-border-color);
+    border-bottom: 1px solid var(--muyun-border);
     position: relative;
   }
   .module-row td,
@@ -734,7 +729,7 @@ p {
     grid-column: 1 / -1;
     padding-inline-end: 90px !important;
   }
-  .module-row .module :deep(.ant-checkbox-wrapper) {
+  .module-row .module .module-check {
     min-height: 26px;
     font-weight: 600;
   }

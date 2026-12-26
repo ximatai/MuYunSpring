@@ -15,7 +15,7 @@ async function mountPage(query = false) {
   await page.viewport(1360, 820);
   const host = document.createElement('div');
   host.style.cssText =
-    'display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr);width:100vw;height:100vh;padding:16px;box-sizing:border-box;background:var(--muyun-surface-muted);';
+    'display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr);width:100vw;height:100vh;padding:16px;box-sizing:border-box;background:var(--muyun-page-bg);';
   document.body.append(host);
   const app = mount(
     defineComponent({
@@ -43,21 +43,39 @@ it('keeps the matrix, summary, scope editor and mobile role list reachable at re
     checkWidth('.scroll');
     expect(visible('.role-page aside')).toBe(true);
     expect(visible('.role-page article')).toBe(true);
+    const access = page.getByRole('checkbox', { name: '回款记录 · 查看', exact: true });
+    await expect.element(access).toBeVisible();
+    const heading = app.get('.headline h2').element.getBoundingClientRect();
+    const selectedTab = app.get('[role="tab"][aria-selected="true"]').element;
+    expect(Math.abs(heading.left - selectedTab.getBoundingClientRect().left)).toBeLessThan(2);
+    host.style.setProperty('--muyun-primary', 'rgb(60, 110, 155)');
+    expect(getComputedStyle(selectedTab).color).toBe('rgb(60, 110, 155)');
+    host.style.removeProperty('--muyun-primary');
+    expect(getComputedStyle(app.get('thead th').element).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
     const view = app.get('[data-module="sales.m3"] [data-action="view"] input').element as HTMLInputElement;
     await userEvent.click(view);
     expect(view.checked).toBe(true);
     await userEvent.click(app.get('[data-module="sales.m3"] .scope-link').element);
     await expect.element(page.getByText('调整数据范围')).toBeVisible();
     await page.getByRole('button', { name: /取\s*消/ }).click();
-    await page.getByRole('button', { name: '数据范围', exact: true }).click();
+    await page.getByRole('tab', { name: '数据范围', exact: true }).click();
     await expect.element(page.getByText('角色默认范围')).toBeVisible();
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect.element(page.getByRole('tab', { name: '功能权限' })).toHaveFocus();
+    await userEvent.keyboard('{Tab}');
+    expect(document.activeElement?.closest('[role="tablist"]')).toBeNull();
+    expect(app.get('[role="tab"][aria-selected="true"]').text()).toBe('数据范围');
     await page.viewport(390, 790);
     await flushPromises();
     expect(visible('.role-page aside')).toBe(true);
     await userEvent.click(app.get('[data-role-id="sales"]').element);
     expect(visible('.role-page article')).toBe(true);
-    await page.getByRole('button', { name: '功能权限', exact: true }).click();
+    await page.getByRole('tab', { name: '功能权限', exact: true }).click();
     await flushPromises();
+    await expect
+      .poll(() => app.get('[data-module="sales.m3"] [data-action="view"] label').text())
+      .toBe('查看');
+    await expect.element(access).toBeChecked();
     checkWidth('.role-page article');
     checkWidth('.scroll');
     await expect.element(page.getByRole('button', { name: '核对并保存' })).toBeEnabled();
@@ -81,7 +99,7 @@ it('keeps the matrix, summary, scope editor and mobile role list reachable at re
 it('shows the current assignments, separates positions and keeps the pending save visible on mobile', async () => {
   const { app, host, checkWidth } = await mountPage();
   try {
-    await page.getByRole('button', { name: '角色成员', exact: true }).click();
+    await page.getByRole('tab', { name: '角色成员', exact: true }).click();
     await expect.element(page.getByText('目录同步', { exact: true })).toBeVisible();
     checkWidth('.members');
     await page.getByRole('button', { name: '添加成员' }).click();
@@ -144,6 +162,29 @@ it('keeps a filtered-out role out of reach until the administrator returns to it
     await flushPromises();
     checkWidth('article');
     expect(visible('article')).toBe(true);
+  } finally {
+    app.unmount();
+    host.remove();
+  }
+});
+
+it('keeps the role assignment choice labeled, keyboard accessible and usable on a phone', async () => {
+  const { app, host } = await mountPage();
+  try {
+    await page.viewport(390, 790);
+    await page.getByRole('button', { name: /新建角色$/ }).click();
+    const group = page.getByRole('radiogroup', { name: '分配方式' });
+    await expect.element(group).toBeVisible();
+    const employment = page.getByRole('radio', { name: /按任职分配/ });
+    const account = page.getByRole('radio', { name: /按账号分配/ });
+    await expect.element(employment).toBeChecked();
+    await expect.element(page.getByText('创建后不能更改分配方式和管理范围。')).toBeVisible();
+    (employment.element() as HTMLInputElement).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect.element(account).toBeChecked();
+    const el = group.element();
+    expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth + 1);
+    await page.getByRole('button', { name: /取\s*消/ }).click();
   } finally {
     app.unmount();
     host.remove();

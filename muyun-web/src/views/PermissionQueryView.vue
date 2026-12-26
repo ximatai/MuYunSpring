@@ -7,7 +7,7 @@ import type {
   RolePermissionOverview,
   UserSelectorItem,
 } from '@muyun/web-contracts';
-import { presentPlatformError } from '@muyun/platform-components';
+import { ManagementTabs, presentPlatformError } from '@muyun/platform-components';
 import { UiButton, UiEmpty, UiInput, UiSelect, UiSpin } from '@muyun/vue-ui-antdv';
 import { createRoleGrantClient } from './roleGrantClient';
 import { membershipLabels } from './roleMembership';
@@ -45,6 +45,10 @@ const overview = computed(() => {
 });
 const loading = ref(false);
 const mode = ref<'overview' | 'diagnose'>('overview');
+const tabs = computed(() => [
+  { key: 'overview', title: t('platform.role.overview', '权限概览') },
+  { key: 'diagnose', title: t('platform.role.diagnosis', '权限诊断') },
+]);
 const moduleAlias = ref('');
 const actionCode = ref('');
 const recordId = ref('');
@@ -150,7 +154,8 @@ async function chooseAccount(value: unknown) {
     if (accountRevision === request) loading.value = false;
   }
 }
-function changeMode(next: 'overview' | 'diagnose') {
+function changeMode(next: string) {
+  if (next !== 'overview' && next !== 'diagnose') return;
   mode.value = next;
   if (scroll.value) scroll.value.scrollTop = 0;
 }
@@ -234,6 +239,7 @@ onBeforeUnmount(() => {
       <h2>{{ t('platform.role.inspection', '权限查询') }}</h2>
       <RoleTenantPicker v-if="system" v-model:value="tenant" />
       <UiSelect
+        class="account-select"
         :disabled="system && !tenant"
         :value="selected || undefined"
         :options="options"
@@ -270,14 +276,13 @@ onBeforeUnmount(() => {
       />
     </div>
     <template v-else>
-      <nav>
-        <UiButton type="text" :selected="mode === 'overview'" @click="changeMode('overview')">
-          {{ t('platform.role.overview', '权限概览') }}
-        </UiButton>
-        <UiButton type="text" :selected="mode === 'diagnose'" @click="changeMode('diagnose')">
-          {{ t('platform.role.diagnosis', '权限诊断') }}
-        </UiButton>
-      </nav>
+      <ManagementTabs
+        class="query-tabs"
+        :tabs="tabs"
+        :label="t('platform.role.inspection', '权限查询')"
+        :active-key="mode"
+        @update:active-key="changeMode"
+      />
       <div ref="scroll" class="scroll">
         <div v-if="mode === 'overview'" class="overview">
           <section>
@@ -374,30 +379,28 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   background: var(--muyun-surface);
-  border: 1px solid var(--muyun-border-color);
+  border: 1px solid var(--muyun-border);
   border-radius: 10px;
   container: permission-query / inline-size;
   overflow: hidden;
   font-size: 14px;
 }
 header,
-nav,
 .fields {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  padding: 18px 22px;
+  padding: 16px 16px 8px;
   gap: 12px;
 }
-header :deep(.ant-select) {
+header :deep(.account-select) {
   flex: 1 1 200px;
   max-width: 430px;
   min-width: 0;
 }
-nav {
-  padding-top: 0;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--muyun-border-color);
+.query-tabs {
+  flex-shrink: 0;
+  margin-inline: 16px;
 }
 h2,
 h3 {
@@ -422,7 +425,7 @@ small {
 .scroll {
   min-height: 0;
   overflow: auto;
-  padding: 20px 22px;
+  padding: 16px;
 }
 .overview {
   display: grid;
@@ -433,7 +436,7 @@ small {
   display: grid;
   gap: 4px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--muyun-border-color);
+  border-bottom: 1px solid var(--muyun-border);
 }
 .admin {
   background: var(--muyun-selected);
@@ -456,8 +459,10 @@ small {
   .overview {
     grid-template-columns: minmax(0, 1fr);
   }
+  .query-tabs {
+    margin-inline: 12px;
+  }
   header,
-  nav,
   .scroll {
     padding: 12px;
   }

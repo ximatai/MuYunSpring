@@ -220,6 +220,7 @@ onBeforeUnmount(() => {
       <strong>{{ type === 'account' ? person(s) : job(s) }}</strong>
       <small v-if="!s.active">{{ t('platform.role.inactive-member', '该账号或任职已不可用') }}</small>
       <UiSelect
+        class="role-select"
         mode="multiple"
         show-search
         :options="choices"
@@ -278,11 +279,10 @@ label {
   display: grid;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--muyun-border-color);
   border-radius: 6px;
   margin: 12px 0;
 }
-label :deep(.ant-select) {
+label :deep(.role-select) {
   min-width: 0;
 }
 section {
@@ -290,7 +290,7 @@ section {
 }
 .origin {
   padding: 12px 0;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
 }
 .origin small {
   flex-basis: 100%;

@@ -149,12 +149,11 @@ p {
 }
 details {
   margin: 14px 0;
-  border: 1px solid var(--muyun-border-color);
   border-radius: 8px;
   overflow: hidden;
 }
 summary {
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
   cursor: pointer;
   padding: 12px;
   font-weight: 600;
@@ -166,7 +165,7 @@ summary {
   padding: 10px 14px;
   gap: 10px;
   font-size: 13px;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   overflow-wrap: anywhere;
 }
 .entry > span:nth-child(3) {

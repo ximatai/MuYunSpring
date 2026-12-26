@@ -288,8 +288,9 @@ export function useRoleManagement() {
     compactList.value = false;
     await select(role);
   }
-  async function chooseTab(next: RoleTab) {
-    if (tab.value === next || busy.value) return;
+  async function chooseTab(key: string) {
+    const next = tabs.value.find((item) => item.key === key)?.key;
+    if (!next || tab.value === next || busy.value) return;
     if (!((next === 'permissions' || next === 'scopes') && permissionsTab.value)) {
       if (!(await discard())) return;
       if (dirty.value) reset();

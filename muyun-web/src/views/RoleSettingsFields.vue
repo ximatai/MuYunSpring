@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { Role, RoleSharePolicy } from '@muyun/web-contracts';
 import { useLanguageContext } from '@muyun/web-core';
-import { UiInput, UiTextArea, UiSelect } from '@muyun/vue-ui-antdv';
+import { UiInput, UiRadioGroup, UiTextArea, UiSelect } from '@muyun/vue-ui-antdv';
 import type { RoleFormMode } from './useRoleManagement';
 import { rolePresentation } from './rolePresentation';
 import RoleGroupMemberSelector from './RoleGroupMemberSelector.vue';
@@ -21,6 +21,18 @@ function change(fields: Partial<Role>) {
 const language = useLanguageContext();
 const t = language.t;
 const { assignment } = rolePresentation(language);
+const assignmentOptions = computed(() => [
+  {
+    value: 'employment',
+    label: t('platform.role.by-job', '按任职分配'),
+    description: t('platform.role.job-help', '可按任职所在的部门或机构限制数据。'),
+  },
+  {
+    value: 'account',
+    label: t('platform.role.by-account', '按账号分配'),
+    description: t('platform.role.account-help', '与岗位无关，可按本人归属、负责或参与限制数据。'),
+  },
+]);
 const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() => {
   const own = { value: 'private' as const, label: t('platform.role.private', '仅限当前范围') };
   switch (props.record.ownerScopeType) {
@@ -48,7 +60,6 @@ const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() =>
         :autofocus="!!mode"
         required
         :disabled="disabled"
-        :placeholder="t('platform.role.name-example', '例如，销售主管')"
         @update:value="change({ title: $event })"
       />
     </label>
@@ -62,39 +73,16 @@ const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() =>
     </p>
     <template v-else>
       <fieldset v-if="mode === 'standard'">
-        <legend>{{ t('platform.role.who', '这个角色分配给谁？') }}</legend>
-        <label :class="{ chosen: record.assignmentType === 'employment' }">
-          <input
-            :checked="record.assignmentType === 'employment'"
-            type="radio"
-            name="assignmentType"
-            value="employment"
-            :disabled="disabled"
-            @change="change({ assignmentType: 'employment' })"
-          />
-          <span
-            >{{ t('platform.role.by-job', '按任职分配') }} · {{ t('platform.role.recommended', '推荐')
-            }}<small>{{
-              t('platform.role.job-help', '适合岗位职责。可按任职所在部门、机构限制数据。')
-            }}</small></span
-          >
-        </label>
-        <label :class="{ chosen: record.assignmentType === 'account' }">
-          <input
-            :checked="record.assignmentType === 'account'"
-            type="radio"
-            name="assignmentType"
-            value="account"
-            :disabled="disabled"
-            @change="change({ assignmentType: 'account' })"
-          />
-          <span
-            >{{ t('platform.role.by-account', '按账号分配')
-            }}<small>{{
-              t('platform.role.account-help', '适合与岗位无关的权限。可按本人归属、负责或参与限制数据。')
-            }}</small></span
-          >
-        </label>
+        <legend>{{ t('platform.role.assignment', '分配方式') }}</legend>
+        <UiRadioGroup
+          appearance="cards"
+          :aria-label="t('platform.role.assignment', '分配方式')"
+          :options="assignmentOptions"
+          :value="record.assignmentType"
+          :disabled="disabled"
+          @update:value="change({ assignmentType: $event === 'account' ? 'account' : 'employment' })"
+        />
+        <small>{{ t('platform.role.fixed', '创建后不能更改分配方式和管理范围。') }}</small>
       </fieldset>
       <template v-else-if="mode === 'group'">
         <p>
@@ -148,14 +136,13 @@ const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() =>
 <style scoped>
 .role-form,
 label,
-fieldset,
-fieldset label span {
+fieldset {
   display: grid;
   gap: 8px;
   min-width: 0;
 }
 .role-form {
-  gap: 18px;
+  gap: 16px;
   max-width: 650px;
   padding: 12px 0;
 }
@@ -168,26 +155,6 @@ legend {
 }
 legend {
   margin-bottom: 8px;
-}
-fieldset label {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 12px;
-  border: 1px solid var(--muyun-border-color);
-  border-radius: 8px;
-  cursor: pointer;
-}
-fieldset label span {
-  gap: 3px;
-}
-fieldset label.chosen {
-  border-color: var(--muyun-primary);
-  background: var(--muyun-selected);
-}
-input[type='radio'] {
-  margin-top: 4px;
-  accent-color: var(--muyun-primary);
 }
 small,
 p {

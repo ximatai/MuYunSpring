@@ -173,7 +173,7 @@ section {
   color: var(--muyun-primary);
 }
 .unsupported {
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
   color: var(--muyun-text-muted);
 }
 .denied {
@@ -194,7 +194,7 @@ p {
   gap: 6px 16px;
   align-items: center;
   flex-wrap: wrap;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
 }
 .evidence > div {
   flex: 1 1 190px;

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import type { RolePermissionAction } from '@muyun/web-contracts';
 import { useLanguageContext } from '@muyun/web-core';
-import { UiCheckbox } from '@muyun/vue-ui-antdv';
+import { UiCheckbox, UiIcon } from '@muyun/vue-ui-antdv';
 import { isScopeException, validScope, type PermissionDraft } from './rolePermissionDraft';
 import { rolePresentation } from './rolePresentation';
 
@@ -11,7 +11,7 @@ const props = defineProps<{
   action?: RolePermissionAction;
   moduleTitle: string;
   disabled?: boolean;
-  extra?: boolean;
+  showTitle?: boolean;
 }>();
 const emit = defineEmits<{
   grant: [action: RolePermissionAction, value: boolean];
@@ -23,28 +23,32 @@ const title = computed(() => (props.action ? actionTitle(props.action) : ''));
 const scope = computed(() => (props.action ? scopeLabel(props.action, props.draft.defaults) : ''));
 </script>
 <template>
-  <div v-if="action" class="cell" :class="{ extra }" :data-action="action.actionCode">
+  <div v-if="action" class="cell" :class="{ labeled: showTitle }" :data-action="action.actionCode">
     <UiCheckbox
       :checked="!!action.granted"
       :disabled="disabled"
       :aria-label="moduleTitle + ' · ' + title"
       @change="emit('grant', action, $event)"
     >
-      <span :class="{ compact: !extra }">{{ title }}</span>
+      <template v-if="showTitle" #default>{{ title }}</template>
     </UiCheckbox>
     <button
       v-if="scope"
       class="scope-link"
+      aria-haspopup="dialog"
       type="button"
       :disabled="disabled"
       :aria-label="[moduleTitle, title, scope].join(' · ')"
       :class="{ missing: !validScope(action, draft), override: isScopeException(action) }"
       @click="emit('edit', action)"
     >
-      {{ scope }}
+      {{ scope }}<UiIcon v-if="!disabled" name="down" decorative />
     </button>
   </div>
-  <span v-else class="unsupported" :title="language.t('platform.role.unsupported', '模块不支持这个动作')"
+  <span
+    v-else-if="!showTitle"
+    class="unsupported"
+    :title="language.t('platform.role.unsupported', '模块不支持这个动作')"
     >—</span
   >
 </template>
@@ -57,10 +61,16 @@ const scope = computed(() => (props.action ? scopeLabel(props.action, props.draf
   justify-content: center;
   min-height: 42px;
 }
-.extra {
+.labeled {
   align-items: flex-start;
 }
 .scope-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 22px;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -71,6 +81,7 @@ const scope = computed(() => (props.action ? scopeLabel(props.action, props.draf
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
+.scope-link:focus-visible,
 .scope-link:hover:not(:disabled) {
   text-decoration: underline;
   color: var(--muyun-primary);
@@ -85,25 +96,7 @@ const scope = computed(() => (props.action ? scopeLabel(props.action, props.draf
   color: var(--muyun-danger-text);
   font-weight: 600;
 }
-.compact {
-  display: none;
-}
-.cell:not(.extra) :deep(.ant-checkbox-wrapper > span:last-child) {
-  display: none;
-}
 .unsupported {
-  color: var(--muyun-border-color);
-}
-@container role-matrix (max-width: 760px) {
-  .compact,
-  .cell:not(.extra) :deep(.ant-checkbox-wrapper > span:last-child) {
-    display: inline;
-  }
-  .cell {
-    align-items: flex-start;
-  }
-  .unsupported {
-    display: none;
-  }
+  color: var(--muyun-text-muted);
 }
 </style>

@@ -206,6 +206,7 @@ onBeforeUnmount(() => {
           :placeholder="t('platform.role.find-member', '搜索成员、工号或岗位')"
         />
         <UiSelect
+          class="source-filter"
           :value="filter"
           :options="filters"
           :allow-clear="false"
@@ -338,7 +339,7 @@ footer {
   max-width: 360px;
   min-width: 0;
 }
-.tools :deep(.ant-select) {
+.tools :deep(.source-filter) {
   min-width: 125px;
 }
 .tools button {
@@ -363,7 +364,7 @@ footer {
 }
 .row {
   padding: 14px 20px;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   font-size: 14px;
   overflow-wrap: anywhere;
 }
@@ -386,7 +387,7 @@ footer span {
   color: var(--muyun-danger-text);
 }
 footer {
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   justify-content: end;
 }
 footer span {

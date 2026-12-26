@@ -120,7 +120,7 @@ summary {
   justify-content: space-between;
   gap: 8px;
   padding: 12px 0;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   font-size: 14px;
 }
 b {

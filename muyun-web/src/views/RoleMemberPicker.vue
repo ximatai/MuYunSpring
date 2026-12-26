@@ -178,7 +178,7 @@ small {
 }
 .person {
   padding: 12px 4px;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   display: flex;
   flex-direction: column;
   gap: 6px;

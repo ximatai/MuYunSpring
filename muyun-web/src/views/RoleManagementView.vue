@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { UiButton, UiEmpty, UiIcon, UiInput, UiModal, UiSpin } from '@muyun/vue-ui-antdv';
+import { ManagementTabs } from '@muyun/platform-components';
 import RoleScopeTree from '../platform-admin-runtime/role/RoleScopeTree.vue';
 import RoleAuthorizationView from './RoleAuthorizationView.vue';
 import RoleSettingsFields from './RoleSettingsFields.vue';
@@ -122,10 +123,16 @@ function collapse(key: string) {
           ><UiIcon name="down" />
         </button>
         <div v-if="canCreate" class="create">
-          <UiButton icon-name="plus" type="primary" :disabled="busy" @click="begin('standard')">
+          <UiButton
+            class="create-role"
+            icon-name="plus"
+            type="primary"
+            :disabled="busy"
+            @click="begin('standard')"
+          >
             {{ t('platform.role.new', '新建角色') }}
           </UiButton>
-          <UiButton :disabled="busy" @click="begin('group')">
+          <UiButton class="create-role" :disabled="busy" @click="begin('group')">
             {{ t('platform.role.new-group', '新建角色组') }}
           </UiButton>
         </div>
@@ -220,18 +227,14 @@ function collapse(key: string) {
           <UiButton @click="refresh">{{ t('platform.role.retry', '重新加载') }}</UiButton>
         </div>
         <template v-else>
-          <nav :aria-label="t('platform.role.management', '角色管理')">
-            <button
-              v-for="item in tabs"
-              :key="item.key"
-              type="button"
-              :aria-current="item.key === tab ? 'page' : undefined"
-              :disabled="busy"
-              @click="chooseTab(item.key)"
-            >
-              {{ item.title }}
-            </button>
-          </nav>
+          <ManagementTabs
+            class="role-tabs"
+            :tabs="tabs"
+            :active-key="tab"
+            :label="t('platform.role.management', '角色管理')"
+            :disabled="busy"
+            @update:active-key="chooseTab"
+          />
           <RoleAuthorizationView
             v-if="permissionsTab && draft && summary"
             :key="current.id"
@@ -258,7 +261,6 @@ function collapse(key: string) {
           />
           <div v-else class="form-body body">
             <template v-if="tab === 'group'">
-              <h3>{{ t('platform.role.includes', '包含的角色') }}</h3>
               <p>
                 {{
                   t(
@@ -430,7 +432,7 @@ function collapse(key: string) {
   overflow: hidden;
   border-radius: 10px;
   background: var(--muyun-surface);
-  border: 1px solid var(--muyun-border-color);
+  border: 1px solid var(--muyun-border);
 }
 aside,
 article {
@@ -440,10 +442,10 @@ article {
   flex-direction: column;
 }
 aside {
-  padding: 16px 14px 0;
+  padding: 16px 12px 0;
   gap: 12px;
   background: var(--muyun-hover-subtle);
-  border-inline-end: 1px solid var(--muyun-border-color);
+  border-inline-end: 1px solid var(--muyun-border);
 }
 header,
 .headline,
@@ -452,7 +454,6 @@ header,
 .list-group,
 .role-row,
 .meta,
-nav,
 footer,
 .lifecycle {
   display: flex;
@@ -476,19 +477,19 @@ header {
   justify-content: space-between;
   padding-inline: 4px;
 }
-button:not(.ant-btn) {
+:is(.role-row, .list-group, .scope) {
   font: inherit;
   color: inherit;
   border: 0;
   background: transparent;
   cursor: pointer;
 }
-button:not(.ant-btn):disabled {
+:is(.role-row, .list-group, .scope):disabled {
   cursor: default;
 }
-button.scope {
+.scope {
   padding: 9px 10px;
-  border: 1px solid var(--muyun-border-color);
+  border: 1px solid var(--muyun-border);
   border-radius: 6px;
   background: var(--muyun-surface);
   font-size: 13px;
@@ -513,7 +514,7 @@ footer p {
   display: grid;
   grid-template-columns: 1fr 1fr;
 }
-.create :deep(button) {
+.create > .create-role {
   padding-inline: 6px;
   white-space: normal;
   height: auto;
@@ -560,14 +561,14 @@ button.list-group {
   font-weight: 600;
 }
 .role-heading {
-  padding: 18px 20px 0;
+  padding: 16px 16px 0;
 }
 .headline {
   flex-wrap: wrap;
   gap: 12px;
 }
 .headline h2 {
-  font-size: 20px;
+  font-size: 18px;
 }
 .copy-role {
   margin-inline-start: auto;
@@ -576,7 +577,7 @@ button.list-group {
   font-size: 12px;
   border-radius: 4px;
   padding: 3px 8px;
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
 }
 .meta {
   flex-wrap: wrap;
@@ -591,27 +592,13 @@ button.list-group {
 .callout {
   padding: 10px 12px;
   margin-top: 12px;
-  background: var(--muyun-surface-muted);
+  background: var(--muyun-page-bg);
   border-radius: 6px;
   line-height: 1.6;
 }
-nav {
-  padding: 6px 20px 0;
-  gap: 24px;
-  overflow: auto;
+.role-tabs {
   flex-shrink: 0;
-  border-bottom: 1px solid var(--muyun-border-color);
-}
-nav button:not(.ant-btn) {
-  white-space: nowrap;
-  padding: 12px 0;
-  border-bottom: 2px solid transparent;
-}
-nav button[aria-current='page'],
-nav button:hover:not(.ant-btn) {
-  color: var(--muyun-primary);
-  border-bottom-color: var(--muyun-primary);
-  font-weight: 500;
+  margin: 8px 16px 0;
 }
 .body,
 .center {
@@ -632,7 +619,7 @@ nav button:hover:not(.ant-btn) {
   color: var(--muyun-text-muted);
 }
 .form-body {
-  padding: 18px 20px;
+  padding: 16px;
   overflow: auto;
 }
 .form-body p {
@@ -641,12 +628,12 @@ nav button:hover:not(.ant-btn) {
 }
 .lifecycle {
   padding-top: 16px;
-  border-top: 1px solid var(--muyun-border-color);
+  border-top: 1px solid var(--muyun-border);
   margin-top: 20px;
 }
 footer {
-  padding: 12px 20px;
-  border-top: 1px solid var(--muyun-border-color);
+  padding: 12px 16px;
+  border-top: 1px solid var(--muyun-border);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -685,9 +672,8 @@ footer p {
   .headline h2 {
     font-size: 18px;
   }
-  nav {
-    padding: 4px 12px 0;
-    gap: 16px;
+  .role-tabs {
+    margin: 8px 12px 0;
   }
   footer {
     padding: 10px 12px;
