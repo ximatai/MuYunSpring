@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
   providePageLayout,
@@ -12,7 +12,7 @@ import PermissionQueryView from '@/views/PermissionQueryView.vue';
 import RoleManagementView from '@/views/RoleManagementView.vue';
 import { UiThemeProvider, uiThemeSkins } from '@muyun/vue-ui-antdv';
 import PermissionDiagnosis from '@/views/PermissionDiagnosis.vue';
-import { explanation, overview, roleHttp } from './roleFixtures';
+import { explanation, overview, roleHttp, roles } from './roleFixtures';
 import '@/styles.css';
 import '@muyun/vue-ui-antdv/styles.css';
 
@@ -297,6 +297,59 @@ it.each(uiThemeSkins)(
       expect(getComputedStyle(panel.get('div').element).color).toBe(color(theme.support.text));
     } finally {
       wrapper.unmount();
+    }
+  },
+);
+
+it.each([false, true])(
+  'reveals a newly created role on a later page in a folded group (compact %s)',
+  async (compact) => {
+    let inserted = false;
+    const { app, host } = await mountPage(false, (req) => {
+      if (req.path === '/iam.role/insert') {
+        inserted = true;
+        return { data: roles[1], changeSetId: 'create-role' };
+      }
+      if (req.path !== '/iam.role/query') return;
+      const { pageNum, pageSize } = (req.body as { page: { pageNum: number; pageSize: number } }).page;
+      const records =
+        pageNum === 1
+          ? Array.from({ length: 100 }, (_, i) =>
+              i === 0 ? roles[0]! : { ...roles[0]!, id: 'area-' + i, title: '区域经理 ' + i },
+            )
+          : [roles[1]!];
+      return {
+        records,
+        pageNum,
+        pageSize,
+        pages: inserted ? 2 : 1,
+        total: inserted ? 101 : 100,
+        totalKnown: true,
+      };
+    });
+    try {
+      if (compact) await page.viewport(390, 790);
+      await userEvent.click(app.get('.list-group').element);
+      await page.getByRole('button', { name: /新建角色$/ }).click();
+      await page.getByRole('dialog').getByRole('textbox').first().fill('销售顾问');
+      await page.getByRole('button', { name: '创建并配置', exact: true }).click();
+      const revealed = () => {
+        const list = app.get('aside .list').element;
+        const row = app.get('[data-role-id="consultant"][aria-current="true"]').element;
+        const view = list.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        expect(list.scrollTop).toBeGreaterThan(0);
+        expect(bounds.height).toBeGreaterThan(0);
+        expect(bounds.top).toBeGreaterThanOrEqual(view.top - 1);
+        expect(bounds.bottom).toBeLessThanOrEqual(view.bottom + 1);
+        expect(document.scrollingElement?.scrollTop).toBe(0);
+      };
+      await expect.element(page.getByRole('tab', { name: '功能权限', exact: true })).toBeVisible();
+      if (compact) await page.getByRole('button', { name: '角色列表', exact: true }).click();
+      await vi.waitFor(revealed);
+    } finally {
+      app.unmount();
+      host.remove();
     }
   },
 );

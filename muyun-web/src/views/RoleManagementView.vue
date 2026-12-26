@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { UiButton, UiEmpty, UiIcon, UiInput, UiModal, UiSpin } from '@muyun/vue-ui-antdv';
 import {
+  useExplorerSelectionVisibility,
   ManagementTabs,
   ManagementWorkspace,
   ManagementExplorerColumn,
@@ -46,6 +47,7 @@ const {
   memberDirty,
   memberBusy,
   membersRevision,
+  missingRole,
   creating,
   error,
   roleError,
@@ -81,6 +83,13 @@ function resumeCurrent() {
   compactList.value = false;
 }
 const collapsed = ref(new Set<string>());
+const roleList = ref<HTMLElement>();
+watch(current, (role) => {
+  if (!role) return;
+  const section = sections.value.find((s) => s.items.some((item) => item.id === role.id));
+  if (section) collapsed.value.delete(section.key);
+});
+useExplorerSelectionVisibility(roleList, () => (filteredOut.value ? undefined : current.value?.id));
 const formTitle = computed(() =>
   creating.value?.mode === 'group'
     ? t('platform.role.new-group', '新建角色组')
@@ -162,7 +171,10 @@ function collapse(key: string) {
               :placeholder="t('platform.role.search', '搜索角色名称或说明')"
               @update:value="collapsed.clear()"
             />
-            <div class="list">
+            <small v-if="missingRole !== undefined" role="status">{{
+              t('platform.role.target-missing', '列表中未找到目标角色，请刷新或重新选择。')
+            }}</small>
+            <div ref="roleList" class="list">
               <UiSpin v-if="loading" :tip="t('platform.role.loading', '正在加载角色')" />
               <UiButton v-else-if="error" @click="refresh">
                 {{ t('platform.role.retry', '重新加载') }}

@@ -69,6 +69,8 @@ export function useRoleManagement() {
   const memberDirty = ref(false);
   const memberBusy = ref(false);
   const membersRevision = ref(0);
+  const pendingTarget = shallowRef<{ id: string; tab?: RoleTab }>();
+  const missingRole = computed(() => (!loading.value && !error.value ? pendingTarget.value?.id : undefined));
   const compactList = ref(true);
   let revision = 0;
   const permissionsTab = computed(() => tab.value === 'permissions' || tab.value === 'scopes');
@@ -194,7 +196,9 @@ export function useRoleManagement() {
   async function select(role: IdentifiedRole, wanted?: RoleTab) {
     const request = ++revision;
     clearRole();
+    pendingTarget.value = undefined;
     current.value = role;
+    settings.value = { ...role };
     if (moduleFilters.roleId !== role.id) {
       Object.assign(moduleFilters, { roleId: role.id, keyword: '', application: '', filter: 'all' });
     }
@@ -203,7 +207,6 @@ export function useRoleManagement() {
       context.invalidateRecordActions?.([role.id]);
       await context.recordActions(role.id);
       if (request !== revision) return;
-      settings.value = { ...role };
       if (canPermissions.value) {
         const result = await client.workspace(role.id);
         if (request !== revision) return;
@@ -229,6 +232,7 @@ export function useRoleManagement() {
     const request = ++revision;
     loading.value = true;
     error.value = false;
+    pendingTarget.value = id === undefined ? undefined : { id, tab: wanted };
     clearRole();
     roles.value = [];
     try {
@@ -260,6 +264,11 @@ export function useRoleManagement() {
           break;
       }
       roles.value = Array.from(result.values());
+      if (id !== undefined && !result.has(id)) {
+        // Never substitute another editable role after a save or targeted refresh.
+        compactList.value = true;
+        return;
+      }
       const first =
         result.get(id || '') ??
         roles.value.find((r) => r.enabled !== false && !r.systemManaged && r.roleKind !== 'group') ??
@@ -277,7 +286,10 @@ export function useRoleManagement() {
     }
   }
   async function refresh() {
-    if (await discard()) await load(current.value?.id, tab.value);
+    if (!(await discard())) return;
+    const target = pendingTarget.value;
+    if (target) await load(target.id, target.tab);
+    else await load(current.value?.id, tab.value);
   }
   async function chooseRole(role: IdentifiedRole) {
     if (role.id === current.value?.id) {
@@ -286,7 +298,7 @@ export function useRoleManagement() {
     }
     if (!(await discard())) return;
     compactList.value = false;
-    await select(role);
+    await select(role, tab.value);
   }
   async function chooseTab(key: string) {
     const next = tabs.value.find((item) => item.key === key)?.key;
@@ -339,6 +351,7 @@ export function useRoleManagement() {
     if (busy.value) return;
     saving.value = true;
     try {
+      const created = !!creating.value;
       const receipt = await operation();
       creating.value = undefined;
       reviewing.value = false;
@@ -350,7 +363,7 @@ export function useRoleManagement() {
         phase: 'action',
         fallbackMessage: t('platform.role.saved', '角色已保存'),
       });
-      await load(receipt.id, receipt.tab);
+      await load(receipt.id ?? (created ? '' : undefined), receipt.tab);
     } catch (cause) {
       presentPlatformError(cause, { language, source: 'role-management', phase: 'action' });
     } finally {
@@ -476,6 +489,7 @@ export function useRoleManagement() {
     memberDirty,
     memberBusy,
     membersRevision,
+    missingRole,
     dirty,
     creating,
     error,

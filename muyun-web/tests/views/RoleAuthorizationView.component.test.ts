@@ -239,14 +239,43 @@ it('loads members in a separate draft and never offers direct removal of inherit
   await button('撤销修改').trigger('click');
   expect(dirty()).toBe(false);
 });
+it('keeps the current tab for compatible roles and falls back when the new role has different tabs', async () => {
+  const { wrapper, button, requests } = await setup();
+  const select = async (id: string) => {
+    await wrapper.get('[data-role-id="' + id + '"]').trigger('click');
+    await flushPromises();
+  };
+  const active = () => wrapper.get('[role="tab"][aria-selected="true"]').text();
+  await button('角色成员').trigger('click');
+  await flushPromises();
+  await select('consultant');
+  expect(active()).toBe('角色成员');
+  expect(requests.some((r) => r.path.endsWith('/consultant/employment-members'))).toBe(true);
+  await select('auditor');
+  expect(active()).toBe('角色成员');
+  expect(requests.some((r) => r.path.endsWith('/auditor/account-members'))).toBe(true);
+  await button('数据范围').trigger('click');
+  await flushPromises();
+  await select('sales');
+  expect(active()).toBe('数据范围');
+  await select('group');
+  expect(active()).toBe('包含的角色');
+  await select('sales');
+  expect(active()).toBe('功能权限');
+});
+
 it('uses the backend scope defaults when creating a role and hides technical inputs', async () => {
   const { button, requests, wrapper } = await setup((req) =>
-    req.path.endsWith('/insert') ? { data: { id: 'sales', title: '测试' } } : undefined,
+    req.path.endsWith('/insert')
+      ? { data: { id: 'sales', title: '测试' }, changeSetId: 'create-role' }
+      : undefined,
   );
   await button('新建角色').trigger('click');
   await flushPromises();
   const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
   expect(document.body.textContent).toContain('按任职分配');
+  expect(document.body.textContent).toContain('本人、所在部门或机构');
+  expect(document.body.textContent).toContain('不随任职变化');
   modal.getComponent(UiInput).vm.$emit('update:value', '测试');
   await flushPromises();
   modal.vm.$emit('confirm');
@@ -593,4 +622,62 @@ it('distinguishes namesakes in the visible matrix and keeps names stable when fi
   wrapper.get('.matrix').getComponent(UiInput).vm.$emit('update:value', 'sales.m0');
   await flushPromises();
   expect(moduleLabel(0)).toContain('销售管理 / 客户管理 · sales.m0');
+});
+
+it('does not open a different role when the saved role is absent from the refreshed list', async () => {
+  const { wrapper, button, requests, dirty } = await setup((req) =>
+    req.path.endsWith('/copy') ? { data: 'not-in-list' } : undefined,
+  );
+  await button('复制角色').trigger('click');
+  await flushPromises();
+  const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  modal.getComponent(UiInput).vm.$emit('update:value', '暂不可见');
+  await flushPromises();
+  modal.vm.$emit('confirm');
+  await flushPromises();
+  expect(wrapper.get('aside [role="status"]').text()).toContain('未找到目标角色');
+  expect(wrapper.find('article').exists()).toBe(false);
+  expect(wrapper.find('.role-row[aria-current="true"]').exists()).toBe(false);
+  expect(requests.filter((r) => r.path.endsWith('/sales/permissions'))).toHaveLength(1);
+  expect(dirty()).toBe(false);
+  await wrapper.get('[data-role-id="consultant"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('未找到目标角色');
+  expect(wrapper.find('article').exists()).toBe(true);
+});
+it('retries the targeted role after a failed save refresh without opening the first role', async () => {
+  let queries = 0;
+  const { wrapper, button, requests } = await setup((req) => {
+    if (req.path.endsWith('/copy')) return { data: 'consultant' };
+    if (req.path === '/iam.role/query' && ++queries === 2) throw new Error('offline');
+  });
+  await button('角色成员').trigger('click');
+  await flushPromises();
+  await button('复制角色').trigger('click');
+  await flushPromises();
+  const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  modal.getComponent(UiInput).vm.$emit('update:value', '顾问');
+  await flushPromises();
+  modal.vm.$emit('confirm');
+  await flushPromises();
+  expect(wrapper.find('article').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('未找到目标角色');
+  await button('重新加载').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.role-row[aria-current="true"]').attributes('data-role-id')).toBe('consultant');
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe('功能权限');
+  expect(requests.filter((r) => r.path.endsWith('/sales/permissions'))).toHaveLength(1);
+});
+
+it('does not mistake a failed role action lookup for an unsaved edit', async () => {
+  const { wrapper, dirty } = await setup((req) =>
+    req.path.endsWith('/actions/consultant') ? Promise.reject(new Error('denied')) : undefined,
+  );
+  await wrapper.get('[data-role-id="consultant"]').trigger('click');
+  await flushPromises();
+  expect(dirty()).toBe(false);
+  await wrapper.get('[data-role-id="sales"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.role-row[aria-current="true"]').attributes('data-role-id')).toBe('sales');
+  expect(confirmAction).not.toHaveBeenCalled();
 });

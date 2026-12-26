@@ -25,12 +25,12 @@ const assignmentOptions = computed(() => [
   {
     value: 'employment',
     label: t('platform.role.by-job', '按任职分配'),
-    description: t('platform.role.job-help', '可按任职所在的部门或机构限制数据。'),
+    description: t('platform.role.job-help', '绑定具体任职，可按本人、所在部门或机构限定数据范围。'),
   },
   {
     value: 'account',
     label: t('platform.role.by-account', '按账号分配'),
-    description: t('platform.role.account-help', '与岗位无关，可按本人归属、负责或参与限制数据。'),
+    description: t('platform.role.account-help', '直接授予账号，不随任职变化。'),
   },
 ]);
 const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() => {
