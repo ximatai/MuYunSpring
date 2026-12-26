@@ -1366,9 +1366,11 @@ class AccountHttpIT extends ApplicationHttpFixture {
         insertUser(tenantId, viewUserId, "rv_user_" + suffix);
         insertUser(tenantId, visibleRecordId, "rv_record_" + suffix);
         insertUser(otherTenantId, outsideRecordId, "rv_outside_" + suffix);
-        jdbcTemplate.update("update iam_user set password_status = ? where id in (?, ?, ?)", "NORMAL", viewUserId,
-                visibleRecordId, outsideRecordId);
         grantTenantScopedEmploymentAction(tenantId, viewUserId, "view_" + suffix, PlatformAction.VIEW);
+        String employeeId = "rv_target_emp_" + suffix;
+        insertEmployee(tenantId, employeeId, "rv_org_view_" + suffix, "rv_dept_view_" + suffix,
+                "VIEW-" + suffix, "Visible employee", false);
+        insertEmployeeAccount(tenantId, "rv_target_link_" + suffix, employeeId, visibleRecordId, false);
 
         HttpHeaders viewHeaders = bearerHeaders(issueActiveSessionToken(tenantId, viewUserId, "reference_view"));
         ResponseEntity<JsonNode> descriptor = restTemplate.exchange(
@@ -1385,6 +1387,9 @@ class AccountHttpIT extends ApplicationHttpFixture {
         assertThat(visibleDetail.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(visibleDetail.getBody()).isNotNull();
         assertThat(visibleDetail.getBody().path("id").asText()).isEqualTo(visibleRecordId);
+        assertThat(visibleDetail.getBody().path("employeeNo").asText()).isEqualTo("VIEW-" + suffix);
+        assertThat(visibleDetail.getBody().path("employeeTitle").asText()).isEqualTo("Visible employee");
+        assertThat(visibleDetail.getBody().has("employeeId")).isFalse();
 
         String adminSession = issueSuperAdminSessionToken();
         try {
@@ -1412,7 +1417,6 @@ class AccountHttpIT extends ApplicationHttpFixture {
 
         String sourceQueryUserId = "rsq_user_" + suffix;
         insertUser(tenantId, sourceQueryUserId, "rsq_user_" + suffix);
-        jdbcTemplate.update("update iam_user set password_status = ? where id = ?", "NORMAL", sourceQueryUserId);
         grantLoginAuditQueryOnlyRole(tenantId, sourceQueryUserId);
         insertLoginAuditEvent("reference-source-" + suffix, tenantId, "source_operator_" + suffix,
                 "source-query", Instant.parse("2030-01-01T00:00:00Z"));

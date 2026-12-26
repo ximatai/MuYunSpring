@@ -18,6 +18,10 @@
 
 当前运行态已沉淀 `RelationProjectionReadService` 作为读投影门面，统一编排必需字段收集、SQL plan 构建、分页执行和响应字段边界。静态列表入口只负责把静态模块编译成 `RecordReadProjection` 后调用该门面；动态列表入口通过 `DynamicRelationProjectionReadService` 把 `uiConfigId` 字段和运行态模块定义编译到同一组 definition/projection 后复用该门面。
 
+静态详情可在单条记录通过可见性校验和字段输出处理后显式调用 `StaticRecordReadProjectionService.projectDetail`。当前接入点是用户详情，用于展示绑定职员的工号和姓名。读取限定在本次已授权的 `VIEW`、同一记录、租户和可用版本内，复用原动作的数据范围与软删条件。仅补充详情布局中固定可见、只读且通过字段读取策略的已声明投影，按 `VIEW` 保护输出。没有唯一结果时保留原详情。附加字段只随该对象的 HTTP 响应输出，不覆盖实体字段，也不要求列表权限或借用列表结果。
+
+SQL 计划将仅为数据范围条件补入的主表列单列为 `scopePredicateFields`。仅在编译过滤条件时使用这些列，身份分页和业务内容排序保留此边界。它们不会扩大外部查询能力，也不能据此排序、分组、聚合或追加到响应中。
+
 `ProjectionQueryDescriptor` 是 SQL 投影路径的能力描述契约，用于表达当前投影是否支持 SQL 查询、回退原因、输出字段、内部读取字段、可查询字段、可排序字段和响应字段边界。Web 层应消费 descriptor 做排序/筛选准入和回退判断，而不是自行推断某个字段是否能进入投影 SQL。
 
 当前 SQL plan 已携带 `ProjectionGraph`。静态引用、动态 `ONE` 引用投影和 post-read transform 会先进入 graph；`1:1 / N:1` reference projection 的 SQL select/join 已由 graph edge/node 驱动。legacy relation join、字段保护和字典标题执行仍保留现有适配路径，后续再继续收敛为 graph transform 执行。

@@ -232,7 +232,9 @@ public class UserAccountWebController extends StaticModuleWebControllerAdapter<U
             UserAccount record = RecordReadSupport.requireVisible(UserAccountService.MODULE_ALIAS, id,
                     service().selectForView(id));
             requireMenuEntryRecord(PlatformAction.VIEW, record);
-            return WebOutputSupport.record(service(), record, FieldOutputContext.VIEW);
+            UserAccount visible = WebOutputSupport.record(service(), record, FieldOutputContext.VIEW);
+            return staticRecordReadProjectionService == null ? visible
+                    : staticRecordReadProjectionService.projectDetail(service(), visible);
         });
     }
 

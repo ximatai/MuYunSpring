@@ -11,6 +11,8 @@ import net.ximatai.muyun.database.core.orm.PageResult;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.CrudAbility;
 import net.ximatai.muyun.spring.ability.DataScopeAbility;
+import net.ximatai.muyun.spring.common.model.contract.EntityContract;
+import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.exception.ErrorScope;
 import net.ximatai.muyun.spring.common.exception.PlatformErrorCodes;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
@@ -113,6 +115,38 @@ public class StaticRecordReadProjectionService {
                 ? new RelationProjectionReadService()
                 : relationProjectionReadService;
         this.optionSourceRegistry = optionSourceRegistry;
+    }
+
+    /**
+     * Opt-in extension of a single, already authorized VIEW response. The entity remains the domain
+     * result. Only the matching HTTP response receives the additional read-only display fields.
+     */
+    public <T extends EntityContract> T projectDetail(DataScopeAbility<T> owner, T record) {
+        if (record == null || record.getId() == null || record.getTenantId() == null
+                || record.getTenantId().isBlank() || Boolean.TRUE.equals(record.getDeleted())
+                || !TenantContext.hasContext() || !TenantContext.matchesCurrentTenant(record)) return record;
+        String alias = owner.getModuleAlias();
+        var definition = staticModuleDefinitionCatalog.find(alias).orElse(null);
+        if (definition == null || definition.readProjections().isEmpty()
+                || definition.modelClass() == null || !definition.modelClass().isInstance(record)) return record;
+        var plan = executionPlan(alias).orElse(null);
+        var action = ActionExecutionContextHolder.current().orElse(null);
+        if (plan == null || plan.uiDescriptor() == null || action == null) return record;
+        var projection = RecordReadProjectionPlanner.detail(plan, definition, owner, record.getId(), action);
+        if (projection == null || projection.outputFields().isEmpty()) return record;
+
+        Criteria key = Criteria.of().eq("id", record.getId()).eq("tenantId", record.getTenantId());
+        if (record.getVersion() != null) key.eq("version", record.getVersion());
+        var scope = owner.readScopeByPolicy(action.actionPolicy(), key);
+        var row = owner.withDataScopeTenant(scope, () -> relationProjectionReadService.detail(
+                staticModuleDefinitionCatalog.definitions(), definition, projection, owner.activeCriteria(scope.criteria())));
+        var fields = new java.util.LinkedHashMap<String, Object>();
+        for (var field : projection.outputFields()) {
+            String name = field.fieldName();
+            if (row.get(name) != null) fields.put(name, row.get(name));
+        }
+        if (!fields.isEmpty()) StaticModuleWebWireValues.markDetail(record, fields);
+        return record;
     }
 
     public <T> WebPageResponse<T> projectDefaultList(String moduleAlias,

@@ -31,6 +31,7 @@ import net.ximatai.muyun.spring.platform.metadata.RelationRole;
 import net.ximatai.muyun.spring.platform.ui.PlatformPresentationRevision;
 import net.ximatai.muyun.spring.platform.ui.PlatformPresentationRevisionStatus;
 import net.ximatai.muyun.spring.iam.tenant.Tenant;
+import net.ximatai.muyun.spring.iam.user.PasswordStatus;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import net.ximatai.muyun.spring.iam.role.Role;
 import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
@@ -733,7 +734,7 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
                 .containsEntry("employeeTitle", "Alice Employee")
                 .containsEntry("version", 0)
                 .containsEntry("deletedAt", null);
-        assertThat(alice).containsEntry("passwordStatus", "ACTIVE");
+        assertThat(alice).containsEntry("passwordStatus", PasswordStatus.NORMAL.getCode());
         assertThat(alice).doesNotContainKeys("tenantId", "deleted", "createdAt");
         @SuppressWarnings("unchecked")
         Map<String, Object> bob = (Map<String, Object>) firstPage.records().get(1);
@@ -829,6 +830,28 @@ class DynamicQueryHttpIT extends ApplicationHttpFixture {
         assertThat(httpAlice.path("username").asText()).isEqualTo(projectionUsername(tenantId, "alice"));
         assertThat(httpAlice.path("employeeNo").asText()).isEqualTo("E-PROJ-001");
         assertThat(httpAlice.path("employeeTitle").asText()).isEqualTo("Alice Employee");
+
+        var detailHeaders = bearerHeaders(token);
+        detailHeaders.set(CurrentUserWebFilter.TENANT_HEADER, tenantId);
+        for (String name : List.of("alice", "bob", "charlie", "dave")) {
+            var detail = restTemplate.exchange("/iam.user/view/" + projectionUserId(tenantId, name),
+                    HttpMethod.GET, new HttpEntity<>(detailHeaders), JsonNode.class);
+            assertThat(detail.getStatusCode()).as("view %s: %s", name, detail.getBody()).isEqualTo(HttpStatus.OK);
+            JsonNode body = detail.getBody();
+            assertThat(body).isNotNull();
+            assertThat(body.path("id").asText()).isEqualTo(projectionUserId(tenantId, name));
+            for (String hidden : List.of("password", "passwordHash", "employeeId", "employeeOrganizationId",
+                    "employeeDepartmentId", "organizationTitle", "departmentTitle")) {
+                assertThat(body.has(hidden)).as("detail field %s", hidden).isFalse();
+            }
+            if ("alice".equals(name)) {
+                assertThat(body.path("employeeNo").asText()).isEqualTo("E-PROJ-001");
+                assertThat(body.path("employeeTitle").asText()).isEqualTo("Alice Employee");
+            } else {
+                assertThat(body.hasNonNull("employeeNo")).isFalse();
+                assertThat(body.hasNonNull("employeeTitle")).isFalse();
+            }
+        }
 
         ResponseEntity<JsonNode> querySchema = restTemplate.exchange(
                 "/iam.user/query/schema", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);

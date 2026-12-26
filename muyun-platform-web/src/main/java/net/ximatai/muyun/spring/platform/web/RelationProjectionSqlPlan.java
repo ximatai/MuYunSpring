@@ -11,7 +11,20 @@ public record RelationProjectionSqlPlan(String baseSql,
                                         Set<String> responseFields,
                                         List<ViewFieldRef> relationOutputFields,
                                         net.ximatai.muyun.database.core.metadata.DBInfo.Type databaseType,
-                                        ProjectionGraph projectionGraph) {
+                                        ProjectionGraph projectionGraph,
+                                        Set<String> scopePredicateFields) {
+    public RelationProjectionSqlPlan(String baseSql,
+                                     Map<String, Object> baseParams,
+                                     Set<String> queryableFields,
+                                     Set<String> sortableFields,
+                                     Set<String> responseFields,
+                                     List<ViewFieldRef> relationOutputFields,
+                                     net.ximatai.muyun.database.core.metadata.DBInfo.Type databaseType,
+                                     ProjectionGraph projectionGraph) {
+        this(baseSql, baseParams, queryableFields, sortableFields, responseFields, relationOutputFields, databaseType,
+                projectionGraph, Set.of());
+    }
+
     public RelationProjectionSqlPlan(String baseSql,
                                      Map<String, Object> baseParams,
                                      Set<String> queryableFields,
@@ -41,6 +54,7 @@ public record RelationProjectionSqlPlan(String baseSql,
         queryableFields = queryableFields == null ? Set.of() : Set.copyOf(queryableFields);
         sortableFields = sortableFields == null ? Set.of() : Set.copyOf(sortableFields);
         responseFields = responseFields == null ? Set.of() : Set.copyOf(responseFields);
+        scopePredicateFields = scopePredicateFields == null ? Set.of() : Set.copyOf(scopePredicateFields);
         relationOutputFields = relationOutputFields == null ? List.of() : List.copyOf(relationOutputFields);
         databaseType = databaseType == null
                 ? net.ximatai.muyun.database.core.metadata.DBInfo.Type.POSTGRESQL

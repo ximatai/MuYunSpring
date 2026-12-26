@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.platform.web;
 import net.ximatai.muyun.spring.platform.module.StaticModuleReadProjectionDefinition;
 
 import net.ximatai.muyun.database.core.metadata.DBInfo;
+import net.ximatai.muyun.spring.common.schema.PlatformDataScopeSchema;
 import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
 import net.ximatai.muyun.spring.common.util.PlatformNameRules;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityDefinition;
@@ -106,6 +107,7 @@ public final class RelationProjectionQueryPlanner {
         addStandardMainFields(selectFields);
         LinkedHashSet<String> queryableFields = new LinkedHashSet<>(selectFields.keySet());
         LinkedHashSet<String> sortableFields = new LinkedHashSet<>(queryableFields);
+        var scopeFields = addRequiredScopeFields(selectFields, requiredFields);
 
         LinkedHashSet<String> responseFields = new LinkedHashSet<>();
         responseFields.add(StandardEntitySchema.ID_FIELD);
@@ -162,7 +164,8 @@ public final class RelationProjectionQueryPlanner {
                 sqlResponseFields(definition, responseFields),
                 List.copyOf(relationFields),
                 dbType,
-                projectionGraph
+                projectionGraph,
+                scopeFields
         );
     }
 
@@ -202,18 +205,15 @@ public final class RelationProjectionQueryPlanner {
             }
         }
         addStandardMainFields(selectFields);
-        net.ximatai.muyun.spring.common.schema.PlatformDataScopeSchema.fieldToColumn().forEach((field, column) -> {
-            if (requiredMainFields != null && requiredMainFields.contains(field))
-                addSelectField(selectFields, new SelectField(RelationProjectionSqlNames.MAIN_ALIAS, column, field));
-        });
+        var fields = java.util.Set.copyOf(selectFields.keySet());
+        var scopeFields = addRequiredScopeFields(selectFields, requiredMainFields);
         String sql = "select " + selectFields.values().stream()
                 .map(field -> selectExpression(field, dbType) + " as " + quote(field.outputName(), dbType))
                 .collect(java.util.stream.Collectors.joining(", "))
                 + " from " + qualifiedTable(mainEntity, dbType) + " "
                 + quote(RelationProjectionSqlNames.MAIN_ALIAS, dbType);
-        java.util.Set<String> fields = java.util.Set.copyOf(selectFields.keySet());
         return new RelationProjectionSqlPlan(sql, Map.of(), fields, fields, java.util.Set.of(), List.of(), dbType,
-                null);
+                null, scopeFields);
     }
 
     private static RelationProjectionSqlPlan referencePlan(List<StaticModuleDefinition> definitions,
@@ -232,6 +232,7 @@ public final class RelationProjectionQueryPlanner {
         addStandardMainFields(selectFields);
         LinkedHashSet<String> queryableFields = new LinkedHashSet<>(selectFields.keySet());
         LinkedHashSet<String> sortableFields = new LinkedHashSet<>(queryableFields);
+        var scopeFields = addRequiredScopeFields(selectFields, requiredFields);
 
         LinkedHashSet<String> responseFields = new LinkedHashSet<>();
         responseFields.add(StandardEntitySchema.ID_FIELD);
@@ -311,7 +312,8 @@ public final class RelationProjectionQueryPlanner {
                 sqlResponseFields(definition, responseFields),
                 List.copyOf(relationFields),
                 dbType,
-                projectionGraph
+                projectionGraph,
+                scopeFields
         );
     }
 
@@ -484,6 +486,19 @@ public final class RelationProjectionQueryPlanner {
                     field.fieldName()
             ));
         }
+    }
+
+    /** Scope predicates may need physical ability columns absent from UI fields. Never add them to the response. */
+    private static java.util.Set<String> addRequiredScopeFields(LinkedHashMap<String, SelectField> selectFields,
+                                                                java.util.Set<String> requiredFields) {
+        if (requiredFields == null || requiredFields.isEmpty()) return java.util.Set.of();
+        var predicates = new LinkedHashSet<String>();
+        PlatformDataScopeSchema.fieldToColumn().forEach((field, column) -> {
+            if (!requiredFields.contains(field)) return;
+            if (!selectFields.containsKey(field)) predicates.add(field);
+            addSelectField(selectFields, new SelectField(RelationProjectionSqlNames.MAIN_ALIAS, column, field));
+        });
+        return predicates;
     }
 
     private static void addStandardMainFields(LinkedHashMap<String, SelectField> selectFields) {

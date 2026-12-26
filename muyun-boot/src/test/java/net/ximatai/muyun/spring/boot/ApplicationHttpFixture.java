@@ -57,6 +57,7 @@ import net.ximatai.muyun.spring.platform.ui.PlatformPresentationVariantService;
 import net.ximatai.muyun.spring.platform.dictionary.DictionaryCategoryService;
 import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
+import net.ximatai.muyun.spring.iam.user.PasswordStatus;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import net.ximatai.muyun.spring.iam.user.UserSession;
 import net.ximatai.muyun.spring.iam.user.UserSessionDao;
@@ -617,7 +618,7 @@ abstract class ApplicationHttpFixture {
                             enabled, deleted, auth_user_id, auth_module_alias
                         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                id, tenantId, username, username, "test-password-hash", "ACTIVE",
+                id, tenantId, username, username, "test-password-hash", PasswordStatus.NORMAL.getCode(),
                 Boolean.TRUE, Boolean.FALSE, id, UserAccountService.MODULE_ALIAS);
     }
 

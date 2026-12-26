@@ -103,7 +103,8 @@ public final class BusinessContentListQueryService {
         if (Arrays.stream(sorts).noneMatch(sort -> "id".equals(sort.getField()))) output.add(Sort.asc("id"));
         String sql = columns + " from (" + source.baseSql() + ") b" + joins;
         return new Ordering(new RelationProjectionSqlPlan(sql, params, fields, sortable, Set.of("id"),
-                source.relationOutputFields(), source.databaseType(), source.projectionGraph()), output.toArray(Sort[]::new));
+                source.relationOutputFields(), source.databaseType(), source.projectionGraph(),
+                source.scopePredicateFields()), output.toArray(Sort[]::new));
     }
 
     private static String quote(String name, RelationProjectionSqlPlan plan) {

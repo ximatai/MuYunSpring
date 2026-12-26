@@ -73,6 +73,26 @@ class RelationProjectionQueryPlannerTest {
     }
 
     @Test
+    void usesOnlyRequiredScopeColumnsForPredicatesWithoutAddingSortOrOutputFields() {
+        for (var user : List.of(userDefinition(), userReferenceDefinition())) {
+            var definitions = List.of(user, employeeAccountReferenceDefinition(), employeeReferenceDefinition());
+            var compilation = ModuleUiDescriptorCompiler.compileModule(user);
+            var projection = RecordReadProjectionPlanner.defaultList(compilation.uiDescriptor(), compilation.readModel());
+            var original = RelationProjectionQueryPlanner.plan(definitions, user, projection,
+                    DBInfo.Type.POSTGRESQL, Set.of());
+            var scoped = RelationProjectionQueryPlanner.plan(definitions, user, projection,
+                    DBInfo.Type.POSTGRESQL, Set.of("authUserId", "authDepartmentId"));
+            assertThat(original.queryableFields()).doesNotContain("authUserId", "authDepartmentId");
+            assertThat(scoped.scopePredicateFields()).containsExactlyInAnyOrder("authUserId", "authDepartmentId");
+            assertThat(scoped.queryableFields()).isEqualTo(original.queryableFields());
+            assertThat(scoped.baseSql()).contains("\"main\".\"auth_user_id\" as \"authUserId\"",
+                    "\"main\".\"auth_department_id\" as \"authDepartmentId\"").doesNotContain("auth_organization_id");
+            assertThat(scoped.sortableFields()).isEqualTo(original.sortableFields());
+            assertThat(scoped.responseFields()).isEqualTo(original.responseFields());
+        }
+    }
+
+    @Test
     void shouldPlanRecursiveReferencePathProjectionFromStaticReferences() {
         StaticModuleDefinition user = userReferenceDefinition();
         StaticModuleDefinition binding = employeeAccountReferenceDefinition();

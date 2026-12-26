@@ -193,6 +193,17 @@ public class RelationProjectionReadService {
                 PageRequest.of(page.getPageNum(), page.getPageSize())));
     }
 
+    Map<String, Object> detail(List<StaticModuleDefinition> definitions, StaticModuleDefinition definition,
+                               RecordReadProjection projection, Criteria criteria) {
+        var executor = projectionQueryExecutor();
+        if (executor == null || !describeListQuery(definitions, definition, projection).supported()) return Map.of();
+        var plan = prepareListSource(definitions, definition, projection, criteria);
+        var rows = executor.detail(plan, criteria);
+        if (rows.isEmpty()) return Map.of();
+        return RecordReadProjectionPostProcessor.applySqlOutput(definitions, definition, projection, rows,
+                FieldOutputContext.VIEW).getFirst();
+    }
+
     public Optional<List<Map<String, Object>>> aggregateList(java.util.List<StaticModuleDefinition> definitions,
                                                               StaticModuleDefinition definition,
                                                               RecordReadProjection projection,
