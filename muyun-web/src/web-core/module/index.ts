@@ -12,6 +12,7 @@ export type { ModuleAbilityClients, ModuleAbilities } from './abilities';
 export {
   configureModuleContext,
   createModuleContext,
+  createRecordViewContext,
   createModuleTreeContext,
   ModuleContextProvider,
   ModuleHttpProvider,

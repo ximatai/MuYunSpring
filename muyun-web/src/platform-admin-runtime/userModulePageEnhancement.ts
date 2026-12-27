@@ -1,3 +1,4 @@
+import { personRoleActions } from './role/personRoleActions';
 import { createTenantScopeNavigator, type ModulePageEnhancement } from '@muyun/dynamic-page-runtime';
 import UserOnlineStatusCell from './user/UserOnlineStatusCell.vue';
 import UserPasswordDrawer from './user/UserPasswordDrawer.vue';
@@ -31,6 +32,7 @@ export const userModulePageEnhancement: ModulePageEnhancement = {
   },
   detail: {
     actions: [
+      ...personRoleActions('account'),
       {
         key: 'iam-user-password',
         actionCode: 'changePassword',

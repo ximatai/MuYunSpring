@@ -31,7 +31,7 @@ final class DynamicRecordQueryRuntime {
 
     DynamicRecord select(String moduleAlias, String entityAlias, String id) {
         Criteria base = Criteria.of().eq("id", id);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.VIEW, base);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, base);
         return access.withTenantScope(scope, () -> {
             if (!scope.restricted()) return access.entityService(moduleAlias, entityAlias).select(id);
             boolean visible = !access.entityService(moduleAlias, entityAlias)
@@ -41,37 +41,37 @@ final class DynamicRecordQueryRuntime {
     }
 
     DynamicRecord selectRawForView(String moduleAlias, String entityAlias, String id) {
-        var scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
+        var scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .listRaw(scope.criteria(), PageRequest.of(1, 1)).stream().findFirst().orElse(null));
     }
 
     List<DynamicRecord> list(String moduleAlias, String entityAlias, Criteria criteria,
                              PageRequest pageRequest, Sort... sorts) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).list(scoped, pageRequest, sorts));
     }
 
     List<DynamicRecord> list(String moduleAlias, String entityAlias, Criteria criteria, Sort... sorts) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).list(scoped, sorts));
     }
 
     List<DynamicRecord> listForAction(String moduleAlias, String entityAlias, PlatformAction action,
                                       Criteria criteria, PageRequest pageRequest, Sort... sorts) {
-        return withScope(moduleAlias, action.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, action), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).list(scoped, pageRequest, sorts));
     }
 
     List<DynamicRecord> listForAction(String moduleAlias, String entityAlias, PlatformAction action,
                                       Criteria criteria, Sort... sorts) {
-        return withScope(moduleAlias, action.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, action), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).list(scoped, sorts));
     }
 
     PageResult<DynamicRecord> page(String moduleAlias, String entityAlias, Criteria criteria,
                                    PageRequest pageRequest, Sort... sorts) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).pageQuery(scoped, pageRequest, sorts));
     }
 
@@ -95,7 +95,7 @@ final class DynamicRecordQueryRuntime {
     }
 
     List<DynamicRecord> children(String moduleAlias, String entityAlias, String parentId) {
-        return withScope(moduleAlias, PlatformAction.TREE.executionPolicy(), Criteria.of(), (scope, scoped) -> {
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.TREE), Criteria.of(), (scope, scoped) -> {
             if (!scope.restricted()) {
                 return access.entityService(moduleAlias, entityAlias).children(parentId);
             }
@@ -113,7 +113,7 @@ final class DynamicRecordQueryRuntime {
     }
 
     long count(String moduleAlias, String entityAlias, Criteria criteria) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).count(scoped));
     }
 
@@ -126,21 +126,22 @@ final class DynamicRecordQueryRuntime {
 
     List<Map<String, Object>> aggregate(String moduleAlias, String entityAlias, Criteria criteria,
                                         AggregateQuery query) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).aggregate(scoped, query));
     }
 
     List<DynamicRecord> sortedList(String moduleAlias, String entityAlias, Criteria criteria) {
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
                 scoped -> access.entityService(moduleAlias, entityAlias).sortedList(scoped));
     }
 
     <R> R withQueryReadScope(String moduleAlias, Criteria criteria, Function<Criteria, R> action) {
         Objects.requireNonNull(action, "action must not be null");
+        String entityAlias = access.mainEntityAlias(moduleAlias);
         // Projection readers execute SQL outside the entity DAO, so carry its active-row
         // boundary into the callback while the resolved tenant scope is still installed.
-        return withScope(moduleAlias, PlatformAction.QUERY.executionPolicy(), criteria,
-                scoped -> action.apply(access.entityService(moduleAlias, access.mainEntityAlias(moduleAlias))
+        return withScope(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.QUERY), criteria,
+                scoped -> action.apply(access.entityService(moduleAlias, entityAlias)
                         .activeCriteria(scoped)));
     }
 

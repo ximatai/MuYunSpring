@@ -27,14 +27,12 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
         return PlatformAbilityRuntime.dataScopeCriteriaService();
     }
 
+    default ActionExecutionPolicy standardActionPolicy(PlatformAction action) {
+        return getDataScopeCriteriaService().standardPolicy(getModuleAlias(), action, true);
+    }
+
     default DataScopeCriteriaResult readScope(PlatformAction action, Criteria criteria) {
-        return getDataScopeCriteriaService().resolveReadScope(
-                getModuleAlias(),
-                action.executionPolicy(),
-                criteria == null ? Criteria.of() : criteria,
-                CurrentUserContext.currentUser(),
-                dataScopeFieldMapping()
-        );
+        return readScopeByPolicy(standardActionPolicy(action), criteria);
     }
 
     default PageResult<T> pageQueryForAction(PlatformAction action,
@@ -79,7 +77,7 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
     }
 
     default void requireRecordScope(PlatformAction action, Collection<String> ids) {
-        requireRecordScopeResult(action.executionPolicy(), ids);
+        requireRecordScopeResult(standardActionPolicy(action), ids);
     }
 
     default void requireRecordScope(ActionExecutionPolicy policy, Collection<String> ids) {
@@ -88,7 +86,7 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
 
     default DataScopeCriteriaResult requireRecordScopeResult(ActionExecutionPolicy policy, Collection<String> ids) {
         java.util.Objects.requireNonNull(policy, "policy must not be null");
-        if (!policy.requiresDataScope()) {
+        if (!policy.requiresDataScope() && !organizationBound()) {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Set<String> normalized = normalizeRecordIds(ids);
@@ -143,7 +141,11 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
                                                       ActionExecutionPolicy policy,
                                                       Criteria criteria) {
         java.util.Objects.requireNonNull(policy, "policy must not be null");
-        return getDataScopeCriteriaService().resolveReadScope(
+        var resolver = getDataScopeCriteriaService();
+        if (organizationBound() && !resolver.organizationBound(moduleAlias)) {
+            throw new PlatformAccessDeniedException("Organization boundary is unavailable: " + moduleAlias);
+        }
+        return resolver.resolveReadScope(
                 java.util.Objects.requireNonNull(moduleAlias, "moduleAlias must not be null"),
                 policy,
                 criteria == null ? Criteria.of() : criteria,

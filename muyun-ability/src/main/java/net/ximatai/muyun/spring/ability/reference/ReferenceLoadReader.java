@@ -47,6 +47,12 @@ public final class ReferenceLoadReader {
     public static Map<String, ResolvedValue> readResolvedAll(ReferenceLoadPath path,
             List<String> sourceIds, Function<ReferenceTarget, ReferenceAbility<?>> abilities,
             ReferenceReadObserver observer) {
+        return readResolvedAll(path, sourceIds, abilities, observer, null);
+    }
+
+    static Map<String, ResolvedValue> readResolvedAll(ReferenceLoadPath path, List<String> sourceIds,
+            Function<ReferenceTarget, ReferenceAbility<?>> abilities, ReferenceReadObserver observer,
+            ReferenceProjectionScope scope) {
         if (sourceIds == null || sourceIds.isEmpty()) {
             return Map.of();
         }
@@ -63,21 +69,20 @@ public final class ReferenceLoadReader {
             List<String> ids = currentIds.values().stream().distinct().toList();
             readObserver.onProjection(new ReferenceReadObserver.ProjectionRequest(current, List.of(hop.viaField()),
                     ids.size(), ReferenceReadObserver.Kind.PATH, path.sourceField(), path.outputField(), hopIndex));
-            Map<String, Map<String, Object>> values = require(abilities, current).projections(
-                    ids, List.of(hop.viaField()));
+            var values = project(require(abilities, current), ids, hop.viaField(), scope);
             currentIds.replaceAll((sourceId, currentId) -> nextId(values, currentId, hop.viaField()));
             currentIds.entrySet().removeIf(entry -> entry.getValue() == null);
             if (currentIds.isEmpty()) {
                 return Map.of();
             }
             current = hop.target();
+            if (scope != null) scope = scope.next(hop);
         }
         List<String> terminalIds = currentIds.values().stream().distinct().toList();
         readObserver.onProjection(new ReferenceReadObserver.ProjectionRequest(current, List.of(path.terminalField()),
                 terminalIds.size(), ReferenceReadObserver.Kind.PATH, path.sourceField(), path.outputField(),
                 path.hops().size()));
-        Map<String, Map<String, Object>> values = require(abilities, current).projections(
-                terminalIds, List.of(path.terminalField()));
+        var values = project(require(abilities, current), terminalIds, path.terminalField(), scope);
         Map<String, ResolvedValue> result = new LinkedHashMap<>();
         ReferenceTarget terminal = current;
         currentIds.forEach((sourceId, terminalId) -> {
@@ -86,6 +91,12 @@ public final class ReferenceLoadReader {
                     path.terminalField(), values.get(terminalId).get(path.terminalField())) : null);
         });
         return result;
+    }
+
+    private static Map<String, Map<String, Object>> project(ReferenceAbility<?> ability, List<String> ids,
+                                                             String field, ReferenceProjectionScope scope) {
+        return scope == null ? ability.projections(ids, List.of(field))
+                : ability.declaredProjections(ids, List.of(field), scope);
     }
 
     public record ResolvedValue(ReferenceTarget target, String recordId, String field, Object value) { }

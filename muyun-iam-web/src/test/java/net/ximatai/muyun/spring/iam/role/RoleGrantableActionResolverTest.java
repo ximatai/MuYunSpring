@@ -170,7 +170,6 @@ class RoleGrantableActionResolverTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -224,9 +223,10 @@ class RoleGrantableActionResolverTest {
     void shouldUseModuleActionsOnlyForDynamicModules() {
         PlatformModuleActionService moduleActionService = mock(PlatformModuleActionService.class);
         PlatformModuleService moduleService = mock(PlatformModuleService.class);
-        when(moduleService.resolveVisibleModule("sales.contract")).thenReturn(module("sales.contract", ModuleKind.DYNAMIC));
-        when(moduleActionService.listByModuleAliases(List.of("sales.contract")))
-                .thenReturn(List.of(moduleAction("query", "view", "Query", true)));
+        when(moduleService.listVisibleModules()).thenReturn(List.of(module("sales.contract", ModuleKind.DYNAMIC)));
+        var query = moduleAction("query", "view", "Query", true);
+        query.setModuleAlias("sales.contract");
+        when(moduleActionService.listByModuleAliases(List.of("sales.contract"))).thenReturn(List.of(query));
         RoleGrantableActionResolver resolver = new RoleGrantableActionResolver(moduleService, moduleActionService);
 
         List<GrantableAction> actions = resolver.resolve(List.of("sales.contract", "missing.module"));

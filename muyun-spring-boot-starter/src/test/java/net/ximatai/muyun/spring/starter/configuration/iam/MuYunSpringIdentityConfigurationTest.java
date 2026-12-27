@@ -15,6 +15,7 @@ import net.ximatai.muyun.spring.iam.role.AccountRoleGrantDao;
 import net.ximatai.muyun.spring.iam.role.EmploymentRoleGrantDao;
 import net.ximatai.muyun.spring.iam.role.RoleActionDao;
 import net.ximatai.muyun.spring.iam.role.RoleService;
+import net.ximatai.muyun.spring.iam.organization.OrganizationModulePolicy;
 import net.ximatai.muyun.spring.iam.tenant.TenantService;
 import net.ximatai.muyun.spring.iam.user.LoginLockoutPolicy;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
@@ -178,6 +179,11 @@ class MuYunSpringIdentityConfigurationTest {
         @Bean
         PlatformModuleActionService platformModuleActionService() {
             return mock(PlatformModuleActionService.class);
+        }
+
+        @Bean
+        OrganizationModulePolicy organizationModulePolicy() {
+            return mock(OrganizationModulePolicy.class);
         }
 
         @Bean

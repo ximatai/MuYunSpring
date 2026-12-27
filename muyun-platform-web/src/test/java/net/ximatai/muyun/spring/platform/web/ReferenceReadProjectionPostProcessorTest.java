@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -36,7 +37,7 @@ class ReferenceReadProjectionPostProcessorTest {
     @Test
     void resolvesAuditReferenceLabelsForAnExplicitStaticListProjection() {
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
-        when(target.projections(List.of("user-1"), List.of("title")))
+        when(target.declaredProjections(eq(List.of("user-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("user-1", Map.of("title", "管理员")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> ReferenceTarget.of("iam", "user").equals(key)
                 ? java.util.Optional.of(target) : java.util.Optional.empty());
@@ -48,7 +49,7 @@ class ReferenceReadProjectionPostProcessorTest {
     @Test
     void resolvesTenantScopeTitleForAnExplicitStaticListProjection() {
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
-        when(target.projections(List.of("tenant-1", "tenant-2"), List.of("title")))
+        when(target.declaredProjections(eq(List.of("tenant-1", "tenant-2")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("tenant-1", Map.of("title", "租户一"),
                         "tenant-2", Map.of("title", "租户二")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> ReferenceTarget.of("iam", "tenant").equals(key)
@@ -61,7 +62,7 @@ class ReferenceReadProjectionPostProcessorTest {
         assertThat(result).containsExactly(
                 Map.of("id", "task-1", "tenantId", "tenant-1", "tenantTitle", "租户一"),
                 Map.of("id", "task-2", "tenantId", "tenant-2", "tenantTitle", "租户二"));
-        verify(target).projections(List.of("tenant-1", "tenant-2"), List.of("title"));
+        verify(target).declaredProjections(eq(List.of("tenant-1", "tenant-2")), eq(List.of("title")), any());
     }
 
     @Test
@@ -69,7 +70,7 @@ class ReferenceReadProjectionPostProcessorTest {
         @SuppressWarnings("unchecked")
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
         ReferenceTarget customer = ReferenceTarget.of("crm", "customer");
-        when(target.projections(eq(List.of("customer-1", "customer-2")), eq(List.of("title", "level"))))
+        when(target.declaredProjections(eq(List.of("customer-1", "customer-2")), eq(List.of("title", "level")), any()))
                 .thenReturn(Map.of(
                         "customer-1", Map.of("title", "客户一", "level", "A"),
                         "customer-2", Map.of("title", "客户二", "level", "B")
@@ -87,7 +88,7 @@ class ReferenceReadProjectionPostProcessorTest {
                 Map.of("id", "order-1", "customerId", "customer-1", "customerTitle", "客户一", "customerLevel", "A"),
                 Map.of("id", "order-2", "customerId", "customer-2", "customerTitle", "客户二", "customerLevel", "B")
         );
-        verify(target).projections(List.of("customer-1", "customer-2"), List.of("title", "level"));
+        verify(target).declaredProjections(eq(List.of("customer-1", "customer-2")), eq(List.of("title", "level")), any());
     }
 
     @Test
@@ -101,7 +102,7 @@ class ReferenceReadProjectionPostProcessorTest {
         @SuppressWarnings("unchecked") ReferenceAbility<CustomerRecord> customer = mock(ReferenceAbility.class);
         doReturn(CustomerRecord.class).when(customer).modelClass();
         when(customer.getModuleAlias()).thenReturn("crm.customer");
-        when(customer.projections(eq(List.of("customer-1")), eq(List.of("title"))))
+        when(customer.declaredProjections(eq(List.of("customer-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("customer-1", Map.of("title", "客户一")));
         ReferenceTarget customerTarget = ReferenceTarget.of("crm", "customer");
         PlatformAbilityRuntime.configureReferenceTargetResolver(target -> customerTarget.equals(target)
@@ -115,7 +116,7 @@ class ReferenceReadProjectionPostProcessorTest {
         assertThat(domainOrder.customerTitle).isEqualTo("客户一");
         assertThat(listed).containsExactly(Map.of(
                 "id", "order-1", "customerId", "customer-1", "customerTitle", "客户一"));
-        verify(customer, times(2)).projections(List.of("customer-1"), List.of("title"));
+        verify(customer, times(2)).declaredProjections(eq(List.of("customer-1")), eq(List.of("title")), any());
     }
 
     @Test
@@ -142,10 +143,10 @@ class ReferenceReadProjectionPostProcessorTest {
         @SuppressWarnings("unchecked") ReferenceAbility<?> terminal = mock(ReferenceAbility.class);
         ReferenceTarget middleTarget = ReferenceTarget.of("demo", "middle");
         ReferenceTarget terminalTarget = ReferenceTarget.of("demo", "terminal");
-        when(middle.projections(eq(List.of("middle-1", "middle-2")), eq(List.of("terminalId"))))
+        when(middle.declaredProjections(eq(List.of("middle-1", "middle-2")), eq(List.of("terminalId")), any()))
                 .thenReturn(Map.of("middle-1", Map.of("terminalId", "terminal-1"),
                         "middle-2", Map.of("terminalId", "terminal-2")));
-        when(terminal.projections(eq(List.of("terminal-1", "terminal-2")), eq(List.of("title"))))
+        when(terminal.declaredProjections(eq(List.of("terminal-1", "terminal-2")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("terminal-1", Map.of("title", "终点一"),
                         "terminal-2", Map.of("title", "终点二")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(target -> middleTarget.equals(target)
@@ -160,15 +161,15 @@ class ReferenceReadProjectionPostProcessorTest {
         assertThat(result).containsExactly(
                 Map.of("id", "order-1", "terminalTitle", "终点一"),
                 Map.of("id", "order-2", "terminalTitle", "终点二"));
-        verify(middle).projections(List.of("middle-1", "middle-2"), List.of("terminalId"));
-        verify(terminal).projections(List.of("terminal-1", "terminal-2"), List.of("title"));
+        verify(middle).declaredProjections(eq(List.of("middle-1", "middle-2")), eq(List.of("terminalId")), any());
+        verify(terminal).declaredProjections(eq(List.of("terminal-1", "terminal-2")), eq(List.of("title")), any());
     }
 
     @Test
     void shouldProjectManyReferenceAsStructuredSummaries() {
         @SuppressWarnings("unchecked") ReferenceAbility<?> tag = mock(ReferenceAbility.class);
         ReferenceTarget tagTarget = ReferenceTarget.of("mr", "tag");
-        when(tag.projections(eq(List.of("tag-1", "tag-2")), eq(List.of("title", "color"))))
+        when(tag.declaredProjections(eq(List.of("tag-1", "tag-2")), eq(List.of("title", "color")), any()))
                 .thenReturn(Map.of("tag-1", Map.of("title", "纯电动", "color", "#22C55E"),
                         "tag-2", Map.of("title", "XE215EV", "color", "#2563EB")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(target -> tagTarget.equals(target)
@@ -180,14 +181,14 @@ class ReferenceReadProjectionPostProcessorTest {
         assertThat(result).singleElement().extracting(record -> record.get("tagSummaries"))
                 .isEqualTo(List.of(Map.of("id", "tag-1", "title", "纯电动", "color", "#22C55E"),
                         Map.of("id", "tag-2", "title", "XE215EV", "color", "#2563EB")));
-        verify(tag).projections(List.of("tag-1", "tag-2"), List.of("title", "color"));
+        verify(tag).declaredProjections(eq(List.of("tag-1", "tag-2")), eq(List.of("title", "color")), any());
     }
 
     @Test
     void keepsManyLoadOrderingAndActualIdentitiesWhenSomeTargetsAreUnavailable() {
         ReferenceAbility<?> tags = mock(ReferenceAbility.class);
         var target = ReferenceTarget.of("mr", "tag");
-        when(tags.projections(List.of("b", "hidden", "a"), List.of("title"))).thenReturn(
+        when(tags.declaredProjections(eq(List.of("b", "hidden", "a")), eq(List.of("title")), any())).thenReturn(
                 Map.of("a", Map.of("title", "same"), "b", Map.of("title", "same")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> target.equals(key)
                 ? java.util.Optional.of(tags) : java.util.Optional.empty());
@@ -203,7 +204,7 @@ class ReferenceReadProjectionPostProcessorTest {
                         .containsExactly("b", "a");
                 assertThat(fact.collection()).isTrue();
             });
-            verify(tags).projections(List.of("b", "hidden", "a"), List.of("title"));
+            verify(tags).declaredProjections(eq(List.of("b", "hidden", "a")), eq(List.of("title")), any());
         } finally {
             PlatformAbilityRuntime.resetReferenceTextReadListener();
         }

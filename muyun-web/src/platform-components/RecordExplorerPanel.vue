@@ -311,7 +311,7 @@ async function focusSearchInput() {
   overflow: hidden;
 }
 
-.record-explorer-panel-content :slotted(*) {
+.record-explorer-panel-content > :slotted(*) {
   flex: 1 1 auto;
   min-height: 0;
 }

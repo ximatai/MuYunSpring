@@ -30,10 +30,10 @@ class PageReferenceProjectionReaderTest {
         ReferenceTarget organization = ReferenceTarget.of("iam", "organization");
         @SuppressWarnings("unchecked") ReferenceAbility<?> supplierAbility = mock(ReferenceAbility.class);
         @SuppressWarnings("unchecked") ReferenceAbility<?> organizationAbility = mock(ReferenceAbility.class);
-        when(supplierAbility.projections(any(), any())).thenReturn(Map.of(
+        when(supplierAbility.declaredProjections(any(), any(), any())).thenReturn(Map.of(
                 "supplier-a", Map.of("organizationId", "organization-a"),
                 "supplier-b", Map.of("organizationId", "organization-b")));
-        when(organizationAbility.projections(any(), any())).thenReturn(Map.of(
+        when(organizationAbility.declaredProjections(any(), any(), any())).thenReturn(Map.of(
                 "organization-a", Map.of("title", "华东机构")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(new net.ximatai.muyun.spring.ability.reference.ReferenceTargetResolver() {
             @Override public Optional<ReferenceAbility<?>> resolve(ReferenceTarget target) {
@@ -58,7 +58,7 @@ class PageReferenceProjectionReaderTest {
 
         assertThat(records).extracting(item -> item.get("supplierId.organizationId.title"))
                 .containsExactly("华东机构", null, null);
-        verify(supplierAbility, times(1)).projections(any(), any());
-        verify(organizationAbility, times(1)).projections(any(), any());
+        verify(supplierAbility, times(1)).declaredProjections(any(), any(), any());
+        verify(organizationAbility, times(1)).declaredProjections(any(), any(), any());
     }
 }

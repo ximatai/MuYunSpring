@@ -7,6 +7,9 @@ import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.PageResult;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.reference.ReferenceAbility;
+import net.ximatai.muyun.spring.ability.reference.ReferenceCardinality;
+import net.ximatai.muyun.spring.ability.reference.ReferencePlan;
+import net.ximatai.muyun.spring.ability.reference.ReferenceProjectionScope;
 import net.ximatai.muyun.spring.ability.security.FieldCryptoProvider;
 import net.ximatai.muyun.spring.ability.security.FieldOutputRenderer;
 import net.ximatai.muyun.spring.ability.security.FieldProtectionAbility;
@@ -154,7 +157,13 @@ class FieldProtectionAbilityTest {
         Map<String, Map<String, Object>> projections = service.projections(List.of(id), List.of("phone"));
 
         assertThat(projections.get(id)).containsEntry("phone", "138****5678");
+        var plan = ReferencePlan.of("contactId", service.referenceTarget(), ReferenceCardinality.ONE);
+        var displayed = service.declaredProjections(List.of(id), List.of("title", "phone"),
+                ReferenceProjectionScope.of(plan, record));
+        assertThat(displayed.get(id)).containsOnly(Map.entry("phone", "138****5678"), Map.entry("title", "P************o"));
         assertThat(service.title(id)).isEqualTo("P************o");
+        assertThat(service.referenceLabelForOutput(record, null)).isEqualTo("P************o");
+        assertThat(service.referenceLabelForOutput(record, "phone")).isEqualTo("138****5678");
         assertThat(service.referenceOptions(Criteria.of(), PageRequest.of(1, 10)).getRecords().getFirst().title())
                 .isEqualTo("P************o");
     }

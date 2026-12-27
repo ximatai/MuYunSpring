@@ -44,6 +44,7 @@ provideWorkspaceUnsavedStateRegistrar({
 syncModulePageWorkspaceViewContributions();
 provideModulePageNavigation(
   navigation && {
+    recordLink: navigation.records?.link,
     openPage: navigation.openPage,
     openWorkspaceTab(view, input, title) {
       navigation.openPage(

@@ -126,6 +126,7 @@ import {
   restoreWorkbenchStartupStateFromUrl,
   updateLockedMenuTabs,
   withWorkbenchTabTitle,
+  renameWorkbenchTab,
 } from './app/workbenchStartup';
 import { getMenuNavigationTarget, withPageInstanceKey } from './platform-workbench/menuNavigation';
 import { restoreLockedTabPreference, saveLockedTabPreference } from './app/lockedTabPreference';
@@ -134,6 +135,7 @@ import {
   restoreWorkbenchSessionTabs,
   saveWorkbenchSessionTabs,
 } from './app/workbenchSessionTabs';
+import { createWorkbenchRecordNavigation } from './platform-workbench/recordNavigation';
 import {
   provideWorkbenchNavigation,
   routeUrlWithOpenOptions,
@@ -472,6 +474,11 @@ useWorkbenchMenuRefresh({
   refresh: refreshWorkbenchMenus,
 });
 provideWorkbenchNavigation({
+  records: createWorkbenchRecordNavigation(
+    () => startup.value?.menus ?? [],
+    () => platformAdminRouteResolveOptions,
+    () => import.meta.env.BASE_URL,
+  ),
   refreshMenus: refreshWorkbenchMenus,
   canOpenMenu: (menu) => {
     const target = getMenuNavigationTarget(menu);
@@ -1105,9 +1112,7 @@ function handleSetTabName(instanceKey: string, name: string) {
   if (!current || !instanceKey || !title) return;
   startup.value = {
     ...current,
-    tabs: (current.tabs ?? []).map((tab) =>
-      tab.instanceKey === instanceKey ? withWorkbenchTabTitle(tab, title) : tab,
-    ),
+    tabs: renameWorkbenchTab(current.tabs ?? [], instanceKey, title),
   };
 }
 

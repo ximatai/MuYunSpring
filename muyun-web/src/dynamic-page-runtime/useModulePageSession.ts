@@ -1,6 +1,7 @@
+import { useCreateOrganization } from '@muyun/platform-components';
 import { formCreateDefaults } from './formCreateDefaults';
 import { isRecordSaveRejection } from './recordSaveFeedback';
-import { recordPresentationLabel } from '@muyun/web-core';
+import { moduleRecordTitle, recordPresentationLabel } from '@muyun/web-core';
 import { usePageDataChangeHandler } from '../platform-admin-runtime/pageRealtime';
 import { displayModuleRuntime, useLanguageContext, presentationLabel } from '@muyun/web-core';
 import { createRelationDraftRegistry } from './relationDraftController';
@@ -204,6 +205,7 @@ export interface ModulePageSessionProps {
   requireConfiguredPage?: boolean;
   /** Renders one target record through the standard detail lifecycle without a menu/list session. */
   recordOnly?: ModuleRecordOnlyOptions;
+  directRecord?: ModuleContext<QueryListRecord>;
   /** Frozen selection for one disposable business session. */
   tenantScope?: QueryListRecord;
   http?: HttpClient;
@@ -232,9 +234,11 @@ export function useModulePageSession(
     disposed = true;
   });
   const currentUser = useCurrentUserContext();
-  const baseContext = useModuleContext<QueryListRecord>({
-    moduleAlias: props.descriptor.target.moduleAlias,
-  });
+  const baseContext =
+    props.directRecord ??
+    useModuleContext<QueryListRecord>({
+      moduleAlias: props.descriptor.target.moduleAlias,
+    });
   const moduleRequestPrefix = `/${props.descriptor.target.moduleAlias}`;
   /** The outer Host freezes this value together with the business client. */
   const tenantScopeId = computed(() => (props.tenantScope?.id == null ? '' : String(props.tenantScope.id)));
@@ -1923,7 +1927,12 @@ export function useModulePageSession(
   const listRowExpansionEnabled = computed(
     () => descriptorRelationExpansionEnabled.value || enhancementRowExpansion.value !== undefined,
   );
+  // A route or list selection can supply a record ID even when its detail fails to load.
+  const detailViewUnavailable = computed(
+    () => editorMode.value === 'view' && (detailLoading.value || detailLoadFailed.value),
+  );
   const enhancementDetailActions = computed<ModulePageRecordActionContribution[]>(() => {
+    if (detailViewUnavailable.value) return [];
     const record = selectedRecord.value;
     return (pageEnhancement.value?.detail?.actions ?? []).map(({ state, ...action }) => {
       const resolvedState = record ? state?.(record, modulePageActionStateContext()) : { visible: false };
@@ -2004,6 +2013,21 @@ export function useModulePageSession(
     if (!type) return undefined;
     return pageEnhancement.value?.workspaceViews?.find((view) => view.type === type);
   });
+  // A resource row or a scoped page selection cannot be restored from the host alias and ID alone.
+  const recordLink = computed(() =>
+    selectedRecord.value?.id != null &&
+    editorMode.value === 'view' &&
+    !detailLoading.value &&
+    !detailLoadFailed.value &&
+    !recycleBinDetailActive.value &&
+    !treeResource.value &&
+    !pageSelectionHeader.value &&
+    !(tenantScopeRequired.value && currentUser?.value?.system) &&
+    !props.descriptor.entryParamsJson &&
+    !pageBootstrap.value?.entry.entryParamsJson
+      ? modulePageNavigation?.recordLink?.(context.moduleAlias, String(selectedRecord.value.id))
+      : undefined,
+  );
   const detailWorkspaceAvailable = computed(() =>
     Boolean(
       modulePageNavigation &&
@@ -2288,21 +2312,24 @@ export function useModulePageSession(
   const flatManagementEnhancementActions = computed<ModulePageRecordActionContribution[]>(() =>
     flatManagementAllowsDetailEnhancement() ? enhancementDetailActions.value : [],
   );
-  const flatManagementDetailActions = computed<RecordActionItem[]>(() => [
-    ...flatManagementActions.value,
-    ...flatManagementEnhancementActions.value,
-    ...(flatManagementAllowsDetailEnhancement() ? enhancementDetailControls.value : []),
-    ...detailPageActions.value,
-    ...(flatManagementAllowsDetailEnhancement() ? placedDetailButtons.value : []),
-    ...(!flatManagementRecycleBin.active.value && editorMode.value !== 'view'
-      ? placedFormActions.value.map((action) => ({
-          ...action,
-          disabled:
-            detailActionBusy.value || detailLoading.value || detailLoadFailed.value || action.disabled,
-          loading: action.loading || action.key === activeDetailActionKey.value,
-        }))
-      : []),
-  ]);
+  const flatManagementDetailActions = computed<RecordActionItem[]>(() => {
+    if (detailViewUnavailable.value) return recordSaveNeedsCheck.value ? flatManagementActions.value : [];
+    return [
+      ...flatManagementActions.value,
+      ...flatManagementEnhancementActions.value,
+      ...(flatManagementAllowsDetailEnhancement() ? enhancementDetailControls.value : []),
+      ...detailPageActions.value,
+      ...(flatManagementAllowsDetailEnhancement() ? placedDetailButtons.value : []),
+      ...(!flatManagementRecycleBin.active.value && editorMode.value !== 'view'
+        ? placedFormActions.value.map((action) => ({
+            ...action,
+            disabled:
+              detailActionBusy.value || detailLoading.value || detailLoadFailed.value || action.disabled,
+            loading: action.loading || action.key === activeDetailActionKey.value,
+          }))
+        : []),
+    ];
+  });
   const recycleBinDetailActive = computed(
     () => flatManagementRecycleBin.active.value || listMode.value === 'recycleBin',
   );
@@ -2603,6 +2630,7 @@ export function useModulePageSession(
   }
 
   function handleFlatManagementAction(action: RecordActionItem) {
+    if (detailViewUnavailable.value && action.key !== '__platform-check-save') return;
     if (action.key === 'create' && singleRecordScopeEmpty.value) {
       void createRootRecord();
       return;
@@ -2651,7 +2679,7 @@ export function useModulePageSession(
     contribution: ModulePageRecordActionContribution,
     record: QueryListRecord,
   ) {
-    if (detailActionBusy.value) return;
+    if (detailActionBusy.value || contribution.disabled || contribution.visible === false) return;
     detailEnhancementRunning.value = true;
     try {
       const succeeded = await runEnhancementAction(contribution, {
@@ -4168,6 +4196,13 @@ export function useModulePageSession(
     if (editorMode.value === 'create' ? context.can('create') !== true : context.can('update') !== true) {
       return;
     }
+    const organization = createOrganization.value;
+    const createOrganizationId = organization?.selected;
+    if (organization && !createOrganizationId) {
+      if (presentValidation)
+        throw new OperationUsageError(language.t('platform.record.organization-select', '请选择归属机构'));
+      return;
+    }
     const payload = () =>
       recordMutationPayload(draft, formFields.value.values(), context.runtime.snapshot()?.capabilities);
     // Freeze the validation baseline before any asynchronous record-level authorization.
@@ -4195,12 +4230,15 @@ export function useModulePageSession(
       mode === editorMode.value &&
       extension === workspaceDraft.value &&
       draft === editingRecord.value &&
+      organization === createOrganization.value &&
+      createOrganizationId === createOrganization.value?.selected &&
       snapshot === JSON.stringify(payload());
     if (!isCurrent() || mainFormPending.value || !mainFormValid.value || !relationDraftValid.value) return;
     return {
       record,
       mode,
       extension,
+      createOrganizationId,
       snapshot,
       isCurrent,
       requestId: reliableRecordSaveAvailable.value ? (requestId ?? createUuid()) : undefined,
@@ -4223,6 +4261,21 @@ export function useModulePageSession(
       treeResource.value?.resource,
     ]),
   );
+  const {
+    state: createOrganization,
+    select: selectOrganization,
+    reload: reloadOrganizations,
+  } = useCreateOrganization(
+    context.http,
+    context.moduleAlias,
+    computed(() =>
+      editorMode.value === 'create' &&
+      context.runtime.snapshot()?.capabilities?.includes('ORGANIZATION_BOUND')
+        ? JSON.stringify([recordSaveScope.value, formSessionKey.value])
+        : undefined,
+    ),
+  );
+
   function recordSaveReference(
     requestId: string,
   ): Extract<OperationReceiptReference, { kind: 'record-save' }> {
@@ -4454,10 +4507,23 @@ export function useModulePageSession(
       const id = record.id == null ? undefined : String(record.id);
       const result = await (
         extension
-          ? extension.save({ record, mode, recordDirty: detailDirty.value, requestId })
+          ? extension.save({
+              record,
+              mode,
+              recordDirty: detailDirty.value,
+              requestId,
+              createOrganizationId: prepared.createOrganizationId,
+            })
           : mode === 'edit' && id
             ? context.crud.update(id, record, requestId ? { requestId } : undefined)
-            : context.crud.insert(record, requestId ? { requestId } : undefined)
+            : context.crud.insert(
+                record,
+                prepared.createOrganizationId
+                  ? { requestId, createOrganizationId: prepared.createOrganizationId }
+                  : requestId
+                    ? { requestId }
+                    : undefined,
+              )
       ).catch((cause: unknown) => {
         if (isCurrent() && cause instanceof AppError && isRecordSaveRejection(cause)) {
           recordSaveError.value = cause;
@@ -5135,7 +5201,8 @@ export function useModulePageSession(
   }
 
   function handleDetailAction(action: { key?: string }) {
-    if (workflowInteraction.value.editing || workflowInteraction.value.busy) return;
+    if (detailViewUnavailable.value || workflowInteraction.value.editing || workflowInteraction.value.busy)
+      return;
     markAssistantUserInteraction();
     if (detailPageActions.value.some((item) => item.key === action.key)) {
       handleConfiguredAction(action);
@@ -5601,15 +5668,7 @@ export function useModulePageSession(
   }
 
   function recordTitle(record: QueryListRecord | undefined) {
-    const labelField = context.runtime.snapshot()?.uiDescriptor?.recordLabelField;
-    const titleValue =
-      record &&
-      ((labelField ? recordPresentationLabel(record, labelField, language) : undefined) ??
-        recordPresentationLabel(record, 'title', language) ??
-        recordPresentationLabel(record, 'name', language) ??
-        record.code ??
-        record.id);
-    return titleValue == null ? undefined : String(titleValue);
+    return moduleRecordTitle(record, context.runtime.snapshot()?.uiDescriptor?.recordLabelField, language);
   }
 
   return {
@@ -5689,6 +5748,7 @@ export function useModulePageSession(
     openFlatManagementRecord,
     resetFlatManagementSelection,
     navigatorScopeUnavailableDescription,
+    recordLink,
     detailWorkspaceAvailable,
     openDetailWorkspaceView,
     flatManagementDetailActions,
@@ -5814,6 +5874,9 @@ export function useModulePageSession(
     canReviewRecordDraft,
     reviewRecordDraft,
     prepareRecordDraftDiscard,
+    createOrganization,
+    selectOrganization,
+    reloadOrganizations,
     recordSaveReviewAvailable,
     editRecord,
     deleteRecord,

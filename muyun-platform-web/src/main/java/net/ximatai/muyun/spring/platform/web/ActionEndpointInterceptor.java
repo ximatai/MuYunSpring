@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.ability.DataScopeAbility;
+import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
 import net.ximatai.muyun.spring.web.*;
 
 import jakarta.servlet.DispatcherType;
@@ -146,6 +148,15 @@ public class ActionEndpointInterceptor implements AsyncHandlerInterceptor {
             ActionAuthorizationResult authorization = policyService.authorize(resolved);
             if (moduleTenantScope != null && !isModuleDiscoveryEndpoint(handlerMethod)) {
                 moduleTenantScope.requireActiveTenantIfRequired(resolved.moduleAlias());
+            }
+            if (customEndpoint != null && !customEndpoint.formContext()
+                    && customEndpoint.level() == PlatformActionLevel.RECORD
+                    && handlerMethod.getBean() instanceof ScopedWeb<?> web
+                    && web.service() instanceof DataScopeAbility<?> scoped
+                    && (resolved.actionPolicy().requiresDataScope() || scoped.organizationBound())
+                    && resolved.moduleAlias().equals(scoped.getModuleAlias())) {
+                // A custom record action has no standard CRUD dispatcher to verify its target.
+                scoped.requireRecordScope(resolved.actionPolicy(), resolved.recordIds());
             }
             ActionExecutionContext authorized = resolved.withAuthorizationResult(authorization);
             request.setAttribute(ACTION_CONTEXT_SCOPE_ATTRIBUTE, ActionExecutionContextHolder.use(authorized));

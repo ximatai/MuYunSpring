@@ -198,6 +198,8 @@ npm run dev:backend --prefix muyun-web
 ./gradlew verifyAll
 ```
 
+日常可用 `./gradlew quick`、`./gradlew module -Pmodule=muyun-iam`、`./gradlew affected` 或 `./gradlew integration`。选择范围、数据库隔离、慢测采样及报告对比见[测试反馈与性能](docs/TEST_PERFORMANCE.md)。
+
 框架发布前应验证真实 Maven 消费者，而不只验证发布任务：
 
 ```bash

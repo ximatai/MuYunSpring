@@ -39,12 +39,14 @@ it('does not coerce invalid model values or write through a disabled picker', as
 it('upgrades the existing date input entry without changing its events or value contract', async () => {
   const wrapper = mount(UiInput, {
     props: { type: 'datetime-local', value: '2026-10-20T14:15:37', step: 1, ariaLabel: '预约时间' },
+    attrs: { 'aria-describedby': 'time-issue' },
   });
   try {
     const picker = wrapper.getComponent(UiDatePicker);
     expect(picker.props('mode')).toBe('datetime');
     expect(picker.props('precision')).toBe('second');
     expect(wrapper.get('input').attributes('type')).not.toBe('datetime-local');
+    expect(wrapper.get('input').attributes('aria-describedby')).toBe('time-issue');
     picker.vm.$emit('update:value', '2026-10-21T10:00:00');
     expect(wrapper.emitted('update:value')).toEqual([['2026-10-21T10:00:00']]);
     await wrapper.setProps({ step: 60 });

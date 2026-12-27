@@ -16,7 +16,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
 import java.util.Map;
 
-/** Applies standard-module numeric adaptation after controller methods have returned their domain type. */
+/** Applies standard-module wire fields after controller methods have returned their domain type. */
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class StandardModuleWireResponseAdvice implements ResponseBodyAdvice<Object> {
@@ -37,14 +37,15 @@ public class StandardModuleWireResponseAdvice implements ResponseBodyAdvice<Obje
     public Object beforeBodyWrite(Object body, MethodParameter returnType, MediaType selectedContentType,
                                   Class<? extends HttpMessageConverter<?>> selectedConverterType,
                                   ServerHttpRequest request, ServerHttpResponse response) {
-        Object value = RequestContextHolder.currentRequestAttributes().getAttribute(
-                StaticModuleWebWireValues.FIELD_TYPES_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
-        if (!(value instanceof Map<?, ?> fields) || body == null) {
-            return body;
-        }
-        Map<String, FieldValueType> fieldTypes = (Map<String, FieldValueType>) fields;
+        var attributes = RequestContextHolder.currentRequestAttributes();
+        Object value = attributes.getAttribute(StaticModuleWebWireValues.FIELD_TYPES_ATTRIBUTE,
+                RequestAttributes.SCOPE_REQUEST);
+        var detailFields = StaticModuleWebWireValues.detailFields(body, attributes);
+        if (body == null || (!(value instanceof Map<?, ?>) && detailFields.isEmpty())) return body;
+        Map<String, FieldValueType> fieldTypes = value instanceof Map<?, ?> fields
+                ? (Map<String, FieldValueType>) fields : Map.of();
         return body instanceof WebPageResponse<?> page
                 ? StaticModuleWebWireValues.adaptPage(page, fieldTypes, objectMapper)
-                : StaticModuleWebWireValues.adapt(body, fieldTypes, objectMapper);
+                : StaticModuleWebWireValues.adapt(body, fieldTypes, detailFields, objectMapper);
     }
 }

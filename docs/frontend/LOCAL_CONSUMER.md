@@ -114,6 +114,8 @@ npm link <muyun-spring-repository>/build/consumer-npm/staging/web-app
 
 `hiddenCommands` 仅引用稳定命令标识：`languageSettings`、`themeSkin`、`changePassword`、`profile`、`accessTokens`、`logout`。隐藏只收窄界面；Token 入口还受后端能力检查约束，打开时重新核验，不能通过追加项替换内置动作。业务项必须使用命名空间 key（如 `business.help`），可设置 `visible`、`disabled`、`danger`、`iconName` 和 `order`；同组按 order 稳定排序，`preferences` 组位于语言/皮肤之后，默认 `account` 组位于标准账号操作之后、退出之前。重复或无命名空间 key 会拒绝配置。身份信息头部由平台呈现，服务端独立鉴权。
 
+使用浏览器 History 子路径部署时，将路由基址传给 `AppWorkbenchShell.workbenchBase`，例如 `/app/`，默认值为 `/`。标准详情链接生成和解析共用这个基址，`location` 和菜单路径仍为路由内路径。
+
 需要自行编排页签的宿主可使用公开的 `WorkbenchAccountCenter` 包裹低层 `Workbench`，一次连接插槽的 `items` → `managedAccountMenuItems`、`select` → `userCommand`、`refresh` → `accountMenuOpen`，并处理 `logout` 与 `update:skinId`。账号功能与弹窗仍由平台维护，无需为每个新增功能重复接线。未提供 accountContext 的既有 `AppWorkbenchShell` 保留命令转发；低层 `Workbench.accountMenuItems` 仍兼容已有附加入口，推荐新接入采用标准账号宿主。
 
 记录详情浏览器 `ModuleReferenceRecordDetailBrowser` 默认使用 `scope="tab"`。portal 抽屉必须位于提供 `UiSidePanelHost` 的 Vue 组件树中；标准 `Workbench` 默认插槽提供活动页签的宿主，通知和工作台动作共用的浏览器应挂在该插槽内，不能作为 Workbench 外的同级组件。Teleport 到内容区不能替代组件树的宿主关系。没有活动页签时，该插槽不会挂载，业务应先建立承载页签再调用组件门面。确需窗口级交互时显式声明 `scope="viewport"`，缺宿主不会自动扩大展示范围；`inline` 模式使用自身锚点，不要求 portal 宿主。

@@ -1,6 +1,10 @@
 package net.ximatai.muyun.spring.starter.configuration.platform;
 
 import net.ximatai.muyun.spring.ability.CrudAbility;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
+import net.ximatai.muyun.spring.common.platform.PlatformAction;
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
 import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
 import net.ximatai.muyun.spring.ability.reference.ReferenceDeletionGuard;
 import net.ximatai.muyun.spring.ability.reference.CompositeReferenceDeletionGuard;
@@ -69,9 +73,14 @@ public class MuYunSpringReferenceConfiguration {
     ReferenceTargetResolverRegistration referenceTargetResolverRegistration(
             StaticAbilityCatalog staticAbilities,
             ObjectProvider<DynamicRecordRuntime> dynamicRuntime,
-            ObjectProvider<DynamicRecordService> dynamicRecords) {
+            ObjectProvider<DynamicRecordService> dynamicRecords,
+            ObjectProvider<PlatformModuleActionService> moduleActions,
+            ObjectProvider<ActionExecutionPolicyService> policies) {
         return new ReferenceTargetResolverRegistration(new PlatformReferenceTargetResolver(
-                staticAbilities, dynamicRuntime.getIfAvailable(), dynamicRecords.getIfAvailable()));
+                staticAbilities, dynamicRuntime.getIfAvailable(), dynamicRecords.getIfAvailable(), module -> {
+                    var policy = moduleActions.getObject().requireExecutionPolicy(module, PlatformAction.REFERENCE.code());
+                    policies.getObject().authorizeAction(module, policy, CurrentUserContext.currentUser());
+                }));
     }
 
     @Bean

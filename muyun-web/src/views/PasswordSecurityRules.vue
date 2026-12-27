@@ -214,7 +214,7 @@ watch(
   >
     <template #operations>
       <UiActionButton v-if="permitted('create')" density="compact" @click="create">
-        {{ language.t('platform.action.create', '新增') }}
+        {{ language.t('platform.action.create', '新建') }}
       </UiActionButton>
     </template>
     <template #cell="{ column, value }">

@@ -76,3 +76,37 @@ it('keeps the date and time panels usable inside a narrow viewport', async () =>
     await page.viewport(1004, 804);
   }
 });
+
+it.each([
+  [undefined, '18:00:00'],
+  ['2026-10-11T17:45:23', '18:45:23'],
+] as const)(
+  'uses the requested initial time only for an empty field (previous %s)',
+  async (value, expected) => {
+    const wrapper = mount(UiDatePicker, {
+      props: { value, mode: 'datetime', initialTime: 'midnight', showNow: false, ariaLabel: '截止时间' },
+      attachTo: document.body,
+    });
+    try {
+      await page.getByRole('textbox', { name: '截止时间' }).click();
+      const panel = document.querySelector('.ui-date-picker-popup:not(.ant-picker-dropdown-hidden)')!;
+      const day = panel.querySelectorAll<HTMLElement>('td.ant-picker-cell-in-view[title]')[14]!;
+      const date = day.title;
+      day.click();
+      await expect
+        .poll(() => wrapper.get('input').element.value)
+        .toBe(date + (value ? ' 17:45:23' : ' 00:00:00'));
+      const hour = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          '.ant-picker-time-panel-column:first-child .ant-picker-time-panel-cell-inner',
+        ),
+      ).find((cell) => cell.innerText === '18');
+      hour!.click();
+      await expect.poll(() => wrapper.get('input').element.value).toBe(date + ' ' + expected);
+      panel.querySelector<HTMLButtonElement>('.ant-picker-ok button')!.click();
+      await expect.poll(() => wrapper.emitted('update:value')?.at(-1)).toEqual([date + 'T' + expected]);
+    } finally {
+      wrapper.unmount();
+    }
+  },
+);

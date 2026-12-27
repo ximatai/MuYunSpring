@@ -95,12 +95,15 @@ public class StaticReferenceResolveFacade {
         WebReferenceResolveRequest normalized = request == null ? WebReferenceResolveRequest.empty() : request;
         return WebReferenceTenantScope.within(normalized, plan.tenantScope(),
                 sourceRecordId -> persistedSourceTenant(source, sourceRecordId),
-                () -> withSubtitles(plan, switch (normalized.mode()) {
-                    case TRANSLATE -> translate(plan, normalized);
-                    case TREE -> tree(plan, normalized);
-                    case TREE_CHILDREN -> treeChildren(plan, normalized);
-                    case QUERY -> query(plan, normalized);
-                }));
+                () -> {
+                    PlatformAbilityRuntime.referenceTargetResolver().requireCandidateAccess(plan.target());
+                    return withSubtitles(plan, switch (normalized.mode()) {
+                        case TRANSLATE -> translate(plan, normalized);
+                        case TREE -> tree(plan, normalized);
+                        case TREE_CHILDREN -> treeChildren(plan, normalized);
+                        case QUERY -> query(plan, normalized);
+                    });
+                });
     }
 
     private WebReferenceResolveResponse withSubtitles(ReferencePlan plan, WebReferenceResolveResponse response) {
@@ -195,14 +198,10 @@ public class StaticReferenceResolveFacade {
         requireTreeTarget(referenceAbility);
         Criteria criteria = candidateCriteria(plan, request);
         Map<String, List<TreeCapable>> children = treeChildrenByParent((ReferenceAbility) referenceAbility, criteria);
-        Map<String, ReferenceOption> optionsByRecordId = plan.targetLabelField() == null ? Map.of()
-                : referenceOptions(plan, criteria, PageRequests.all()).getRecords().stream()
-                .collect(java.util.stream.Collectors.toMap(ReferenceOption::id, option -> option,
-                        (left, right) -> left, LinkedHashMap::new));
         Map<String, Map<String, Object>> selectionProjections = request.includeProjections() ? selectionProjections(plan,
                 children.values().stream()
                         .flatMap(List::stream).map(TreeCapable::getId).toList()) : Map.of();
-        return targetTree(referenceAbility, children, selectionProjections, optionsByRecordId);
+        return targetTree(referenceAbility, children, selectionProjections, plan.targetLabelField());
     }
 
     /**
@@ -286,20 +285,24 @@ public class StaticReferenceResolveFacade {
      * target's tree traversal and REFERENCE data scope remain owned by the static ability.
      */
     public WebReferenceResolveResponse resolveTargetTree(ReferenceTarget target, Criteria criteria) {
+        return resolveTargetTree(target, criteria, null);
+    }
+
+    public WebReferenceResolveResponse resolveTargetTree(ReferenceTarget target, Criteria criteria, String labelField) {
         ReferenceAbility<?> referenceAbility = abilities.findReference(target)
                 .orElseThrow(() -> new PlatformException("tree reference target is not available: " + target.qualifiedName()));
         requireTreeTarget(referenceAbility);
-        return targetTree(referenceAbility, treeChildrenByParent((ReferenceAbility) referenceAbility, criteria), Map.of(), Map.of());
+        return targetTree(referenceAbility, treeChildrenByParent((ReferenceAbility) referenceAbility, criteria), Map.of(), labelField);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     private WebReferenceResolveResponse targetTree(ReferenceAbility<?> referenceAbility,
                                                    Map<String, List<TreeCapable>> children,
                                                    Map<String, Map<String, Object>> selectionProjections,
-                                                   Map<String, ReferenceOption> optionsByRecordId) {
+                                                   String labelField) {
         List<WebTreeNode<WebReferenceResolveItem>> nodes = children.getOrDefault(TreeAbility.ROOT_ID, List.of()).stream()
                 .map(record -> treeNode((ReferenceAbility) referenceAbility, children, record, selectionProjections,
-                        optionsByRecordId))
+                        labelField))
                 .toList();
         return new WebReferenceResolveResponse(nodes.isEmpty() ? WebReferenceResolveStatus.NOT_FOUND : WebReferenceResolveStatus.OK,
                 WebReferenceResolveMode.TREE, List.of(), List.of(), 0, 0, nodes.size(), nodes);
@@ -339,13 +342,12 @@ public class StaticReferenceResolveFacade {
                                                            Map<String, List<TreeCapable>> children,
                                                            TreeCapable record,
                                                            Map<String, Map<String, Object>> selectionProjections,
-                                                           Map<String, ReferenceOption> optionsByRecordId) {
-        ReferenceOption option = optionsByRecordId.get(record.getId());
-        WebReferenceResolveItem item = new WebReferenceResolveItem(option == null ? record.getId() : option.id(),
-                option == null ? referenceAbility.referenceTitle(record) : option.title(), null,
+                                                           String labelField) {
+        WebReferenceResolveItem item = new WebReferenceResolveItem(record.getId(),
+                referenceAbility.referenceLabelForOutput(record, labelField), null,
                 selectionProjections.get(record.getId()), null);
         return new WebTreeNode<>(item, children.getOrDefault(record.getId(), List.of()).stream()
-                .map(child -> treeNode(referenceAbility, children, child, selectionProjections, optionsByRecordId))
+                .map(child -> treeNode(referenceAbility, children, child, selectionProjections, labelField))
                 .toList());
     }
 

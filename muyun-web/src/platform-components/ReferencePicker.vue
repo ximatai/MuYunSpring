@@ -55,6 +55,8 @@ const props = withDefaults(
     /** Changes in source dependencies or authorization must isolate all remembered candidates. */
     reloadKey?: string | number;
     mode?: 'dialog' | 'dropdown';
+    /** Delay keyword requests from the compact dropdown, never initial loading or explicit browsing. */
+    dropdownSearchDelay?: number;
     columns?: readonly ReferencePickerColumn[];
     placeholder?: string;
     invalid?: boolean;
@@ -72,6 +74,7 @@ const props = withDefaults(
     maxSelection: undefined,
     reloadKey: undefined,
     mode: 'dialog',
+    dropdownSearchDelay: 0,
     columns: undefined,
     placeholder: undefined,
     invalid: false,
@@ -140,6 +143,7 @@ const validity = computed(() => ({
 }));
 const candidatesById = ref(new Map<ReferencePickerId, ReferencePickerCandidate>());
 const resolvedById = ref(new Map<ReferencePickerId, ReferencePickerCandidate>());
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let pageRequestVersion = 0;
 let treeRequestVersion = 0;
 let resolveRequestVersion = 0;
@@ -208,11 +212,11 @@ const tablePagination = computed<UiDataTablePagination>(() => ({
   showQuickJumper: false,
   onChange: changePage,
 }));
-const dropdownOptions = computed(() =>
-  [
-    ...page.value.records.filter((candidate) => !externalIds.value.includes(candidate.id)),
-    ...externalIds.value.map(selectionCandidate),
-  ].map((candidate) => ({
+const dropdownOptions = computed(() => {
+  // Keep the provider's order. The resolved selection remains authoritative, including unavailable IDs.
+  const candidates = new Map(page.value.records.map((candidate) => [candidate.id, candidate]));
+  for (const id of externalIds.value) candidates.set(id, selectionCandidate(id));
+  return Array.from(candidates.values(), (candidate) => ({
     value: candidate.id,
     label: candidate.unavailable
       ? language.t('platform.reference-picker.unavailable', '{title}（不可用）', {
@@ -224,8 +228,8 @@ const dropdownOptions = computed(() =>
       candidate.disabled ||
       (externalIds.value.includes(candidate.id) && !resolvedById.value.has(candidate.id)) ||
       (!externalIds.value.includes(candidate.id) && !canSelect(candidate.id)),
-  })),
-);
+  }));
+});
 const dropdownTreeNodes = computed<UiTreeSelectNode[]>(() => {
   const nodeOf = (node: ReferencePickerTreeNode): UiTreeSelectNode => ({
     value: node.record.id,
@@ -266,7 +270,13 @@ watch(
 );
 watch(
   () => props.disabled,
-  () => invalidateCompletion(),
+  (disabled) => {
+    invalidateCompletion();
+    if (disabled && searchTimer != null) {
+      cancelSearch();
+      loading.value = false;
+    }
+  },
 );
 
 onMounted(() => {
@@ -275,6 +285,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  cancelSearch();
   invalidateCompletion();
   pageRequestVersion += 1;
   treeRequestVersion += 1;
@@ -312,6 +323,7 @@ function remember(candidates: readonly ReferencePickerCandidate[]) {
 }
 
 function resetProviderState() {
+  cancelSearch();
   invalidateCompletion();
   pageRequestVersion += 1;
   treeRequestVersion += 1;
@@ -514,7 +526,13 @@ function treeCandidates(nodes: readonly ReferencePickerTreeNode[]): ReferencePic
   return nodes.flatMap((node) => [node.record, ...treeCandidates(node.children ?? [])]);
 }
 
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+}
+
 function loadBrowse() {
+  cancelSearch();
   if (browsingTree.value) return loadTree();
   return loadPage();
 }
@@ -586,9 +604,26 @@ async function loadTree() {
 }
 
 function search(value: string) {
+  if (props.disabled) return;
   invalidateCompletion();
   keyword.value = value;
   pageNum.value = 1;
+  if (
+    props.mode === 'dropdown' &&
+    !open.value &&
+    !props.provider.loadTree &&
+    value &&
+    props.dropdownSearchDelay > 0
+  ) {
+    // Treat the old page as stale immediately, including responses arriving during the wait.
+    cancelSearch();
+    pageRequestVersion++;
+    page.value = { records: [], total: 0 };
+    pageError.value = undefined;
+    loading.value = true;
+    searchTimer = setTimeout(() => void loadBrowse(), props.dropdownSearchDelay);
+    return;
+  }
   void loadBrowse();
 }
 
@@ -824,6 +859,7 @@ function updateDropdown(value: string | number | (string | number)[] | null) {
     setValidity('ready');
     emit('update:value', referencePickerValue(selected, props.multiple));
     emit('select', candidates);
+    if (!props.multiple && props.mode === 'dropdown' && keyword.value) search('');
   }
 }
 
@@ -877,6 +913,7 @@ function retryCompactError() {
         v-else
         :invalid="invalid"
         class="reference-picker-select"
+        :aria-label="props.title"
         :value="multiple ? externalIds : externalIds[0]"
         :options="dropdownOptions"
         :mode="multiple ? 'multiple' : undefined"

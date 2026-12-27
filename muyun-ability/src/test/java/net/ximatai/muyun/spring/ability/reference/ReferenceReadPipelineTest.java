@@ -98,6 +98,33 @@ class ReferenceReadPipelineTest {
     }
 
     @Test
+    void declaredBatchesKeepSourceTenantsAndEnabledPoliciesSeparateEvenForTheSameTargetId() {
+        var owners = List.of(record("tenantId", "east", "activeId", "id", "historicalId", "id"),
+                record("tenantId", "west", "activeId", "id", "historicalId", "id"));
+        var strict = new ReferencePlan("activeId", CUSTOMER, ReferenceCardinality.ONE,
+                List.of(new ReferenceProjection("title", "activeTitle")),
+                new ReferenceIntegrityPolicy(ReferenceTargetUnavailablePolicy.RESTRICT, true));
+        var history = ReferencePlan.of("historicalId", CUSTOMER, ReferenceCardinality.ONE)
+                .withProjection("title", "historicalTitle");
+        var calls = new ArrayList<ReferenceProjectionScope>();
+        var target = new ReferenceAbility<Target>() {
+            @Override public BaseDao<Target, String> getDao() { throw new AssertionError("unexpected raw lookup"); }
+            @Override public String getModuleAlias() { return "demo.customer"; }
+            @Override public Map<String, Map<String, Object>> declaredProjections(java.util.Collection<String> ids,
+                    java.util.Collection<String> fields, ReferenceProjectionScope scope) {
+                calls.add(scope);
+                return scope.requireEnabled() || !"east".equals(scope.sourceTenant())
+                        ? Map.of() : Map.of("id", Map.of("title", "Historical title"));
+            }
+        };
+        new ReferenceReadPipeline<Map<String, Object>>(List.of(strict, history), List.of(), value -> value,
+                Map::putAll, ignored -> target).populate(owners);
+        assertThat(calls).hasSize(4).doesNotHaveDuplicates();
+        assertThat(owners.getFirst()).containsEntry("activeTitle", null).containsEntry("historicalTitle", "Historical title");
+        assertThat(owners.getLast()).containsEntry("activeTitle", null).containsEntry("historicalTitle", null);
+    }
+
+    @Test
     void shouldBatchEveryHopOfTypedReferenceLoadAcrossRecords() {
         ReferenceTarget middle = ReferenceTarget.of("demo", "middle");
         ReferenceTarget terminal = ReferenceTarget.of("demo", "terminal");
@@ -159,8 +186,8 @@ class ReferenceReadPipelineTest {
         ReferenceAbility<?> customer = new ReferenceAbility<Target>() {
             @Override public BaseDao<Target, String> getDao() { return null; }
             @Override public String getModuleAlias() { return "demo.customer"; }
-            @Override public Map<String, Map<String, Object>> projections(java.util.Collection<String> ids,
-                                                                            java.util.Collection<String> fields) {
+            @Override public Map<String, Map<String, Object>> declaredProjections(java.util.Collection<String> ids,
+                    java.util.Collection<String> fields, ReferenceProjectionScope scope) {
                 return Map.of("customer-1", Map.of("title", "客户一"));
             }
         };
@@ -222,6 +249,11 @@ class ReferenceReadPipelineTest {
 
         private FakeReferenceAbility(java.util.function.BiFunction<List<String>, List<String>, Map<String, Map<String, Object>>> loader) {
             this.loader = loader;
+        }
+
+        @Override public Map<String, Map<String, Object>> declaredProjections(java.util.Collection<String> ids,
+                java.util.Collection<String> fields, ReferenceProjectionScope scope) {
+            return loader.apply(List.copyOf(ids), List.copyOf(fields));
         }
 
         @Override public BaseDao<Target, String> getDao() { return null; }

@@ -25,6 +25,10 @@ import java.util.Collection;
 import java.util.List;
 
 public interface CrudAbility<T extends EntityContract> {
+    default boolean organizationBound() {
+        return this instanceof OrganizationBoundAbility<?>;
+    }
+
     /** Internal scope binding must identify the same service through both its proxy and lifecycle callbacks. */
     default MutationServiceIdentity mutationServiceIdentity() {
         return new MutationServiceIdentity(this);
@@ -50,6 +54,8 @@ public interface CrudAbility<T extends EntityContract> {
         normalizeBeforeMutation(entity);
         beforePrepareInsert(entity);
         EntityLifecycle.prepareInsert(entity, Instant.now());
+        String organization = organizationBound()
+                ? DataScopeOwnershipDefaults.prepareOrganization(this, (DataScopeCapable) entity) : null;
         prepareAbilityDefaults(entity);
         PlatformAbilityDispatcher.lockMutationParents(this, null, entity);
         beforeInsert(entity);
@@ -60,6 +66,7 @@ public interface CrudAbility<T extends EntityContract> {
         String id;
         try {
             try (FieldProtectionAbility.FieldProtectionMutation ignored = PlatformAbilityDispatcher.beforePersist(this, entity)) {
+                if (organizationBound()) DataScopeOwnershipDefaults.requireUnchanged(entity, organization);
                 id = TenantUniqueConstraintSupport.persist(this, entity, () -> getDao().insert(entity));
             }
             PlatformAbilityDispatcher.afterInsert(this, id, entity);
@@ -134,6 +141,8 @@ public interface CrudAbility<T extends EntityContract> {
                 entity.setDeletedAt(null);
                 entity.setDeletedBy(null);
             }
+            String organization = organizationBound() && existing instanceof DataScopeCapable scoped
+                    ? scoped.getAuthOrganizationId() : null;
             ApprovalMutationSupport.retain(this, entity, existing);
             ApprovalMutationSupport.requireEditable(this, entity, existing);
             FieldWriteSupport.normalize(this, entity);
@@ -148,12 +157,12 @@ public interface CrudAbility<T extends EntityContract> {
                     PlatformManagedMutationGuard.beforeUpdate(this, entity, platformManagedExisting);
             if (platformManagedDecision.lightweight()) {
                 PlatformAbilityDispatcher.beforeUpdateSave(this, existing, platformManagedDecision.record());
-                return updatePreparedRecord(platformManagedDecision.record(), existing, expectedVersion, false);
+                return updatePreparedRecord(platformManagedDecision.record(), existing, expectedVersion, false, organization);
             }
             beforeUpdate(entity, existing);
             validateTreePlacementIfNeeded(entity);
             PlatformAbilityDispatcher.beforeUpdateSave(this, existing, entity);
-            return updatePreparedRecord(entity, existing, expectedVersion, true);
+            return updatePreparedRecord(entity, existing, expectedVersion, true, organization);
         });
     }
 
@@ -432,10 +441,12 @@ public interface CrudAbility<T extends EntityContract> {
                 : null;
     }
 
-    private int updatePreparedRecord(T entity, T existing, Integer expectedVersion, boolean dispatchPlatformAfterUpdate) {
+    private int updatePreparedRecord(T entity, T existing, Integer expectedVersion,
+                                     boolean dispatchPlatformAfterUpdate, String organization) {
         int updated;
         try {
             try (FieldProtectionAbility.FieldProtectionMutation ignored = PlatformAbilityDispatcher.beforePersist(this, entity)) {
+                if (organizationBound()) DataScopeOwnershipDefaults.requireUnchanged(entity, organization);
                 updated = TenantUniqueConstraintSupport.persist(this, entity,
                         () -> getDao().updateByIdAndVersion(entity, expectedVersion));
             }

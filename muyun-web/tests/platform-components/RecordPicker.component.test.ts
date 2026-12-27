@@ -185,7 +185,7 @@ function deferred<T>() {
 }
 
 it.each([RecordPicker, RecordMultiPicker])(
-  'loads subsequent dropdown pages and retains selected titles (%s)',
+  'appends subsequent pages in provider order without moving the selected title ($name)',
   async (component) => {
     const query = vi.fn().mockImplementation(async ({ page }) => ({
       records: [{ id: `record-${page.pageNum}`, title: `Title ${page.pageNum}` }],
@@ -208,8 +208,8 @@ it.each([RecordPicker, RecordMultiPicker])(
     expect(query.mock.calls.at(-1)?.[0].page).toEqual({ pageNum: 2, pageSize: 50 });
     expect(query).toHaveBeenCalledTimes(2);
     expect(select.props('options').map((option: { value: string }) => option.value)).toEqual([
-      'record-2',
       'record-1',
+      'record-2',
     ]);
     expect(
       select.props('options').find((option: { value: string }) => option.value === 'record-1').label,

@@ -159,7 +159,7 @@ class StaticReferenceResolveFacadeTest {
         customer.setId("one");
         customer.setTitle("客户");
         when(target.list(any(), any(PageRequest.class))).thenReturn(List.of(customer));
-        when(target.referenceTitle(customer)).thenReturn("客户");
+        when(target.referenceLabelForOutput(customer, null)).thenReturn("客户");
         when(target.referenceOptions(any(), any(PageRequest.class)))
                 .thenReturn(PageResult.of(List.of(new ReferenceOption("one", "客户")), 1, PageRequest.of(1, 20)));
         when(target.projections(List.of("one"), List.of("title"))).thenReturn(Map.of("one", Map.of("title", "北店")));
@@ -468,7 +468,7 @@ class StaticReferenceResolveFacadeTest {
             observedTenant.set(TenantContext.currentTenantId().orElse(null));
             return List.of(customer);
         });
-        when(target.referenceTitle(customer)).thenReturn("星云科技");
+        when(target.referenceLabelForOutput(customer, null)).thenReturn("星**技");
         StaticModuleDefinition definition = StaticModuleDefinition.builder("sales", "sales.order", "订单")
                 .modelClass(Order.class).build();
         StaticReferenceResolveFacade facade = new StaticReferenceResolveFacade(
@@ -479,7 +479,7 @@ class StaticReferenceResolveFacadeTest {
                     WebReferenceResolveMode.TREE, null, null, List.of(), List.of(), null,
                     null, true, Map.of(), new WebReferenceSource("order-1"), null, null, null, null));
             assertThat(response.tree()).singleElement().extracting(node -> node.record().title())
-                    .isEqualTo("星云科技");
+                    .isEqualTo("星**技");
         }
 
         assertThat(observedTenant).hasValue("tenant-a");
@@ -495,7 +495,7 @@ class StaticReferenceResolveFacadeTest {
         root.setId("customer-1");
         root.setTitle("星云科技");
         when(target.list(any(), any(PageRequest.class))).thenReturn(List.of(root));
-        when(target.referenceTitle(root)).thenReturn("星云科技");
+        when(target.referenceLabelForOutput(root, null)).thenReturn("星云科技");
         StaticReferenceResolveFacade facade = new StaticReferenceResolveFacade(
                 new StaticModuleDefinitionCatalog(List.of()), new StaticAbilityCatalog(List.of(target)));
 
@@ -503,7 +503,11 @@ class StaticReferenceResolveFacadeTest {
                 net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of("crm", "customer"), Criteria.of());
 
         assertThat(response.tree()).singleElement().extracting(node -> node.record().title()).isEqualTo("星云科技");
-        verify(target).list(any(), any(PageRequest.class));
+        when(target.referenceLabelForOutput(root, "code")).thenReturn("C***1");
+        var labeled = facade.resolveTargetTree(
+                net.ximatai.muyun.spring.ability.reference.ReferenceTarget.of("crm", "customer"), Criteria.of(), "code");
+        assertThat(labeled.tree()).singleElement().extracting(node -> node.record().title()).isEqualTo("C***1");
+        verify(target, org.mockito.Mockito.times(2)).list(any(), any(PageRequest.class));
     }
 
     @Test

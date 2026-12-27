@@ -25,6 +25,7 @@ import type {
   WorkbenchAccountMenuOptions,
   WorkbenchAccountCommandGuard,
 } from '../platform-workbench/workbenchAccountMenu';
+import { createWorkbenchRecordNavigation } from '../platform-workbench/recordNavigation';
 import {
   provideWorkbenchNavigation,
   routeUrlWithOpenOptions,
@@ -56,6 +57,7 @@ import {
   restoreWorkbenchStartupStateFromUrl,
   updateLockedMenuTabs,
   withWorkbenchTabTitle,
+  renameWorkbenchTab,
 } from '../app/workbenchStartup';
 import { restoreLockedTabPreference, saveLockedTabPreference } from '../app/lockedTabPreference';
 import { sameWorkbenchRoute, workbenchRouteWriteFor } from '../app/workbenchRouteSync';
@@ -85,6 +87,8 @@ const props = withDefaults(
     loadMenus?: () => Promise<MenuTreeNode[]>;
     /** The consumer router's current full path, including search and hash. */
     location: string;
+    /** Browser history base for shareable links. Internal locations remain base-relative. */
+    workbenchBase?: string;
     resolveOptions?: PageDescriptorResolveOptions;
     /** Employee name from the host-owned current-user profile. */
     currentUserEmployeeName?: string;
@@ -107,6 +111,7 @@ const props = withDefaults(
     skinId: undefined,
     workbenchTheme: undefined,
     currentUserEmployeeName: undefined,
+    workbenchBase: '/',
     resolveOptions: () => ({}),
     loadMenus: undefined,
     loading: false,
@@ -175,6 +180,11 @@ let lockedTabPreferenceWrite = Promise.resolve();
 let isMounted = false;
 
 provideWorkbenchNavigation({
+  records: createWorkbenchRecordNavigation(
+    () => props.startup.menus,
+    () => props.resolveOptions,
+    () => props.workbenchBase,
+  ),
   refreshMenus: props.loadMenus
     ? async () => {
         const session = props.startup.session;
@@ -471,9 +481,7 @@ function setTabName(instanceKey: string, name: string) {
   if (!instanceKey || !title) return;
   update({
     ...props.startup,
-    tabs: (props.startup.tabs ?? []).map((tab) =>
-      tab.instanceKey === instanceKey ? withWorkbenchTabTitle(tab, title) : tab,
-    ),
+    tabs: renameWorkbenchTab(props.startup.tabs ?? [], instanceKey, title),
   });
 }
 

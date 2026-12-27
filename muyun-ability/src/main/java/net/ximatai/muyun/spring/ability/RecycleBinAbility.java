@@ -32,7 +32,7 @@ public interface RecycleBinAbility<T extends EntityContract> extends DeletionRec
     /** Executes recycle-bin reads with the same criteria, sorting and paging shape as a standard query. */
     default PageResult<T> pageRecycleBin(Criteria criteria, PageRequest pageRequest, Sort... sorts) {
         PageRequest effectivePage = pageRequest == null ? PageRequest.of(1, 20) : pageRequest;
-        PageResult<T> page = withRecycleBinScope(PlatformAction.RECYCLE_BIN_QUERY.executionPolicy(),
+        PageResult<T> page = withRecycleBinScope(recycleBinQueryPolicy(),
                 criteria, scoped -> getDao().pageQuery(recycleBinReadCriteria(scoped), effectivePage, sorts));
         if (this instanceof FieldProtectionAbility<?> protectedAbility) {
             @SuppressWarnings("unchecked") FieldProtectionAbility<T> typed = (FieldProtectionAbility<T>) protectedAbility;
@@ -68,7 +68,7 @@ public interface RecycleBinAbility<T extends EntityContract> extends DeletionRec
 
     /** Checks whether the retained root record is visible to the current operator. */
     default boolean canAccessRecycleBinRecord(String id) {
-        return canAccessRecycleBinRecord(PlatformAction.RECYCLE_BIN_QUERY.executionPolicy(), id);
+        return canAccessRecycleBinRecord(recycleBinQueryPolicy(), id);
     }
 
     default boolean canAccessRecycleBinRecord(ActionExecutionPolicy policy, String id) {
@@ -87,9 +87,15 @@ public interface RecycleBinAbility<T extends EntityContract> extends DeletionRec
             return false;
         }
         beforeRecycleBinQuery();
-        return withRecycleBinScope(PlatformAction.RECYCLE_BIN_QUERY.executionPolicy(),
+        return withRecycleBinScope(recycleBinQueryPolicy(),
                 Criteria.of().eq(StandardEntitySchema.ID_FIELD, id),
                 criteria -> !getDao().query(recycleBinCriteria(criteria), PageRequest.of(1, 1)).isEmpty());
+    }
+
+    private ActionExecutionPolicy recycleBinQueryPolicy() {
+        return this instanceof DataScopeAbility<?> scoped
+                ? scoped.standardActionPolicy(PlatformAction.RECYCLE_BIN_QUERY)
+                : ActionExecutionPolicy.standard(PlatformAction.RECYCLE_BIN_QUERY, false);
     }
 
     private <R> R withRecycleBinScope(ActionExecutionPolicy policy, Criteria criteria, Function<Criteria, R> read) {

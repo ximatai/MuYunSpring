@@ -20,6 +20,7 @@ public final class StaticCapabilityDeclarationCatalog {
             EntityCapability.REFERENCE,
             EntityCapability.REFERENCE_DEPENDENCY,
             EntityCapability.DATA_SCOPE,
+            EntityCapability.ORGANIZATION_BOUND,
             EntityCapability.CHILD_RELATION));
 
     private StaticCapabilityDeclarationCatalog() {

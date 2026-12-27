@@ -1,6 +1,6 @@
 import { assert, it } from 'vitest';
 import { AppError } from '@/web-core/errors';
-import type { CurrentUser, MenuTab, MenuTreeNode } from '@muyun/web-contracts';
+import type { CurrentUser, MenuRecord, MenuTab, MenuTreeNode } from '@muyun/web-contracts';
 import {
   activeTabUrlOf,
   arrangeLockedMenuTabs,
@@ -11,6 +11,7 @@ import {
   openMenuTab,
   removeLockedMenuTabs,
   reorderMenuTabs,
+  renameWorkbenchTab,
   restoreLockedWorkbenchTabs,
   restoreSessionWorkbenchTabs,
   restoreWorkbenchStartupStateFromUrl,
@@ -27,6 +28,8 @@ import { presentWorkbenchRealtimeStatus } from '@/platform-workbench/realtimeSta
 import {
   configureWorkspaceViewContributions,
   createWorkspaceViewDescriptor,
+  requestsWorkspaceView,
+  resolveWorkspaceView,
 } from '@/platform-workbench/workspaceViews.ts';
 
 it('workbench realtime status presents transport state without claiming platform health', () => {
@@ -1196,6 +1199,23 @@ it('restores a role detail workspace view whose route is also a standard module 
   assert.equal(descriptor.target.route, '/iam/role');
   assert.equal(descriptor.target.query?.workspaceView, 'iam.role.detail');
   assert.equal(descriptor.target.query?.workspacePresentation, 'drawer');
+  assert.equal(requestsWorkspaceView(descriptor), true);
+  assert.equal(resolveWorkspaceView(descriptor)?.presentation, 'drawer');
+  const tab = {
+    ...descriptor,
+    target: { ...descriptor.target, query: { ...descriptor.target.query, workspacePresentation: 'tab' } },
+  };
+  assert.equal(requestsWorkspaceView(tab), true);
+  assert.equal(resolveWorkspaceView(tab)?.presentation, 'tab');
+  assert.equal(
+    resolveWorkspaceView({ ...tab, target: { ...tab.target, route: '/iam/role/' } })?.presentation,
+    'tab',
+  );
+  assert.equal(
+    resolveWorkspaceView({ ...tab, target: { ...tab.target, route: '/iam/permissions' } }),
+    undefined,
+  );
+  assert.equal(requestsWorkspaceView({ target: { ...descriptor.target, query: undefined } }), false);
 });
 
 it('restoreWorkbenchStartupStateFromUrl creates direct tab when URL has no menu match', () => {
@@ -1533,3 +1553,119 @@ it.each(['', '?MenuId=category'])(
     assert.equal(reopened.tabs[0]?.pageDescriptor?.titleText, undefined);
   },
 );
+
+it('borrows only a unique visible list title for a direct record without inheriting list context', async () => {
+  const { createLanguageContext, createCodeTextPresentation } = await import('@muyun/web-core');
+  const titleText = createCodeTextPresentation(
+    'test.users',
+    '用户管理',
+    createLanguageContext({ languageTag: 'zh-CN' }),
+  );
+  const record: MenuRecord = {
+    id: 'directory',
+    schemeId: 'app',
+    title: '用户管理',
+    entryType: 'module',
+    openMode: 'tab',
+    moduleAlias: 'iam.user',
+    pageMode: 'LIST',
+    entryParamsJson: '{"tenantId":"other"}',
+    defaultUiConfigId: 'list-ui',
+    defaultQueryTemplateId: 'list-template',
+    titleText,
+  };
+  const state = { session: { currentUser }, menus: [{ record, children: [] }] };
+  const url = '/iam/user?mode=detail&recordId=alice';
+  const restored = restoreWorkbenchStartupStateFromUrl(state, url);
+  const tab = restored.tabs![0]!;
+  assert.equal(tab.title, '用户管理');
+  assert.deepEqual(tab.pageDescriptor?.titleText, titleText);
+  assert.equal(tab.pageDescriptor?.menuId, undefined);
+  assert.equal(tab.pageDescriptor?.entryParamsJson, undefined);
+  assert.equal(tab.pageDescriptor?.tabPolicy.identity, 'by-params');
+  assert.deepEqual(tab.pageDescriptor?.target, { moduleAlias: 'iam.user', pageMode: 'DETAIL' });
+  assert.equal(activeTabUrlOf(restored), url);
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl(state, url, { title: 'Alice' }, true).tabs![0]?.title,
+    'Alice',
+  );
+  const other = {
+    record: { ...record, title: '分区账号', titleText: undefined, id: 'other', openMode: 'window' as const },
+    children: [],
+  };
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [other] }, url).tabs![0]?.title,
+    '分区账号',
+  );
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [...state.menus, other] }, url).tabs![0]?.title,
+    'iam.user',
+  );
+  other.record.enabled = false;
+  assert.equal(
+    restoreWorkbenchStartupStateFromUrl({ ...state, menus: [other, ...state.menus] }, url).tabs![0]?.title,
+    '用户管理',
+  );
+});
+
+it.each([
+  '/iam/role?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
+  '/iam/role?roleId=sales&workspaceView=iam.role.members',
+  '/iam/role/?roleId=sales&workspaceView=iam.role.members&workspacePresentation=tab',
+])('isolates an incomplete member link from the role editor at %s', (url) => {
+  const state = { session: { currentUser }, menus: [], tabs: [] };
+  const options = {
+    businessRoutePrefixes: ['/iam/role'],
+    businessModuleRoutes: { 'iam.role': '/iam/role' },
+    businessRouteLayouts: { '/iam/role': 'workspace' as const },
+  };
+  const normal = restoreWorkbenchStartupStateFromUrl(state, '/iam/role', options);
+  const editor = normal.tabs?.[0]?.pageDescriptor;
+  if (editor?.pageType !== 'business-route') throw new Error('Expected the role editor route');
+  assert.equal(requestsWorkspaceView(editor), false);
+
+  const invalid = restoreWorkbenchStartupStateFromUrl(normal, url, options);
+  assert.equal(invalid.tabs?.length, 2);
+  assert.notEqual(invalid.activeTabKey, normal.activeTabKey);
+  assert.equal(businessRouteTargetOf(invalid.tabs?.[1]).query?.workspaceView, 'iam.role.members');
+  const requested = invalid.tabs?.[1]?.pageDescriptor;
+  if (requested?.pageType !== 'business-route') throw new Error('Expected an invalid workspace route');
+  assert.equal(requestsWorkspaceView(requested), true);
+  assert.equal(resolveWorkspaceView(requested), undefined);
+});
+
+it('shares one verification tab per tenant and account and restores the latest requested action', () => {
+  const options = {
+    businessRoutePrefixes: ['/iam/permissions'],
+    businessModuleRoutes: { 'iam.permission_query': '/iam/permissions' },
+  };
+  const url = (tenant: string, user: string, action: string) =>
+    `/iam/permissions?workspaceView=iam.permissions.account&workspacePresentation=tab&userId=${user}&tenantId=${tenant}&moduleAlias=sales.m0&actionCode=${action}`;
+  const first = restoreWorkbenchStartupStateFromUrl(
+    { session: { currentUser }, menus: [], tabs: [] },
+    url('a', 'u', 'export'),
+    options,
+  );
+  const second = restoreWorkbenchStartupStateFromUrl(first, url('a', 'u', 'view'), options);
+  assert.equal(second.tabs?.length, 1);
+  assert.equal(first.activeTabKey, second.activeTabKey);
+  const page = second.tabs?.[0]?.pageDescriptor;
+  if (page?.pageType !== 'business-route') throw new Error('Expected permission workspace');
+  assert.deepEqual(resolveWorkspaceView(page)?.input, {
+    userId: 'u',
+    tenantId: 'a',
+    moduleAlias: 'sales.m0',
+    actionCode: 'view',
+  });
+  const next = restoreWorkbenchStartupStateFromUrl(second, url('a', 'v', 'view'), options);
+  const anotherTenant = restoreWorkbenchStartupStateFromUrl(next, url('b', 'u', 'view'), options);
+  assert.equal(anotherTenant.tabs?.length, 3);
+  const restored = restoreSessionWorkbenchTabs(anotherTenant.tabs!, [], options);
+  const account = restored[1]!;
+  assert.equal(account.instanceKey, undefined);
+  const renamed = renameWorkbenchTab(restored, account.key, 'lisi · 查看');
+  assert.equal(renamed[1]!.title, 'lisi · 查看');
+  assert.equal(renamed[1]!.pageDescriptor?.target, account.pageDescriptor?.target);
+  assert.equal(renamed[0], restored[0]);
+  assert.equal(renamed[2], restored[2]);
+});

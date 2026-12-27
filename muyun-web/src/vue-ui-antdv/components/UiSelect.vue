@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Select as ASelect } from 'ant-design-vue';
+import { Select as ASelect, Tag as ATag } from 'ant-design-vue';
 import type { Option, OptionValue, OptionValueList } from '@muyun/web-contracts';
 
 defineOptions({ name: 'UiSelect', inheritAttrs: false });
@@ -102,8 +102,8 @@ function handleDoubleClick(event: MouseEvent) {
     @focusout="forwardBlur"
   >
     <ASelect
-      :allow-clear="allowClear"
       :id="id"
+      :allow-clear="allowClear"
       :mode="mode"
       :max-tag-count="maxTagCount"
       :max-tag-text-length="maxTagTextLength"
@@ -136,7 +136,25 @@ function handleDoubleClick(event: MouseEvent) {
       @update:search-value="emit('update:searchValue', $event)"
       @dblclick="handleDoubleClick"
       @input-key-down="emit('keydown', $event)"
-    />
+    >
+      <template
+        v-if="mode === 'multiple' && $slots.selectedLabel"
+        #tagRender="{ value: key, label, closable, onClose, disabled: itemDisabled }"
+      >
+        <ATag
+          class="ui-select-tag"
+          :closable="closable"
+          @mousedown.prevent.stop
+          @click.stop
+          @keydown.stop
+          @close.prevent="onClose"
+        >
+          <span class="ui-select-tag-label">
+            <slot name="selectedLabel" :value="key" :label="label" :disabled="disabled || itemDisabled" />
+          </span>
+        </ATag>
+      </template>
+    </ASelect>
     <span
       v-if="$slots.suffixAction"
       class="ui-select-suffix-action"
@@ -149,6 +167,22 @@ function handleDoubleClick(event: MouseEvent) {
 </template>
 
 <style scoped>
+.ui-select-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 2px 4px 2px 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ui-select-tag-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
 .ui-select-pass-through {
   display: contents;
 }

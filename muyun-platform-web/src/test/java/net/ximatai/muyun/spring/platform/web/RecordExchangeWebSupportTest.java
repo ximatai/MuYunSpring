@@ -16,6 +16,7 @@ import net.ximatai.muyun.spring.common.model.standard.StandardEntity;
 import net.ximatai.muyun.spring.common.option.OptionSourceRegistry;
 import net.ximatai.muyun.spring.common.platform.*;
 import net.ximatai.muyun.spring.dynamic.metadata.*;
+import net.ximatai.muyun.spring.dynamic.runtime.DynamicEntityOperations;
 import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordService;
 import net.ximatai.muyun.spring.platform.content.BusinessContentQueryService;
 import net.ximatai.muyun.spring.platform.exchange.*;
@@ -68,8 +69,13 @@ class RecordExchangeWebSupportTest {
                 .thenAnswer(
                         invocation -> {
                             WebQueryRequest query = invocation.getArgument(0);
-                            assertThat(query.conditions())
-                                    .contains(new WebQueryCondition("id", "in", List.of("chosen")));
+                            assertThat(query.conditions()).isEmpty();
+                            var restricted = ListQueryRestriction.apply(query, Criteria.of());
+                            Object node = restricted.getRoot();
+                            while (node instanceof CriteriaGroup group) node = group.getEntries().getFirst().getNode();
+                            var clause = (CriteriaClause) node;
+                            assertThat(clause.getField()).isEqualTo("id");
+                            assertThat(clause.getValues()).containsExactly("chosen");
                             assertThat(query.quickSearch()).isEqualTo("equipment");
                             assertThat(query.criteria()).isNotNull();
                             return WebPageResponse.fromList(List.of(Map.of("id", "chosen")));
@@ -106,10 +112,128 @@ class RecordExchangeWebSupportTest {
     }
 
     @Test
+    void aCustomListCannotSubstituteAnotherRecordForAnAuthorizedSelection() {
+        var fixture = new Fixture(true);
+        when(fixture.actions.resolveActionCode("test.exchange", "query", Set.of()))
+                .thenReturn(ActionExecutionContext.ofPlatformAction(
+                        "test.exchange", PlatformAction.QUERY, Set.of(), Optional.empty()));
+        when(fixture.web.query(any())).thenReturn(WebPageResponse.fromList(List.of(Map.of("id", "different"))));
+        var request = new RecordExchangeWebSupport.ExportRequest(
+                List.of("chosen"), new WebQueryRequest(null, List.of(), List.of()), null);
+        assertThatThrownBy(() -> fixture.support.export(fixture.web, request))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        verify(fixture.exchange, never()).export(any(), any(), any());
+    }
+
+    @Test
+    void overlappingPagesAreRejectedEvenWhenEveryRecordIsFilteredOut() {
+        var fixture = new Fixture(true);
+        when(fixture.actions.resolveActionCode("test.exchange", "query", Set.of()))
+                .thenReturn(ActionExecutionContext.ofPlatformAction(
+                        "test.exchange", PlatformAction.QUERY, Set.of(), Optional.empty()));
+        when(((CrudAbility<?>) fixture.web.service()).count(any(Criteria.class))).thenReturn(0L);
+        when(fixture.web.query(any())).thenAnswer(invocation -> {
+            var page = invocation.<WebQueryRequest>getArgument(0).page();
+            var rows = java.util.stream.IntStream.range(0, page.pageNum() == 1 ? page.pageSize() : 1)
+                    .mapToObj(i -> Map.of("id", "row-" + i)).toList();
+            return new WebPageResponse<>(rows, page.pageSize() + 1, page.pageNum(), page.pageSize(), 2, true, null);
+        });
+        assertThatThrownBy(() -> fixture.support.export(fixture.web,
+                new RecordExchangeWebSupport.ExportRequest(null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Duplicate");
+        verify(fixture.exchange, never()).export(any(), any(), any());
+    }
+
+    @Test
+    void aSmallerServerPageWithUnknownTotalDoesNotTruncateTheExport() {
+        var fixture = new Fixture(true);
+        when(fixture.actions.resolveActionCode("test.exchange", "query", Set.of()))
+                .thenReturn(ActionExecutionContext.ofPlatformAction(
+                        "test.exchange", PlatformAction.QUERY, Set.of(), Optional.empty()));
+        when(fixture.web.query(any())).thenAnswer(call -> {
+            var page = call.<WebQueryRequest>getArgument(0).page();
+            var rows = page.pageNum() <= 2 ? List.of(Map.of("id", "row-" + page.pageNum())) : List.of();
+            return new WebPageResponse<>(rows, 0, page.pageNum(), 1, 0, false, null);
+        });
+        fixture.support.export(fixture.web, new RecordExchangeWebSupport.ExportRequest(null, null, null));
+        verify(fixture.exchange).export(any(), eq(List.of("row-1", "row-2")), any());
+        verify(fixture.web, times(3)).query(any());
+    }
+
+    @Test
+    void inactiveStaticSelectionIsRejectedEvenIfTheQueryWouldExcludeIt() {
+        var fixture = new Fixture(true);
+        var request = new RecordExchangeWebSupport.ExportRequest(
+                List.of("active", "deleted"), new WebQueryRequest(null, List.of(), List.of()), null);
+        assertThatThrownBy(() -> fixture.support.export(fixture.web, request))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        verify(fixture.web, never()).query(any());
+        verify(fixture.exchange, never()).export(any(), any(), any());
+    }
+
+    @Test
+    void listRestrictionFollowsTheExactRequestAndIsRestoredAfterExceptions() {
+        var outer = new WebQueryRequest(null, List.of(), List.of());
+        var inner = new WebQueryRequest(null, List.of(), List.of());
+        ListQueryRestriction.within(outer, Criteria.of().eq("id", "one"), () -> {
+            assertThat(ListQueryRestriction.apply(inner, Criteria.of()).isEmpty()).isTrue();
+            assertThatThrownBy(() -> ListQueryRestriction.within(inner, Criteria.of().eq("id", "two"), () -> {
+                assertThat(ListQueryRestriction.apply(outer, Criteria.of()).isEmpty()).isTrue();
+                throw new IllegalArgumentException("stop");
+            })).hasMessage("stop");
+            assertThat(ListQueryRestriction.apply(outer, Criteria.of()).isEmpty()).isFalse();
+            return null;
+        });
+        assertThat(ListQueryRestriction.apply(outer, Criteria.of()).isEmpty()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void selectedExportRejectsTheWholeSelectionBeforeProducingAnyRows() {
+        var fixture = new Fixture(true);
+        var service = mock(DynamicEntityOperations.class);
+        when(fixture.web.service()).thenReturn(service);
+        when(service.countForAction(eq("export"), any(Criteria.class))).thenReturn(1L);
+
+        var request = new RecordExchangeWebSupport.ExportRequest(List.of("first", "hidden"), null, null);
+        assertThatThrownBy(() -> fixture.support.export(fixture.web, request))
+                .isInstanceOf(PlatformAccessDeniedException.class);
+        verify(fixture.policies).requireAuthorized(argThat(context -> "export".equals(context.actionCode())));
+        verify(fixture.exchange, never()).export(any(), any(), any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryExportIntersectsTheStaticExportScopeInOriginalQueryOrder() {
+        var fixture = new Fixture(true);
+        when(fixture.actions.resolveActionCode("test.exchange", "query", Set.of()))
+                .thenReturn(ActionExecutionContext.ofPlatformAction("test.exchange", PlatformAction.QUERY,
+                        Set.of(), Optional.empty()));
+        when(fixture.web.query(any())).thenReturn(WebPageResponse.fromList(
+                List.of(Map.of("id", "second"), Map.of("id", "hidden"), Map.of("id", "first"))));
+        DataScopeAbility<Sample> service = mock(DataScopeAbility.class);
+        when(fixture.web.service()).thenReturn(service);
+        var scope = DataScopeCriteriaResult.restricted(Criteria.of().in("id", List.of("first", "second")));
+        when(service.readScopeByPolicy(eq(PlatformAction.EXPORT.executionPolicy()), any())).thenReturn(scope);
+        when(service.withDataScopeTenant(eq(scope), any()))
+                .thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(1)).get());
+        var first = new Sample();
+        first.setId("first");
+        var second = new Sample();
+        second.setId("second");
+        when(service.list(eq(scope.criteria()), any(PageRequest.class))).thenReturn(List.of(first, second));
+
+        fixture.support.export(fixture.web, new RecordExchangeWebSupport.ExportRequest(null, null, null));
+
+        verify(fixture.exchange).export(any(), eq(List.of("second", "first")), any());
+    }
+
+    @Test
     void staticChildReadsUseTheirProducerViewIdentityAndNeverInheritTheParentExportGrant() {
         var fixture = new Fixture(true, true);
         var root = mock(RootAbility.class);
         var child = mock(OwnedAbility.class);
+        when(root.count(any(Criteria.class))).thenReturn(1L);
         when(root.getModuleAlias()).thenReturn("test.exchange");
         when(child.getModuleAlias()).thenReturn("test.exchange_line");
         when(fixture.web.service()).thenReturn(root);
@@ -327,7 +451,17 @@ class RecordExchangeWebSupportTest {
 
         @SuppressWarnings("unchecked")
         Fixture(boolean enabled, boolean children, boolean tenantUnique) {
+            when(exchange.exportQuery(any(), any(), any())).thenAnswer(call -> {
+                java.util.function.Supplier<List<String>> select = call.getArgument(1);
+                return exchange.export(call.getArgument(0), select.get(), call.getArgument(2));
+            });
+            var service = mock(CrudAbility.class);
+            when(service.count(any(Criteria.class))).thenReturn(1L);
+            when(web.service()).thenReturn(service);
             when(web.webScopeName()).thenReturn("test.exchange");
+            when(actions.resolveActionCode("test.exchange", "export", Set.of()))
+                    .thenReturn(ActionExecutionContext.ofPlatformAction(
+                            "test.exchange", PlatformAction.EXPORT, Set.of(), Optional.empty()));
             var module = mock(StaticModuleDefinition.class);
             when(module.capabilities())
                     .thenReturn(enabled ? Set.of(EntityCapability.EXCHANGE) : Set.of());

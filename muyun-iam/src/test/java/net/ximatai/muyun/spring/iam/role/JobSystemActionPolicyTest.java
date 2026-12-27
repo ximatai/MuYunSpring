@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import net.ximatai.muyun.spring.common.identity.*;
 import net.ximatai.muyun.spring.common.platform.*;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
@@ -13,7 +15,9 @@ class JobSystemActionPolicyTest {
     @Test void systemJobsCannotBypassWhitelistThroughAnonymousLoginOrSystemAccountPolicies() {
         var roles = mock(RoleService.class); var gate = mock(JobSystemActionPolicy.class);
         var beans = new DefaultListableBeanFactory(); beans.registerSingleton("gate", gate);
-        var service = new RoleActionExecutionPolicyService(roles); service.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
+        var service = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class));
+        service.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
         try (var tenant = TenantContext.tenantSystem("tenant-a", "platform.module-action")) {
             for (var mode : ActionAccessMode.values()) {
                 var policy = new ActionExecutionPolicy("execute", PlatformActionLevel.LIST, mode, false, false, null, null);
@@ -29,7 +33,9 @@ class JobSystemActionPolicyTest {
         verifyNoInteractions(roles);
     }
     @Test void whitelistManagementRemainsPlatformOnlyEvenWithAnonymousGovernanceOverride() {
-        var service = new RoleActionExecutionPolicyService(mock(RoleService.class));
+        var service = new RoleActionExecutionPolicyService(
+                mock(RoleService.class), mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class));
         var policy = new ActionExecutionPolicy("query", PlatformActionLevel.LIST, ActionAccessMode.ANONYMOUS_ALLOWED, false, false, null, null);
         for (var user : List.of(Optional.<CurrentUser>empty(), Optional.of(CurrentUser.tenantUser("user", "user", "tenant-a")))) {
             var context = ActionExecutionContext.ofPolicy("platform.system_action_whitelist", policy, Set.of(), user);
@@ -38,7 +44,9 @@ class JobSystemActionPolicyTest {
     }
     @Test void whitelistedSystemDataScopeNeverProducesCrossTenantBypass() {
         var gate = mock(JobSystemActionPolicy.class); var beans = new DefaultListableBeanFactory(); beans.registerSingleton("gate", gate);
-        var scope = new RoleDataScopeCriteriaService(mock(RoleService.class), mock(TenantAdminImplicitGrantPolicy.class), Optional.empty(), Optional.empty(), Optional.empty());
+        var scope = new RoleDataScopeCriteriaService(mock(RoleService.class), mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class),
+                Optional.empty(), Optional.empty(), Optional.empty());
         scope.jobSystemPolicies(beans.getBeanProvider(JobSystemActionPolicy.class));
         try (var tenant = TenantContext.tenantSystem("tenant-a", "platform.module-action")) {
             var policy = ActionExecutionContext.ofActionCode("test.target", "execute", Set.of(), Optional.empty()).actionPolicy();

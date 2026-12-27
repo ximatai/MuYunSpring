@@ -366,7 +366,7 @@ class DynamicRecordWebMvcSliceTest {
         ReferenceTarget source = ReferenceTarget.of(pageModule, pageEntity);
         ReferenceTarget supplier = ReferenceTarget.of("supply.supplier", "supplier_root");
         @SuppressWarnings("unchecked") ReferenceAbility<?> supplierAbility = mock(ReferenceAbility.class);
-        when(supplierAbility.projections(any(), any())).thenReturn(Map.of("supplier-1", Map.of("title", "华东供应商")));
+        when(supplierAbility.declaredProjections(any(), any(), any())).thenReturn(Map.of("supplier-1", Map.of("title", "华东供应商")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(new net.ximatai.muyun.spring.ability.reference.ReferenceTargetResolver() {
             @Override public Optional<ReferenceAbility<?>> resolve(ReferenceTarget target) {
                 return supplier.equals(target) ? Optional.of(supplierAbility) : Optional.empty();

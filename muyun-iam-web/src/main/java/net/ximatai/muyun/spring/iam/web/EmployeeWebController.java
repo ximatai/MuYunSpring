@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
+import net.ximatai.muyun.spring.iam.role.RoleMembershipService;
+import net.ximatai.muyun.spring.web.BusinessMutationResultSupport;
 import net.ximatai.muyun.spring.platform.web.PlatformMenu;
 import net.ximatai.muyun.spring.platform.web.PlatformMenuGroups;
 import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
@@ -217,6 +220,37 @@ public class EmployeeWebController extends StaticModuleWebControllerAdapter<Empl
     public int deleteAccount(@PathVariable String employeeId) {
         return employeeRecordScope(employeeId,
                 () -> employeeAccountService.removeAccount(employeeId));
+    }
+
+    private RoleMembershipService memberships;
+
+    @Autowired
+    void setMemberships(RoleMembershipService memberships) {
+        this.memberships = memberships;
+    }
+
+    @GetMapping("/{id}/roles")
+    @CustomActionEndpoint(value = "manageRoles", title = "管理任职角色", level = PlatformActionLevel.RECORD,
+            dataAuth = true, recordIdPathVariable = "id")
+    public RoleMembershipService.PersonRoles personRoles(@PathVariable String id) {
+        return employeeRecordScope(id, () -> memberships.forPerson(id, RoleAssignmentType.EMPLOYMENT));
+    }
+
+    @PostMapping("/{id}/roles")
+    @CustomActionEndpoint(value = "manageRoles", title = "管理任职角色", level = PlatformActionLevel.RECORD,
+            dataAuth = true, recordIdPathVariable = "id")
+    @BusinessMutation
+    public int changePersonRoles(@PathVariable String id, @RequestBody RoleMembershipService.Changes request) {
+        return employeeRecordScope(id, () -> {
+            int count = memberships.changePerson(id, RoleAssignmentType.EMPLOYMENT, request);
+            if (count > 0) {
+                BusinessMutationResultSupport.successCollectionChanged("iam.role.members-saved", "角色成员已保存",
+                        net.ximatai.muyun.spring.iam.role.RoleService.MODULE_ALIAS);
+            } else {
+                BusinessMutationResultSupport.success("iam.role.members-saved", "角色成员已保存");
+            }
+            return count;
+        });
     }
 
     @GetMapping("/{employeeId}/delegations")

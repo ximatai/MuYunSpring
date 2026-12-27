@@ -68,7 +68,8 @@ public final class DynamicRelationProjectionDefinitionAdapter {
                 .map(reference -> new StaticReferenceDefinition(
                         referenceCode(reference.sourceField()),
                         reference.sourceField(),
-                        reference.target().moduleAlias()
+                        reference.target().moduleAlias(),
+                        reference.integrity().requireEnabled()
                 ))
                 .toList();
     }

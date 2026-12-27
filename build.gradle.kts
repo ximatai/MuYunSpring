@@ -310,15 +310,20 @@ subprojects {
 
         val testSourceSet = extensions.getByType<SourceSetContainer>().named("test")
         tasks.register<Test>("integrationTest") {
+            inputs.property("postgresBin", providers.environmentVariable("MUYUN_TEST_PG_BIN").orElse(""))
             description = "Runs integration tests against real external resources such as Testcontainers."
             group = LifecycleBasePlugin.VERIFICATION_GROUP
             testClassesDirs = testSourceSet.get().output.classesDirs
             classpath = testSourceSet.get().runtimeClasspath
             shouldRunAfter(tasks.named("test"))
             include("**/*IT.class")
-            if (project.name == "muyun-platform") {
-                // Separate JVMs keep process-wide Ability state isolated between concurrent classes.
-                maxParallelForks = 2
+            // Static Ability state and Spring caches are process-wide. Keep methods serial.
+            if (project.name in setOf("muyun-platform", "muyun-boot")) {
+                val limit = if (project.name == "muyun-boot") 4 else 2
+                val cores = Runtime.getRuntime().availableProcessors()
+                val forks = providers.gradleProperty("itForks").orNull?.toInt() ?: (cores / 3).coerceIn(1, limit)
+                require(forks in 1..8) { "itForks must be between 1 and 8" }
+                maxParallelForks = forks
             }
         }
 
@@ -558,4 +563,76 @@ tasks.register("verifyAll") {
     dependsOn(unitTestTasks)
     dependsOn(integrationTestTasks)
     dependsOn("verifyModuleBoundaries")
+}
+
+// These are selectors over the same Test tasks, so targeted work and verifyAll share Gradle history.
+tasks.register("quick") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Runs backend unit tests and module boundaries (no integration tests)."
+    dependsOn(unitTestTasks, "verifyModuleBoundaries")
+}
+
+tasks.register("integration") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Runs every backend integration suite."
+    dependsOn(integrationTestTasks)
+}
+
+tasks.register("module") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Runs one module's unit and integration tests (-Pmodule=muyun-iam)."
+    dependsOn(providers.gradleProperty("module").orElse("").map { selected ->
+        val target = libraryProjects.singleOrNull { it.name == selected }
+            ?: error("Specify -Pmodule=<project>, for example -Pmodule=muyun-iam")
+        listOf("${target.path}:test", "${target.path}:integrationTest", "verifyModuleBoundaries")
+    })
+}
+
+fun changedBackendProjects(): Set<Project> {
+    val all = libraryProjects.toSet()
+    val base = providers.gradleProperty("base").getOrElse("HEAD")
+    fun git(vararg arguments: String): List<String>? {
+        val result = providers.exec {
+            commandLine("git", *arguments)
+            isIgnoreExitValue = true
+        }
+        if (result.result.get().exitValue != 0) return null
+        return result.standardOutput.asText.get().split('\u0000').filter(String::isNotEmpty)
+    }
+    val tracked = git("diff", "--no-renames", "--name-only", "-z", "--end-of-options", base, "--") ?: return all
+    val untracked = git("ls-files", "--others", "--exclude-standard", "-z") ?: return all
+    val selected = mutableSetOf<Project>()
+    val propagate = mutableSetOf<Project>()
+    for (path in tracked + untracked) {
+        val module = all.find { path.startsWith("${it.name}/src/") } ?: return all
+        selected.add(module)
+        if (!path.startsWith("${module.name}/src/test/")) propagate.add(module)
+    }
+    // Include fixture, runtime-only and test-only consumers. Unknown paths and empty diffs run everything.
+    val visited = mutableSetOf<Project>()
+    while (propagate.isNotEmpty()) {
+        visited.addAll(propagate)
+        val next = all.filter { consumer ->
+            consumer !in visited && consumer.configurations.any { configuration ->
+                configuration.dependencies.withType<ProjectDependency>().any { dependency ->
+                    propagate.any { it.path == dependency.path }
+                }
+            }
+        }
+        selected.addAll(next)
+        propagate.clear()
+        propagate.addAll(next)
+    }
+    return selected.ifEmpty { all }
+}
+
+tasks.register("affected") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Verifies changed backend modules and downstream consumers against -Pbase=HEAD."
+    dependsOn("verifyModuleBoundaries")
+    dependsOn(provider {
+        val selected = changedBackendProjects()
+        logger.lifecycle("Affected verification: " + selected.joinToString { it.name })
+        selected.flatMap { listOf("${it.path}:test", "${it.path}:integrationTest") }
+    })
 }

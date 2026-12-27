@@ -10,6 +10,7 @@ import net.ximatai.muyun.spring.ability.child.ChildRelation;
 import net.ximatai.muyun.spring.ability.child.ChildAbility;
 import net.ximatai.muyun.spring.ability.event.RuntimeMutationSource;
 import net.ximatai.muyun.spring.ability.reference.ReferenceAbility;
+import net.ximatai.muyun.spring.ability.reference.ReferenceProjectionScope;
 import net.ximatai.muyun.spring.ability.reference.ReferenceOption;
 import net.ximatai.muyun.spring.ability.reference.ReferencePlan;
 import net.ximatai.muyun.spring.ability.reference.ReferenceTarget;
@@ -19,6 +20,8 @@ import net.ximatai.muyun.spring.common.exception.ErrorScope;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicyService;
 import net.ximatai.muyun.spring.common.platform.AllowAllActionExecutionPolicyService;
@@ -208,6 +211,26 @@ public class DynamicRecordService {
                     return DynamicRecordService.this.titles(target.moduleAlias(), target.entityAlias(), ids);
                 }
 
+                private ReferenceAbility<?> definition() {
+                    return entityService(target.moduleAlias(), target.entityAlias()).referenceAbility();
+                }
+
+                @Override
+                public boolean supportsEnabledState() {
+                    return definition().supportsEnabledState();
+                }
+
+                @Override
+                public Map<String, Map<String, Object>> referenceFacts(Collection<String> ids, Collection<String> fields) {
+                    return definition().referenceFacts(ids, fields);
+                }
+
+                @Override
+                public Map<String, Map<String, Object>> declaredProjections(Collection<String> ids,
+                        Collection<String> fields, ReferenceProjectionScope scope) {
+                    return definition().declaredProjections(ids, fields, scope);
+                }
+
                 @Override
                 public Map<String, Map<String, Object>> projections(Collection<String> ids,
                                                                        Collection<String> fieldNames) {
@@ -243,7 +266,7 @@ public class DynamicRecordService {
 
     public DynamicFormulaPreviewResult previewFormula(String moduleAlias, String entityAlias, DynamicRecord record) {
         if (record == null || record.getId() == null || record.getId().isBlank()) {
-            access.requireAction(moduleAlias, PlatformAction.CREATE);
+            access.authorizeAction(moduleAlias, access.standardPolicy(moduleAlias, entityAlias, PlatformAction.CREATE));
             return entityService(moduleAlias, entityAlias).previewFormula(record);
         }
         DataScopeCriteriaResult scope = access.requireBusinessRecordMutation(moduleAlias, entityAlias,
@@ -445,7 +468,7 @@ public class DynamicRecordService {
         if (id == null || id.isBlank()) {
             return new RecordPermissionAccess<>(null, false);
         }
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.MANAGE_PERMISSIONS,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.MANAGE_PERMISSIONS,
                 Criteria.of().eq("id", id));
         DynamicRecord record = access.withTenantScope(scope, () -> {
             boolean visible = !entityService(moduleAlias, entityAlias)
@@ -469,7 +492,8 @@ public class DynamicRecordService {
     @SuppressWarnings({"rawtypes", "unchecked"})
     public List<DynamicRecord> aggregateChildrenForView(String moduleAlias, String parentId,
             String relationCode, String childId, PageRequest page) {
-        var scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", parentId));
+        var scope = access.readScope(moduleAlias, mainEntityAlias(moduleAlias), PlatformAction.VIEW,
+                Criteria.of().eq("id", parentId));
         return access.withTenantScope(scope, () -> {
             var parent = entityService(moduleAlias, mainEntityAlias(moduleAlias))
                     .listRaw(scope.criteria(), PageRequest.of(1, 1)).stream().findFirst().orElseThrow(() ->
@@ -496,7 +520,7 @@ public class DynamicRecordService {
     private List<DynamicRecord> aggregateChildrenForRead(String moduleAlias, String parentId,
                                                          String relationCode, boolean retained) {
         String parentAlias = mainEntityAlias(moduleAlias);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, parentAlias,
                 retained ? PlatformAction.RECYCLE_BIN_QUERY : PlatformAction.VIEW, Criteria.of().eq("id", parentId));
         return access.withTenantScope(scope, () -> {
             DynamicEntityService parentService = entityService(moduleAlias, parentAlias);
@@ -739,7 +763,7 @@ public class DynamicRecordService {
                                                       PageRequest pageRequest,
                                                       Sort... sorts) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
         return access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias)
                 .pageRecycleBin(scope.criteria(), pageRequest, sorts));
     }
@@ -748,7 +772,7 @@ public class DynamicRecordService {
     boolean canAccessRecycleBinSourceForAction(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
         if (id == null || id.isBlank()) return false;
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY,
                 Criteria.of().eq("id", id));
         return access.withTenantScope(scope, () -> !entityService(moduleAlias, entityAlias).getDao()
                 .query(entityService(moduleAlias, entityAlias).tenantCriteria(scope.criteria()), PageRequest.of(1, 1)).isEmpty());
@@ -757,7 +781,7 @@ public class DynamicRecordService {
     boolean canAccessRecycleBinRecordForAction(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
         if (id == null || id.isBlank()) return false;
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY,
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.RECYCLE_BIN_QUERY,
                 Criteria.of().eq("id", id));
         return access.withTenantScope(scope, () -> !entityService(moduleAlias, entityAlias).getDao()
                 .query(entityService(moduleAlias, entityAlias).tenantCriteria(retainedCriteria(scope.criteria())), PageRequest.of(1, 1)).isEmpty());
@@ -767,9 +791,19 @@ public class DynamicRecordService {
     public <R> R withRecycleBinReadScope(String moduleAlias, Criteria criteria, Function<Criteria, R> reader) {
         String entityAlias = runtime.describe(moduleAlias).mainEntityAlias();
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.RECYCLE_BIN);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.RECYCLE_BIN_QUERY, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, mainEntityAlias(moduleAlias),
+                PlatformAction.RECYCLE_BIN_QUERY, criteria);
         return access.withTenantScope(scope, () -> reader.apply(entityService(moduleAlias, entityAlias)
                 .recycleBinReadCriteria(scope.criteria())));
+    }
+
+    /** Restrict a second read of the same main entity before it counts or pages its results. */
+    public Criteria mainReadCriteriaForAction(String moduleAlias, String actionCode) {
+        String alias = mainEntityAlias(moduleAlias);
+        ActionExecutionPolicy policy = access.entityActionPolicy(moduleAlias, alias, actionCode);
+        access.authorize(moduleAlias, policy, Set.of());
+        var scope = access.readScope(moduleAlias, policy, Criteria.of());
+        return access.withTenantScope(scope, () -> access.entityService(moduleAlias, alias).activeCriteria(scope.criteria()));
     }
 
     public <R> R withQueryReadScope(String moduleAlias, Criteria criteria, Function<Criteria, R> action) {
@@ -880,7 +914,7 @@ public class DynamicRecordService {
 
     public List<String> ancestorIds(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -890,7 +924,7 @@ public class DynamicRecordService {
 
     public List<String> ancestorIdsAndSelf(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -900,7 +934,7 @@ public class DynamicRecordService {
 
     public List<String> descendantIds(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.TREE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return List.of();
         }
@@ -936,7 +970,7 @@ public class DynamicRecordService {
 
     public boolean isEnabled(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.ENABLE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) {
             return false;
         }
@@ -949,6 +983,33 @@ public class DynamicRecordService {
 
     public Criteria queryCriteria(String moduleAlias, String entityAlias, Collection<DynamicQueryCondition> conditions) {
         return entityService(moduleAlias, entityAlias).queryCriteria(conditions);
+    }
+
+    /**
+     * The source can declare a picker without being a candidate itself. Its published module
+     * action still governs which persisted source may supply the tenant of a SAME_TENANT read.
+     */
+    public String referenceSourceTenant(String moduleAlias, String entityAlias, String id) {
+        if (id == null || id.isBlank()) return null;
+        var policy = ActionExecutionContextHolder.current()
+                .filter(context -> moduleAlias.equals(context.moduleAlias())
+                        && PlatformAction.REFERENCE.code().equals(context.actionCode()))
+                .map(ActionExecutionContext::actionPolicy)
+                .orElseGet(() -> access.standardPolicy(moduleAlias, entityAlias, PlatformAction.REFERENCE));
+        access.authorize(moduleAlias, policy, Set.of());
+        var criteria = Criteria.of().eq("id", id);
+        var scope = access.requiresRecordScope(moduleAlias, policy) && access.supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
+                ? access.readScope(moduleAlias, policy, criteria)
+                : DataScopeCriteriaResult.unrestricted(criteria);
+        return access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias)
+                .listRaw(scope.criteria(), PageRequest.of(1, 1)).stream().findFirst()
+                .map(DynamicRecord::getTenantId).orElse(null));
+    }
+
+    /** Use the declared picker label and its REFERENCE output policy for an authorized tree row. */
+    public String referenceLabel(DynamicReferenceDescriptor reference, DynamicRecord record) {
+        return entityService(reference.targetModuleAlias(), reference.targetEntityAlias())
+                .referenceLabel(record, reference.labelField());
     }
 
     public String title(String moduleAlias, String entityAlias, String id) {
@@ -987,7 +1048,7 @@ public class DynamicRecordService {
     }
 
     private List<String> visibleTreeIds(String moduleAlias, String entityAlias, Collection<String> ids) {
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.TREE, access.idsCriteria(ids));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.TREE, access.idsCriteria(ids));
         return List.copyOf(access.visibleRecordIds(moduleAlias, entityAlias, scope, ids));
     }
 

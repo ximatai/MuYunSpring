@@ -176,6 +176,21 @@ export function recordPresentationLabel(
   );
 }
 
+export function moduleRecordTitle(
+  record: { id?: unknown; code?: unknown } | undefined,
+  labelField: string | undefined,
+  context: LanguageContext,
+): string | undefined {
+  if (!record) return;
+  const text =
+    (labelField ? recordPresentationLabel(record, labelField, context) : undefined) ??
+    recordPresentationLabel(record, 'title', context) ??
+    recordPresentationLabel(record, 'name', context) ??
+    record.code ??
+    record.id;
+  return text == null ? undefined : String(text);
+}
+
 /** Removes only the record's read metadata; arbitrary nested JSON business values are preserved. */
 export function withoutRecordPresentation<T>(record: T): T {
   if (

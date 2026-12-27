@@ -14,6 +14,7 @@ import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaResult;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.iam.organization.Organization;
@@ -51,13 +52,50 @@ public final class RoleScopeSelectionFacade {
     private final TenantService tenantService;
     private final OrganizationService organizationService;
 
-    public RoleScopeSelectionFacade(TenantService tenantService, OrganizationService organizationService) {
+    private final RoleScopePageSelectionResolver selections;
+
+    public RoleScopeSelectionFacade(TenantService tenantService, OrganizationService organizationService,
+                                    RoleScopePageSelectionResolver selections) {
+        this.selections = Objects.requireNonNull(selections, "selections must not be null");
         this.tenantService = Objects.requireNonNull(tenantService, "tenantService must not be null");
         this.organizationService = Objects.requireNonNull(organizationService, "organizationService must not be null");
     }
 
     public RoleScopeSelectionDescriptor descriptor() {
+        return descriptor(null);
+    }
+
+    /** Reopen a role from a person or an explanation using the same boundary as the scoped list. */
+    public RoleScopeSelectionDescriptor descriptor(String selectionKey) {
         CurrentUser user = requireAuthorizedRoleQuery();
+        var scope = organizationScope(user);
+        var defaults = defaultDescriptor(user, scope);
+        if (selectionKey == null || defaults.directSelections().getFirst().selectionKey().equals(selectionKey)) {
+            return defaults;
+        }
+        if (selectionKey.length() > MAXIMUM_NAVIGATION_KEY_LENGTH) {
+            throw new IllegalArgumentException("role scope key is too long");
+        }
+        var selected = selections.resolveScope(selectionKey, user);
+        if (scope.restricted() && (!selectionKey.startsWith("organization:")
+                || organizationService.count(Criteria.of().eq("id", selected.id()).and(scope.criteria())) == 0)) {
+            throw denied("role scope selection is outside the authorized organizations");
+        }
+        return new RoleScopeSelectionDescriptor(
+                List.of(new DirectSelection(selected.key(), selected.title()), defaults.directSelections().getFirst()),
+                defaults.navigations());
+    }
+
+    RoleScopePageSelectionResolver.Scope sharedRoleScope(String selectionKey) {
+        return selections.resolveScope(selectionKey, requireAuthorizedRoleQuery());
+    }
+
+    private DataScopeCriteriaResult organizationScope(CurrentUser user) {
+        return user.system() ? DataScopeCriteriaResult.unrestricted(Criteria.of())
+                : organizationService.readScopeByPolicy(RoleService.MODULE_ALIAS, PlatformAction.VIEW.executionPolicy(), Criteria.of());
+    }
+
+    private RoleScopeSelectionDescriptor defaultDescriptor(CurrentUser user, DataScopeCriteriaResult scope) {
         if (user.system()) {
             return new RoleScopeSelectionDescriptor(
                     List.of(DirectSelection.declared("iam.role.scope.platform", PLATFORM_SELECTION_KEY, "平台角色")),
@@ -65,8 +103,16 @@ public final class RoleScopeSelectionFacade {
         }
         String tenantId = requireTenantUserTenant(user);
         tenantService.requireActiveTenant(tenantId);
-        return new RoleScopeSelectionDescriptor(
-                List.of(DirectSelection.declared("iam.role.scope.current-tenant", TENANT_PREFIX + tenantId, "当前租户")),
+        DirectSelection first;
+        if (scope.restricted()) {
+            var organization = organizationService.pageQuery(organizationService.enabledCriteria(Criteria.copyOf(scope.criteria())),
+                    PageRequest.of(1, 1), Sort.asc("sortOrder"), Sort.asc("title"), Sort.asc("id"))
+                    .getRecords().stream().findFirst().orElseThrow(() -> denied("no authorized role organization"));
+            first = new DirectSelection("organization:" + organization.getId(), organization.getTitle());
+        } else {
+            first = DirectSelection.declared("iam.role.scope.current-tenant", TENANT_PREFIX + tenantId, "当前租户");
+        }
+        return new RoleScopeSelectionDescriptor(List.of(first),
                 List.of(Navigation.declared("iam.role.scope.organizations", TENANT_PREFIX + tenantId, ScopeLevel.ORGANIZATION, "机构")));
     }
 
@@ -100,6 +146,16 @@ public final class RoleScopeSelectionFacade {
         tenantService.requireActiveTenant(tenantId);
         try (TenantContext.Scope ignored = TenantContext.use(tenantId)) {
             String parentId = normalizedParentId(request.parentId());
+            var scope = organizationScope(user);
+            if (scope.restricted()) {
+                // An authorized branch can start below an invisible parent. Page all allowed choices directly.
+                if (!TreeAbility.ROOT_ID.equals(parentId)) throw denied("role scope has no visible parent navigation");
+                Criteria allowed = keywordCriteria(scope.criteria(), request.keyword(), "title", "code");
+                var result = organizationService.pageQuery(organizationService.enabledCriteria(allowed), pageRequest(page),
+                        Sort.asc("sortOrder"), Sort.asc("title"), Sort.asc("id"));
+                return page(result, organization -> new Candidate(organization.getId(), organization.getTitle(),
+                        organization.getCode(), "organization:" + organization.getId(), false));
+            }
             if (!TreeAbility.ROOT_ID.equals(parentId)) {
                 Organization parent = organizationService.requireEnabled(parentId,
                         "role scope organization is not active: " + parentId);
@@ -174,13 +230,21 @@ public final class RoleScopeSelectionFacade {
                 result.getPageNum(), result.getPageSize(), result.getPages(), result.isTotalKnown(), null);
     }
 
+    RoleScopePageSelectionResolver.Scope sharedCopyScope(String organizationId) {
+        return selections.resolveScope("organization:" + organizationId, requireAuthorizedRoleAction(PlatformAction.CREATE));
+    }
+
     private CurrentUser requireAuthorizedRoleQuery() {
+        return requireAuthorizedRoleAction(PlatformAction.QUERY);
+    }
+
+    private CurrentUser requireAuthorizedRoleAction(PlatformAction action) {
         CurrentUser currentUser = CurrentUserContext.currentUser()
                 .orElseThrow(() -> denied("role scope selection requires a current user"));
         ActionExecutionContext context = ActionExecutionContextHolder.current()
                 .orElseThrow(() -> denied("role scope selection requires an authorized action context"));
         if (!RoleService.MODULE_ALIAS.equals(context.moduleAlias())
-                || context.platformAction() != PlatformAction.QUERY
+                || context.platformAction() != action
                 || context.authorizationResult() == null
                 || context.currentUser().filter(user -> user.userId().equals(currentUser.userId())).isEmpty()) {
             throw denied("role scope selection action context does not match the request");

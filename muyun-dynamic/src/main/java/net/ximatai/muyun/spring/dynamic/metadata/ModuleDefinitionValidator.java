@@ -57,6 +57,11 @@ public class ModuleDefinitionValidator {
         Set<String> tableNames = new HashSet<>();
         for (EntityDefinition entity : module.entities()) {
             validateEntity(entity);
+            if (entity.supports(EntityCapability.ORGANIZATION_BOUND)
+                    && (!entity.supports(EntityCapability.DATA_SCOPE) || !entity.alias().equals(module.mainEntityAlias()))) {
+                throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.organization-bound-requires-main-scope",
+                        "ORGANIZATION_BOUND requires a main entity with DATA_SCOPE: {alias}", Map.of("alias", entity.alias())));
+            }
             requireUnique(entityAliases, entity.alias(), "entity alias");
             requireUnique(tableNames, physicalTableKey(entity), "table name");
         }
@@ -958,8 +963,9 @@ public class ModuleDefinitionValidator {
             throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.custom-action-conflicts-with-platform-standard-action",
                     "custom action conflicts with platform standard action: {alias}.{actionCode}", Map.of("alias", String.valueOf(entity.alias()), "actionCode", String.valueOf(action.actionCode()))));
         }
-        validateActionAccessPolicy(action);
-        if (action.dataAuth() && !entity.supports(EntityCapability.DATA_SCOPE)) {
+        boolean dataAuth = action.dataAuthFor(entity);
+        validateActionAccessPolicy(action, dataAuth);
+        if (dataAuth && !entity.supports(EntityCapability.DATA_SCOPE)) {
             throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.data-auth-action-requires-data-scope-capability",
                     "data auth action requires DATA_SCOPE capability: {alias}.{actionCode}", Map.of("alias", String.valueOf(entity.alias()), "actionCode", String.valueOf(action.actionCode()))));
         }
@@ -987,9 +993,9 @@ public class ModuleDefinitionValidator {
         }
     }
 
-    private void validateActionAccessPolicy(EntityActionDefinition action) {
+    private void validateActionAccessPolicy(EntityActionDefinition action, boolean dataAuth) {
         if (action.accessMode() == EntityActionAccessMode.ANONYMOUS_ALLOWED) {
-            if (action.actionAuth() || action.dataAuth() || action.authInheritActionCode() != null
+            if (action.actionAuth() || dataAuth || action.authInheritActionCode() != null
                     || action.defaultGrantPolicy() != ActionDefaultGrantPolicy.NONE) {
                 throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.anonymous-action-must-not-require-auth-policy",
                     "anonymous action must not require auth policy: {entityAlias}.{actionCode}", Map.of("entityAlias", String.valueOf(action.entityAlias()), "actionCode", String.valueOf(action.actionCode()))));
@@ -997,7 +1003,7 @@ public class ModuleDefinitionValidator {
             return;
         }
         if (action.accessMode() == EntityActionAccessMode.LOGIN_REQUIRED) {
-            if (action.actionAuth() || action.dataAuth() || action.authInheritActionCode() != null
+            if (action.actionAuth() || dataAuth || action.authInheritActionCode() != null
                     || action.defaultGrantPolicy() != ActionDefaultGrantPolicy.NONE) {
                 throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.login-only-action-must-not-require-auth-policy",
                     "login-only action must not require auth policy: {entityAlias}.{actionCode}", Map.of("entityAlias", String.valueOf(action.entityAlias()), "actionCode", String.valueOf(action.actionCode()))));
@@ -1012,7 +1018,7 @@ public class ModuleDefinitionValidator {
             throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.action-auth-inherit-requires-action-auth",
                     "action auth inherit requires action auth: {entityAlias}.{actionCode}", Map.of("entityAlias", String.valueOf(action.entityAlias()), "actionCode", String.valueOf(action.actionCode()))));
         }
-        if (action.defaultGrantPolicy().requiresDataScope() && !action.dataAuth()) {
+        if (action.defaultGrantPolicy().requiresDataScope() && !dataAuth) {
             throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.diagnostic.scoped-default-grant-requires-data-auth",
                     "scoped default grant requires data auth: {entityAlias}.{actionCode}", Map.of("entityAlias", String.valueOf(action.entityAlias()), "actionCode", String.valueOf(action.actionCode()))));
         }

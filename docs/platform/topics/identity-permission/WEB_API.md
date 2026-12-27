@@ -194,7 +194,7 @@
 | `POST` | `/iam.employee/query`                                           | 查询职员。                                                                                  |
 | `GET`  | `/iam.employee/view/{id}`                                       | 查看职员。                                                                                  |
 | `POST` | `/iam.employee/insert`                                          | 新增职员；必须指定所属机构和部门。                                                          |
-| `POST` | `/iam.employee/update/{id}`                                     | 更新职员基础信息。                                                                          |
+| `POST` | `/iam.employee/update/{id}`                                     | 更新职员和随附的任职。                                                                          |
 | `POST` | `/iam.employee/delete/{id}`                                     | 删除职员。                                                                                  |
 | `POST` | `/iam.employee/enable/{id}`                                     | 启用职员。                                                                                  |
 | `POST` | `/iam.employee/disable/{id}`                                    | 停用职员。                                                                                  |
@@ -203,15 +203,6 @@
 | `POST` | `/iam.employee/{employeeId}/account`                            | 为职员绑定登录账号；一个职员最多绑定一个账号，一个账号最多绑定一个职员。                    |
 | `POST` | `/iam.employee/{employeeId}/account/provision`                  | 基于职员档案创建登录账号并自动绑定，适合职员侧“设置账号”流程。                              |
 | `POST` | `/iam.employee/{employeeId}/account/delete`                     | 删除职员账号绑定。                                                                          |
-| `GET`  | `/iam.employee/{employeeId}/positions`                          | 查询职员任岗关系。                                                                          |
-| `GET`  | `/iam.employee/{employeeId}/employment-view`                    | 查询包含职员、机构、部门、岗位展示信息的任职视图，供职员任职管理与列表子表使用。            |
-| `POST` | `/iam.employee/{employeeId}/positions`                          | 为职员新增任岗关系。                                                                        |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/update`      | 更新职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/delete`      | 删除职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/enable`      | 启用职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/disable`     | 停用职员任岗关系。                                                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/primary`     | 将指定任岗设为职员主岗，并降级同职员其他启用主岗。                                          |
-| `POST` | `/iam.employee/{employeeId}/positions/{relationId}/sort`        | 调整职员任岗关系排序。                                                                      |
 | `GET`  | `/iam.employee/{employeeId}/delegations`                        | 查询职员作为委托人的业务代办关系。                                                          |
 | `GET`  | `/iam.employee/{employeeId}/delegated-to-me`                    | 查询职员作为受托人的业务代办关系。                                                          |
 | `POST` | `/iam.employee/{employeeId}/delegations`                        | 为职员新增业务代办关系；委托人由路径职员确定，可配置有效期、任岗、模块 scope 和动作 scope。 |
@@ -219,6 +210,10 @@
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/delete`  | 删除职员业务代办关系。                                                                      |
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/enable`  | 启用职员业务代办关系。                                                                      |
 | `POST` | `/iam.employee/{employeeId}/delegations/{delegationId}/disable` | 停用职员业务代办关系。                                                                      |
+
+职员详情和编辑按机构定位，请求头 `X-MuYun-Page-Context` 携带 `{"organization":"机构 ID"}`。`GET /iam.employee/view/{id}` 的 `positions` 是职员任职列表。增删或调整任职时，通过职员保存入口提交完整的 `positions`，更新时带上职员和已有任职的 `version`。每条任职用自己的 `id` 标识，`enabled` 控制该任职是否启用。保留其他兼岗，避免把岗位标准项的 `positionId` 当成任职 ID。
+
+停用任职会使该来源失效，恢复后仍保留的分配可以重新生效。要永久收回某项手工授权，需在角色成员或职员的「管理任职角色」中明确移除该分配。账号角色单独核对。
 
 静态 Web 动作入口可通过请求头声明业务代办：
 
@@ -319,7 +314,7 @@
 
 ## 角色、角色绑定与授权
 
-根路径：`/iam.role`
+角色管理使用 `/iam.role`，人员侧分配使用对应的人员模块，权限查询使用 `/iam.permission_query`。
 
 角色授权设计见 [角色授权设计](ROLE_AUTHORIZATION_DESIGN.md)。账号授权落到 `AccountRoleGrant`，任职授权落到 `EmploymentRoleGrant`；不开放职员级角色授权和账号级通配数据范围入口。
 
@@ -336,46 +331,84 @@
 | `POST` | `/iam.role/{roleId}/account-role-candidates/query` | 查询该角色可绑定的启用账号；请求可含 `targetTenantId`、`keyword`、`page`，权限归来源角色记录动作，租户由领域解析。 |
 | `GET`  | `/iam.role/{roleId}/account-grants`                     | 查询账号角色授权实例。                                                                    |
 | `POST` | `/iam.role/{roleId}/account-grants`                     | 给用户账号授予账号角色，可携带管理作用域。                                                |
-| `POST` | `/iam.role/{roleId}/account-grants/{grantId}/delete`    | 删除账号角色授权实例。                                                                    |
+| `POST` | `/iam.role/{roleId}/account-grants/{grantId}/delete`    | 按查询参数 `grantVersion` 删除账号角色授权实例。                                                                    |
 | `GET`  | `/iam.role/{roleId}/employment-grants`                  | 查询任职角色授权实例。                                                                    |
-| `POST` | `/iam.role/{roleId}/employment-grants`                  | 给职员任职授予任职角色、角色组或数据授权角色。                                            |
-| `POST` | `/iam.role/{roleId}/employment-grants/{grantId}/delete` | 删除任职角色授权实例。                                                                    |
+| `POST` | `/iam.role/{roleId}/employment-grants` | 给具体任职授予标准角色或角色组。支持按职员定位唯一有效任职。 |
+| `POST` | `/iam.role/{roleId}/employment-grants/{grantId}/delete` | 按查询参数 `grantVersion` 删除任职角色授权实例。                                                                    |
 | `POST` | `/iam.role/{roleId}/employment-selector/query`          | 分页读取可授权任职，返回职员、机构、部门、岗位和主岗信息，供角色侧“绑定任职”选择器使用。  |
 | `POST` | `/iam.role/grant/{roleId}`                              | 授予角色某个 `moduleAlias + actionCode`，可携带数据权限策略、租户范围策略和引用依赖参数。 |
 | `POST` | `/iam.role/grant/{roleId}/batch`                        | 批量授予角色多个模块动作；每项请求体复用单动作授权字段。                                  |
 | `POST` | `/iam.role/revoke/{roleId}`                             | 撤销角色某个模块动作授权。                                                                |
 | `POST` | `/iam.role/revoke/{roleId}/batch`                       | 批量撤销角色多个模块动作授权。                                                            |
-| `POST` | `/iam.role/permissionMatrix/{roleId}/replace`           | 原子提交角色动作授权矩阵草稿；每项携带目标授予状态及必要的数据范围配置。                  |
-| `POST` | `/iam.role/permissionMatrix/{roleId}`                   | 按模块列表返回角色授权矩阵，用于回显可授权动作和已授权状态。                              |
-| `GET`  | `/iam.role/dataScopePolicyCatalog/{roleId}`             | 返回当前角色可配置的数据范围策略；传入 `moduleAlias` 时同时返回该模块可用的引用依赖候选。 |
+| `POST` | `/iam.role/permissionMatrix/{roleId}/replace` | 在同一事务中提交动作目标状态和可选的角色默认范围。 |
+| `POST` | `/iam.role/permissionMatrix/{roleId}` | 按模块列表返回授权矩阵。每项的 `defaultScopeCategory` 为 `READ`、`UPDATE`、`DELETE` 或 `EXPLICIT`。 |
+| `POST` | `/iam.role/permissions/explain` | 诊断当前租户内指定账号的动作资格和可选记录范围。 |
+| `GET`  | `/iam.role/dataScopePolicyCatalog/{roleId}`             | 返回当前角色可配置的数据范围策略。`options[].allowedAsDefault` 标记能否用作角色默认值。仅平台管理员在平台范围维护平台角色时，`crossTenantAllowed` 才为真。传入 `moduleAlias` 时同时返回可用的引用依赖候选。 |
 | `GET`  | `/iam.role/menuMatrix/{roleId}/{schemeId}`              | 按菜单方案返回菜单树和角色对模块菜单的授权状态。                                          |
-| `GET`  | `/iam.role/scope-selection/descriptor`                 | 返回当前身份可用于角色归属范围的直接选择与导航层级。                                      |
+| `GET`  | `/iam.role/scope-selection/descriptor`                 | 返回当前身份可用于角色归属范围的直接选择与导航层级。可用 `selectionKey` 恢复指定范围，服务端重新核验归属。                                      |
 | `POST` | `/iam.role/scope-selection/candidates`                 | 在描述允许的导航键和层级下分页查询租户或机构候选；服务端重新校验角色查询授权与范围。       |
 
-角色基础字段：
+### 角色管理工作区
+
+角色列表、详情和表单沿用 `roleScope` 页面选择，归属选择键由服务端提供。新建角色以角色查看范围校验归属。受委派的管理员按各动作的范围管理业务角色及其成员，不能转授角色管理权。机构范围的候选、分配、数量和单条兼容接口均按[委派角色管理](ROLE_AUTHORIZATION_DESIGN.md#委派角色管理)过滤。
+
+| 方法 | URL | 功能 |
+| --- | --- | --- |
+| `GET` | `/iam.role/{roleId}/permissions` | 同一快照返回角色版本、默认范围、模块、动作矩阵和范围目录。角色组返回 `memberPermissions`，不提供可编辑矩阵。 |
+| `GET` | `/iam.role/shared?selectionKey=…` | 使用角色导航签发的选择键查询当前机构可使用的公共任职角色。只返回摘要，`targetOrganizationId` 用于创建私有副本。 |
+| `GET` | `/iam.role/shared/{organizationId}/{roleId}/overview` | 确认角色仍对目标机构共享后，只读返回该定义的授权摘要。工作区的 `restrictedAt` 按业务模块别名标注目标机构适用的限制位置。 |
+| `POST` | `/iam.role/shared/{organizationId}/{roleId}/copy` | 请求传 `title`。同时检查公共角色使用资格、目标机构授权范围与角色新建资格。不复制成员。 |
+| `GET` | `/iam.organization/{id}/module-access` | 查看业务模块开放范围、限制来源、可编辑状态、版本和涉及的机构数量。 |
+| `POST` | `/iam.organization/{id}/module-access` | 传 `moduleAlias`、`restrict` 和上次查询的 `version`。取消限制传 `false`。继承限制不可在下级覆盖，冲突后重新查询。 |
+| `POST` | `/iam.role/{roleId}/copy` | 请求传 `title`。需要原角色的授权管理权限和新建权限。从同一快照复制普通角色的权限定义，在同一归属下创建，返回新角色 ID。三个默认范围必须完整，存在无法解析的授权时整次拒绝。 |
+| `GET`、`POST` | `/iam.role/{roleId}/account-members` | 按角色查看或批量调整账号分配。 |
+| `GET`、`POST` | `/iam.role/{roleId}/employment-members` | 按角色查看或批量调整任职分配，显示所经角色组和来源。 |
+| `GET` | 上述两条成员路径追加 `/count` | 在同一管理范围统计授权分配记录，包括任职角色组来源。 |
+| `POST` | `/iam.role/{roleId}/employment-members/candidates` | 按职员分页，支持 `keyword`、`page` 和 `targetTenantId`，每位职员附本次管理范围内的有效任职。 |
+| `GET`、`POST` | `/iam.user/{id}/roles` | 读取账号的角色来源与候选，批量调整该账号的直接分配。 |
+| `GET`、`POST` | `/iam.employee/{id}/roles` | 读取职员的账号及任职角色来源，批量调整该职员各任职的直接分配，可选角色组。 |
+
+平台共享任职角色在单条授权查询、新增、删除和任职候选查询中均须提交查询参数 `targetTenantId`。角色定义可在平台共享，分配、事由和候选人始终限定到目标租户。
+
+成员写入提交 `changes` 数组，角色侧还要传 `version`。每项以 `roleId` 和 `subjectId` 指定角色及账号或任职。按任职提交时可附 `expectedUserId`，若职员已换绑或原账号已不可用，整批拒绝。服务端核对归属和来源，拒绝重复项、跨对象删除、目录同步或系统托管记录的手动修改。一个请求在同一事务内执行，省略的分配保持原样。平台公开角色在角色侧按 `targetTenantId` 查询和保存，平台私有角色不能分配给租户。
+
+| 操作 | 单条变更的其他字段 |
+| --- | --- |
+| 新增 | 可选 `expiresAt` 和 `reason`，省略期限即长期有效。单条授权接口接受相同字段。已有分配的期限不会被重复新增覆盖。 |
+| 调整或续期 | `updateGrantId` 和 `grantVersion` 取自原分配，传新的 `expiresAt` 或明确指定 `permanent: true`。提交完整事由，省略或留空会清除事由。 |
+| 移除 | 传 `removeGrantId` 和 `grantVersion`，不带期限或事由。 |
+
+`expiresAt` 使用带时区偏移的 ISO 8601 时刻，按毫秒向下取整，必须晚于服务端当前时间。`reason` 最多 240 个字符。成员和人员分配返回 `grantId`、`grantVersion`、`expiresAt`、`expired` 和 `reason`。单条授权列表以实体 `id` 和 `version` 提供同一标识和版本。版本过期时整批拒绝，重新读取后再提交。权限概览和诊断按 `grantId` 关联有效来源及其截止时刻。
+
+人员侧要求管理员身份、人员记录的 `manageRoles` 权限及写入目标角色的对应分配权限。角色组继承、其他身份和非手工来源只读。人员侧返回的 `tenantId` 用于在正确租户内打开权限查询。
+
+人员侧的 `roleOrigins` 只包含可选角色和已有分配涉及的角色，以角色 ID 为键。每项给出归属类别 `ownerScopeType`、分配方式 `assignmentType` 及不透明的范围键 `selectionKey`。范围键仅供导航，不能替代角色权限和租户校验。机构角色另附可解析的机构名称 `organizationTitle` 和机构编码 `organizationCode`，用来区分同名角色。角色归属与接受授权的任职是两件事，写入仍按角色 ID 和账号或任职 ID 核对。
+
+角色基础字段
 
 | 字段             | 说明                                                                                                                                                              |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `assignmentType` | 授权层级：`account` 表示账号角色，`employment` 表示任职角色。                                                                                                     |
-| `roleKind`       | 角色类型：标准角色、角色组、数据授权角色或系统角色。                                                                                                              |
+| `roleKind` | `standard` 标准角色或 `group` 任职级角色组。系统托管由 `systemManaged`、`systemPurpose` 表达。 |
+| `defaultReadScope`、`defaultUpdateScope`、`defaultDeleteScope` | 标准角色的三类具体范围。新建时省略的字段取 `owner`。角色组无此配置。 |
 | `ownerScopeType` | 角色定义归属：`platform`、`tenant`、`organization`。                                                                                                              |
 | `ownerScopeId`   | 归属对象 ID。平台归属为空，租户归属为租户 ID，机构归属为机构 ID。                                                                                                 |
 | `ownerScopeKey`  | 服务端派生的只读归属键，用于唯一约束和诊断，不由前端写入。                                                                                                        |
-| `sharePolicy`    | 共享策略：`private`、`ownerAndChildren`、`tenant`、`platform`。平台角色只允许私有或全局公开；租户角色只允许私有或租户公开；机构角色只允许私有或本机构及下级公开。 |
+| `sharePolicy`    | 共享策略：`private`、`ownerAndChildren`、`tenant`、`platform`。平台角色只允许私有或全局公开；租户角色只允许私有或租户公开；机构角色只允许私有或本机构及下级公开。新建时省略该字段，租户角色默认租户公开，其他角色默认私有。 |
 
-账号授权请求字段：
+账号授权请求字段
 
-| 字段                  | 说明                                                            |
-| --------------------- | --------------------------------------------------------------- |
-| `userId`              | 被授权用户账号 ID。                                             |
-| `managementScopeType` | 管理作用域类型：`platform`、`tenant`、`organization`。          |
-| `managementScopeId`   | 管理作用域 ID。平台级可为空，租户级为租户 ID，机构级为机构 ID。 |
+| 字段 | 说明 |
+| --- | --- |
+| `userId` | 被授权的账号 ID。 |
+| `targetTenantId` | 绑定平台公开角色时必传。服务端根据角色归属和目标租户确定管理作用域。 |
 
-任职授权请求字段：
+任职授权请求字段
 
-| 字段                 | 说明                  |
-| -------------------- | --------------------- |
-| `employeePositionId` | 被授权的职员任职 ID。 |
+| 字段 | 说明 |
+| --- | --- |
+| `employeePositionId` | 具体任职 ID。未传职员 ID 时必填。 |
+| `employeeId` | 可选。仅有一条有效任职时可省略任职 ID，多条时需明确指定。两者同时传入时校验归属。 |
 
 授权请求中常见字段：
 
@@ -383,11 +416,64 @@
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `moduleAlias`         | 平台模块别名，如 `iam.user`。                                                                                                                                                                                    |
 | `actionCode`          | 动作编码。标准动作和配置动作最终都归到权限动作。                                                                                                                                                                 |
-| `dataScopePolicy`     | 数据范围策略，JSON 使用业务 code，如 `all`、`owner`、`organizationAndChildren`、`departmentAndChildren`、`inheritDataGrant`。账号角色动作只能使用 `none`；任职角色可按动作数据权限配置具体范围或“继承数据授权”。 |
+| `dataScopePolicy` | 分类数据动作省略时写入 `roleDefault`，也可选具体范围。账号角色可选 `owner`、`assignee`、`member`、`all`。任职角色还可选机构、部门及引用依赖。未开启数据权限的动作省略或传 `none`。 |
 | `tenantScopePolicy`   | 租户范围策略，当前 JSON 使用业务 code，如 `currentTenant`、`allTenants`。                                                                                                                                        |
 | `scopeCondition`      | 自定义条件保留字段；当前不开放可执行自定义条件授权。                                                                                                                                                             |
 | `referenceFieldId`    | 引用依赖数据权限使用的、由数据范围策略目录返回的引用字段标识。                                                                                                                                                   |
 | `referenceActionCode` | 引用依赖数据权限使用的目标动作；当前目录仅开放安全的 `view`。                                                                                                                                                    |
+
+### 提交角色授权
+
+提交 `/iam.role/permissionMatrix/{roleId}/replace` 必须回传快照的 `version`，仅修改动作也会进行版本检查。单项和批量 `grant`、`revoke` 与矩阵共用角色版本，其他入口修改权限后，旧草稿必须重新加载。矩阵中 `shortcut` 标记只读或编辑操作可添加的动作，`sensitive` 用于提交前提示。修改默认范围时，随 `actions` 传入 `defaults` 的三个值和角色详情的 `version`。只修改默认值可以传空数组。省略 `defaults` 保留现有默认值，未提交的动作保持原状态。版本过期、角色不可配置或任一动作校验失败时整次回滚。返回实际变更数。
+
+```json
+{
+  "version": 3,
+  "defaults": { "read": "department", "update": "owner", "delete": "owner" },
+  "actions": [
+    { "moduleAlias": "sales.contract", "actionCode": "view", "granted": true, "dataScopePolicy": "roleDefault" },
+    { "moduleAlias": "sales.contract", "actionCode": "export", "granted": true, "dataScopePolicy": "owner" }
+  ]
+}
+```
+
+`dataAuth` 为真且 `defaultScopeCategory` 为 `EXPLICIT` 时需选具体范围。查询、树、批量删除和停用按最终权限动作授权。同一份提交中，每个模块的同一权限动作只接受一次决定，例如同时提交 `query` 和 `view` 会被拒绝。引用选择与导出默认独立授权，导出范围还受查看范围约束。
+
+### 权限解释
+
+`iam.permission_query` 是身份权限下的独立菜单。账号列表和概览需要 `inspectAccount`，诊断使用 `iam.role` 的 `explainPermissions`。三者均要求当前有效租户内的管理员身份，不接受代办或后台任务上下文。平台管理员先选择租户。普通角色不能授予这些管理员能力。
+
+| 方法 | URL | 功能 |
+| --- | --- | --- |
+| `POST` | `/iam.permission_query/accounts` | 传 `keyword`、`page`，按账号名分页查询当前租户的启用账号。 |
+| `GET` | `/iam.permission_query/overview/{userId}` | 返回账号、管理员标记、有效角色来源 `sources`、按任职 ID 索引的组织、部门和职位名称 `positions`、按角色归集的授权 `roles`、仅包含生效角色及其来源组的 `roleOrigins`，以及可供诊断的 `modules` 和 `actions`。 |
+
+概览展示各来源的授权配置。判断具体操作能否执行时，应使用诊断接口核对动作资格和记录条件。
+
+`POST /iam.role/permissions/explain` 接收以下请求。前三项必填，`recordId` 可省略。
+
+```json
+{ "userId": "user-1", "moduleAlias": "sales.contract", "actionCode": "query", "recordId": "contract-1" }
+```
+
+调用者需具备 `iam.role.explainPermissions` 动作资格，并且是当前有效租户的管理员或已选定该租户的系统账号。只接受同租户启用账号，不支持代办、后台任务或绕过租户过滤的上下文。
+
+| 返回字段 | 含义 |
+| --- | --- |
+| `actionAllowed`、`decision`、`permissionActionCode` | 动作资格、判断依据和归并后的权限动作码。动作通过仍需检查记录范围。 |
+| `roles`、`actionRoleIds` | 生效角色来源及命中动作的角色。任职来源保留任职 ID 和可选角色组 ID。 |
+| `scopes` | 每个范围项的动作、来源、配置值 `configured`、生效值 `effective`、是否贡献条件 `contributes` 和可选记录命中 `matched`。导出分别列出查看和导出条件。 |
+| `recordResult` | 未请求 `NOT_REQUESTED`、动作被拒绝 `ACTION_DENIED`、匹配 `MATCHED`、范围外或不存在 `OUTSIDE_SCOPE_OR_MISSING`、不支持探测 `UNSUPPORTED`。 |
+
+动作被拒绝时，`decision` 区分动作未发布或已停用 `UNPUBLISHED`、应用未开通 `APPLICATION_NOT_OPENED`、缺少动作权限 `ACTION_DENIED` 和导出缺少查看资格 `VIEW_REQUIRED`。动作通过时保留运行时判断依据，例如角色授予 `ROLE_GRANTED` 或租户管理员隐式授予 `TENANT_ADMIN_GRANTED`。
+
+机构归属模型使用 `GET /platform.module/{moduleAlias}/context/create-organizations` 按新建动作查询可选机构，返回 `id`、`title` 和 `code`。标准新增请求通过 `X-MuYun-Create-Organization` 指定机构，保存时重新验证。该请求头参与保存回执校验，不用于修改归属。
+
+权限诊断返回 `blockedSources`，按 `grantId` 和 `roleId` 关联受限来源，展示来源机构、限制所在机构和设置方。被排除的来源不能提供动作权限或记录范围。核对限制设置及恢复入口见[机构权限自治](ORGANIZATION_AUTHORIZATION.md)。
+
+单条范围无法贡献条件时，可通过 `scopes[].issue` 定位原因。包括未配置范围 `NO_SCOPE`、角色默认值不可用 `ROLE_DEFAULT_UNAVAILABLE`、账号角色范围无效 `INVALID_ACCOUNT_SCOPE`、字段或身份缺失 `FIELD_OR_IDENTITY_UNAVAILABLE`、管理作用域不可用 `MANAGEMENT_SCOPE_UNAVAILABLE`、授权来源缺少有效机构 `ORGANIZATION_UNAVAILABLE` 和引用依赖不可用 `REFERENCE_UNAVAILABLE`。同一动作下其他有效范围仍可命中。
+
+只检查当前租户的有效记录，不探测全局对象和回收站，不返回记录内容、SQL 或过滤条件。记录命中表示满足平台权限范围，业务状态和字段输出限制仍由具体入口执行。
 
 ## 记录权限管理
 

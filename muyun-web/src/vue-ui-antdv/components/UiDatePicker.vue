@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CalendarDatePicker as ADatePicker } from '../datePickerCalendar';
+import { CalendarDatePicker as ADatePicker, datePickerCalendar } from '../datePickerCalendar';
 import { computed, h, ref } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 import { uiLanguageLocales } from '../languageLocales';
@@ -20,12 +20,30 @@ const props = withDefaults(
     disabled?: boolean;
     invalid?: boolean;
     allowClear?: boolean;
+    /** Hide the browser's wall-time shortcut for an account time zone or future-only field. */
+    showNow?: boolean;
+    /** Applied only when selecting a date into an empty datetime field. */
+    initialTime?: 'current' | 'midnight';
     autofocus?: boolean;
     required?: boolean;
     id?: string;
     ariaLabel?: string;
+    ariaDescribedby?: string;
   }>(),
-  { mode: 'date', precision: 'second', disabled: false, invalid: false, allowClear: true },
+  {
+    mode: 'date',
+    precision: 'second',
+    disabled: false,
+    invalid: false,
+    allowClear: true,
+    showNow: true,
+    initialTime: 'current',
+    value: undefined,
+    placeholder: undefined,
+    id: undefined,
+    ariaLabel: undefined,
+    ariaDescribedby: undefined,
+  },
 );
 const emit = defineEmits<{
   'update:value': [value: string];
@@ -40,6 +58,16 @@ const locale = computed(() =>
 const parsed = computed(() => parseDatePickerValue(props.value, props.mode));
 const invalidValue = computed(() => !!props.value && !parsed.value);
 const popupOpen = ref(false);
+const showTime = computed(() =>
+  props.mode === 'datetime'
+    ? {
+        format: props.precision === 'second' ? 'HH:mm:ss' : 'HH:mm',
+        ...(props.initialTime === 'midnight'
+          ? { defaultValue: datePickerCalendar.getNow().startOf('day') }
+          : {}),
+      }
+    : false,
+);
 const displayFormat = computed(() =>
   props.mode === 'date'
     ? 'YYYY-MM-DD'
@@ -51,6 +79,7 @@ function renderInput(inputProps: Record<string, unknown>) {
   return h('input', {
     ...inputProps,
     'aria-label': props.ariaLabel,
+    'aria-describedby': props.ariaDescribedby,
     'aria-invalid': props.invalid || invalidValue.value || undefined,
     required: props.required,
   });
@@ -68,14 +97,15 @@ function keydown(event: KeyboardEvent) {
 </script>
 <template>
   <ADatePicker
+    :id="id"
     class="ui-date-picker"
     :class="$attrs.class"
     :style="$attrs.style"
-    :id="id"
     :value="parsed"
     :input-render="renderInput"
     :format="displayFormat"
-    :show-time="mode === 'datetime' ? { format: precision === 'second' ? 'HH:mm:ss' : 'HH:mm' } : false"
+    :show-now="showNow"
+    :show-time="showTime"
     :locale="locale"
     popup-class-name="ui-date-picker-popup"
     :placeholder="placeholder"

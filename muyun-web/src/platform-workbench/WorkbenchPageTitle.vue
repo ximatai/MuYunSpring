@@ -22,8 +22,9 @@ const language = useLanguageContext();
 </template>
 <style scoped>
 .workbench-page-title {
-  flex: 0 1 auto;
-  min-width: 0;
+  /* Leave the brand and global actions intact. Only the title consumes spare space. */
+  flex: 1 1 0;
+  min-width: min(64px, 100%);
   margin: 0;
 }
 .workbench-page-refresh {

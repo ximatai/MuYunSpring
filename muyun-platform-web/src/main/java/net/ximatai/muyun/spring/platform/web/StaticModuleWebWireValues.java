@@ -21,6 +21,22 @@ import java.util.Map;
 final class StaticModuleWebWireValues {
     static final String FIELD_TYPES_ATTRIBUTE = StaticModuleWebWireValues.class.getName() + ".fieldTypes";
 
+    private static final String DETAIL_ATTRIBUTE = StaticModuleWebWireValues.class.getName() + ".detail";
+    private record DetailFields(Object owner, Map<String, Object> fields) {}
+
+    static void markDetail(Object record, Map<String, Object> fields) {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes != null && !fields.isEmpty()) {
+            attributes.setAttribute(DETAIL_ATTRIBUTE, new DetailFields(record, Map.copyOf(fields)),
+                    RequestAttributes.SCOPE_REQUEST);
+        }
+    }
+
+    static Map<String, Object> detailFields(Object record, RequestAttributes attributes) {
+        Object value = attributes.getAttribute(DETAIL_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+        return value instanceof DetailFields detail && detail.owner() == record ? detail.fields() : Map.of();
+    }
+
     private StaticModuleWebWireValues() {
     }
 
@@ -32,14 +48,24 @@ final class StaticModuleWebWireValues {
     }
 
     static Object adapt(Object record, Map<String, FieldValueType> fieldTypes, ObjectMapper objectMapper) {
-        if (record == null || fieldTypes == null || fieldTypes.isEmpty()) {
+        return adapt(record, fieldTypes, Map.of(), objectMapper);
+    }
+
+    static Object adapt(Object record, Map<String, FieldValueType> fieldTypes,
+                        Map<String, Object> detailFields, ObjectMapper objectMapper) {
+        if (record == null || ((fieldTypes == null || fieldTypes.isEmpty()) && detailFields.isEmpty())) {
             return record;
         }
         JsonNode serialized = objectMapper.valueToTree(record);
         if (!(serialized instanceof ObjectNode values)) {
             return record;
         }
-        fieldTypes.forEach((fieldName, fieldType) -> adaptPath(values, fieldName.split("\\."), 0, fieldType));
+        detailFields.forEach((name, value) -> {
+            if (!values.has(name)) values.set(name, objectMapper.valueToTree(value));
+        });
+        if (fieldTypes != null) {
+            fieldTypes.forEach((fieldName, fieldType) -> adaptPath(values, fieldName.split("\\."), 0, fieldType));
+        }
         Map<?, ?> output = objectMapper.convertValue(values, Map.class);
         net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTextReadListener().onOwnerCopy(record, output);
         return output;

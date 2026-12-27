@@ -344,6 +344,7 @@ export interface ModulePageWorkspaceDraft {
     mode: 'create' | 'edit';
     recordDirty: boolean;
     requestId?: string;
+    createOrganizationId?: string;
   }): Promise<{ record: QueryListRecord }>;
 }
 

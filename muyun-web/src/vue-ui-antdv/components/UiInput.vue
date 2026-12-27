@@ -22,6 +22,7 @@ const props = defineProps<{
   required?: boolean;
   step?: string | number;
   ariaLabel?: string;
+  ariaDescribedby?: string;
 }>();
 
 const language = useLanguageContext();
@@ -65,6 +66,7 @@ const emit = defineEmits<{
     :allow-clear="allowClear ?? true"
     :required="required"
     :aria-label="ariaLabel"
+    :aria-describedby="ariaDescribedby"
     :class="$attrs.class"
     :style="$attrs.style"
     @blur="emit('blur', $event)"
@@ -88,6 +90,7 @@ const emit = defineEmits<{
     :required="required"
     :step="step"
     :aria-label="ariaLabel"
+    :aria-describedby="ariaDescribedby"
     :class="[$attrs.class, { 'ui-input--password-toggle': type === 'password' && visibilityToggle }]"
     :style="$attrs.style"
     @blur="emit('blur', $event)"

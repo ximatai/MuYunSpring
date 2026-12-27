@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useLanguageContext } from '@muyun/web-core';
 
 const language = useLanguageContext();
@@ -13,7 +13,7 @@ const props = withDefaults(
     label?: string;
     appearance?: 'section' | 'header';
   }>(),
-  { label: undefined, appearance: 'section' },
+  { activeKey: undefined, label: undefined, appearance: 'section' },
 );
 
 const resolvedLabel = computed(
@@ -23,6 +23,42 @@ const resolvedLabel = computed(
 const emit = defineEmits<{
   'update:activeKey': [key: string];
 }>();
+const focusedKey = ref<string>();
+const entryKey = computed(
+  () =>
+    props.tabs.find((tab) => tab.key === focusedKey.value)?.key ??
+    props.tabs.find((tab) => tab.key === props.activeKey)?.key ??
+    props.tabs[0]?.key,
+);
+
+// Focus moves independently of activation. A tab switch may require discarding edits.
+function moveFocus(event: KeyboardEvent) {
+  if (props.disabled || event.altKey || event.ctrlKey || event.metaKey) return;
+  const list = event.currentTarget as HTMLElement;
+  const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const index = tabs.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  const step = getComputedStyle(list).direction === 'rtl' ? -1 : 1;
+  let next: number;
+  switch (event.key) {
+    case 'Home':
+      next = 0;
+      break;
+    case 'End':
+      next = tabs.length - 1;
+      break;
+    case 'ArrowRight':
+      next = index + step;
+      break;
+    case 'ArrowLeft':
+      next = index - step;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  tabs[(next + tabs.length) % tabs.length]?.focus();
+}
 </script>
 
 <template>
@@ -32,6 +68,7 @@ const emit = defineEmits<{
     :class="{ 'management-tabs--header': appearance === 'header' }"
     role="tablist"
     :aria-label="resolvedLabel"
+    @keydown="moveFocus"
   >
     <button
       v-for="tab in tabs"
@@ -41,7 +78,10 @@ const emit = defineEmits<{
       :disabled="disabled"
       type="button"
       role="tab"
+      :tabindex="tab.key === entryKey ? 0 : -1"
       :aria-selected="tab.key === activeKey"
+      @focus="focusedKey = tab.key"
+      @blur="focusedKey = undefined"
       @click="emit('update:activeKey', tab.key)"
     >
       {{ tab.title }}
@@ -52,16 +92,18 @@ const emit = defineEmits<{
 <style scoped>
 .management-tabs {
   display: flex;
-  gap: 18px;
+  gap: 0 16px;
+  flex-wrap: wrap;
   min-height: 34px;
-  border-bottom: 1px solid var(--ui-border-color);
+  border-bottom: 1px solid var(--muyun-border);
 }
 
 .management-tabs__tab {
   position: relative;
-  padding: 7px 1px 6px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
   border: 0;
-  color: var(--ui-text-secondary);
+  color: var(--muyun-text-secondary);
   background: transparent;
   font: inherit;
   font-size: 13px;
@@ -78,8 +120,16 @@ const emit = defineEmits<{
   content: '';
 }
 
+.management-tabs__tab:not(:disabled):hover,
+.management-tabs__tab:focus-visible {
+  color: var(--muyun-primary);
+}
+.management-tabs__tab:focus-visible {
+  outline: 2px solid var(--muyun-primary);
+  outline-offset: -2px;
+}
 .management-tabs__tab--active {
-  color: var(--ui-primary-color);
+  color: var(--muyun-primary);
   font-weight: 600;
 }
 
@@ -94,7 +144,7 @@ const emit = defineEmits<{
 .management-tabs--header {
   min-height: var(--muyun-management-panel-header-height, 30px);
   border-bottom: 0;
-  gap: 16px;
+  flex-wrap: nowrap;
 }
 .management-tabs--header .management-tabs__tab {
   padding: 4px 0;

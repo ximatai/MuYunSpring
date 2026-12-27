@@ -15,6 +15,9 @@ import net.ximatai.muyun.spring.common.identity.BusinessPrincipal;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.option.OptionBinding;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import net.ximatai.muyun.spring.common.platform.ReferenceDependencyScopeCandidate;
 import net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier;
@@ -34,6 +37,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,7 +97,7 @@ class RoleServiceContractTest {
         when(roleDao.insert(any())).thenReturn("group-1");
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)))
-                .thenReturn(List.of(employmentRole("r2", RoleKind.DATA_GRANT)))
+                .thenReturn(List.of(employmentRole("r2", RoleKind.STANDARD)))
                 .thenReturn(List.of());
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
@@ -171,7 +176,7 @@ class RoleServiceContractTest {
         try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
             assertThat(service.grantAccountRole("platform-account", "user-1", ManagementScopeType.TENANT,
                     "tenant_a")).isEqualTo("grant-1");
-            assertThat(service.hasActionPermission("user-1", "sales.contract", "query")).isTrue();
+            assertThat(service.hasActionPermission("user-1", "sales.contract", PlatformAction.QUERY.permissionActionCode())).isTrue();
         }
 
         verify(accountGrantDao).insert(argThat(grant ->
@@ -226,6 +231,11 @@ class RoleServiceContractTest {
                         RoleService.AccountRoleBindingScope::managementScopeType,
                         RoleService.AccountRoleBindingScope::managementScopeId)
                 .containsExactly("tenant_b", ManagementScopeType.TENANT, "tenant_b");
+        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
+            assertThatThrownBy(() -> service.grantAccountRoleResult("platform-account", "user-1", "tenant_b"))
+                    .hasFieldOrPropertyWithValue("code", "iam.role.account-grant-scope-mismatch");
+            verify(accountGrantDao, never()).insert(any());
+        }
         try (TenantContext.Scope ignored = TenantContext.use("tenant_b")) {
             assertThat(service.grantAccountRoleResult("platform-account", "user-1", "tenant_b").grantId())
                     .isEqualTo("grant-1");
@@ -332,7 +342,6 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 organizationService,
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
         Role role = employmentRole("org-role", RoleKind.STANDARD);
@@ -431,29 +440,11 @@ class RoleServiceContractTest {
     }
 
     @Test
-    void shouldRejectMoreThanOneDataGrantRoleInRoleGroup() {
-        RoleDao roleDao = mock(RoleDao.class);
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("data-role-1", RoleKind.DATA_GRANT)))
-                .thenReturn(List.of(employmentRole("data-role-2", RoleKind.DATA_GRANT)));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
-                mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
-        Role group = employmentRole("group-1", RoleKind.GROUP);
-        group.setMemberRoleIds("data-role-1,data-role-2");
-
-        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
-            assertThatThrownBy(() -> service.normalizeBeforeMutation(group))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessage("角色组最多只能包含一个数据授权角色")
-                    .hasFieldOrPropertyWithValue("code", "iam.role.group-data-grant-member-duplicate");
-        }
-    }
-
-    @Test
     void shouldRejectSystemManagedRoleMutationWithoutSystemUser() {
         RoleDao roleDao = mock(RoleDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(systemManagedRole("managed-1")));
+        when(roleDao.count(any(Criteria.class))).thenReturn(1L);
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
@@ -479,7 +470,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldAllowSystemUserToMaintainSystemManagedRoleInTenantContext() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.insert(any())).thenReturn("managed-1");
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
@@ -527,7 +518,6 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -546,33 +536,40 @@ class RoleServiceContractTest {
     }
 
     @Test
-    void shouldRejectDataScopeOnAccountRoleAction() {
+    void shouldRejectDepartmentDataScopeOnAccountRoleAction() {
         RoleDao roleDao = mock(RoleDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(accountRole("r1", RoleKind.STANDARD)));
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
         assertThatThrownBy(() -> service.grantAction(
-                "r1", "sales.contract", "query", DataScopePolicy.OWNER, TenantScopePolicy.CURRENT_TENANT))
+                "r1", "sales.contract", "query", DataScopePolicy.DEPARTMENT, TenantScopePolicy.CURRENT_TENANT))
                 .isInstanceOf(BusinessException.class)
-                .hasMessage("账号角色的动作不能配置数据范围")
+                .hasMessage("账号角色仅支持本人、负责人、相关人或管理范围内全部数据")
                 .hasFieldOrPropertyWithValue("code", "iam.role.account-role-data-scope-denied");
     }
 
     @Test
-    void shouldNotExposeDataScopeOptionForAccountRole() {
+    void shouldOnlyExposeAccountAndManagementScopesForAccountRole() {
         RoleDao roleDao = mock(RoleDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(accountRole("r1", RoleKind.STANDARD)));
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
-        assertThat(service.dataScopePolicyCatalog("r1", "sales.contract").options()).isEmpty();
+        var options = service.dataScopePolicyCatalog("r1", "sales.contract").options();
+        assertThat(options).filteredOn(RoleDataScopePolicyCatalog.Option::allowedAsDefault)
+                .extracting(RoleDataScopePolicyCatalog.Option::code)
+                .containsExactlyInAnyOrder(DataScopePolicy.ALL, DataScopePolicy.OWNER,
+                        DataScopePolicy.ASSIGNEE, DataScopePolicy.MEMBER);
+        assertThat(options).extracting(RoleDataScopePolicyCatalog.Option::code)
+                .containsExactlyInAnyOrder(DataScopePolicy.ROLE_DEFAULT, DataScopePolicy.ALL,
+                        DataScopePolicy.OWNER, DataScopePolicy.ASSIGNEE, DataScopePolicy.MEMBER);
     }
 
     @Test
     void shouldResolveConstructorProvidedReferenceCatalogLazilyAndValidateGrants() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
@@ -580,7 +577,7 @@ class RoleServiceContractTest {
         when(actionDao.insert(any())).thenReturn("action-1");
         StaticListableBeanFactory catalogs = new StaticListableBeanFactory();
         RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
-                mock(EmploymentRoleGrantDao.class), actionDao, mock(RoleDataGrantActionDao.class),
+                mock(EmploymentRoleGrantDao.class), actionDao,
                 catalogs.getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
         // Register after construction to prove that the service neither resolves nor caches absence eagerly.
         catalogs.addBean("referenceCatalog", (ReferenceDependencyScopeCatalogResolver) moduleAlias -> "sales.score".equals(moduleAlias)
@@ -591,7 +588,7 @@ class RoleServiceContractTest {
         RoleDataScopePolicyCatalog catalog = service.dataScopePolicyCatalog("r1", "sales.score");
 
         assertThat(catalog.options()).extracting(RoleDataScopePolicyCatalog.Option::code)
-                .contains(DataScopePolicy.INHERIT_DATA_GRANT, DataScopePolicy.REFERENCE_DEPENDENCY)
+                .contains(DataScopePolicy.ROLE_DEFAULT, DataScopePolicy.REFERENCE_DEPENDENCY)
                 .doesNotContain(DataScopePolicy.NONE);
         assertThat(catalog.options()).filteredOn(option -> option.code() == DataScopePolicy.ALL)
                 .singleElement().extracting(RoleDataScopePolicyCatalog.Option::title)
@@ -640,6 +637,83 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void employeeShortcutRequiresOneActivePositionBelongingToTheEmployee() {
+        var roleDao = mock(RoleDao.class);
+        var grantDao = mock(EmploymentRoleGrantDao.class);
+        var positions = mock(EmployeePositionService.class);
+        var first = employeePosition("p1", "alice", "org-a", "dept-a", true);
+        var second = employeePosition("p2", "alice", "org-b", "dept-b", true);
+        var inactive = employeePosition("p3", "alice", "org-a", "dept-a", true);
+        inactive.setSource("directory");
+        inactive.setSourceStatus("inactive");
+        var foreign = employeePosition("p4", "bob", "org-a", "dept-a", true);
+        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(employmentRole("role", RoleKind.STANDARD)));
+        when(grantDao.insert(any())).thenReturn("binding-1", "binding-2");
+        when(positions.requireEnabledOrThrow(org.mockito.ArgumentMatchers.eq("p1"), any())).thenReturn(first);
+        when(positions.requireEnabledOrThrow(org.mockito.ArgumentMatchers.eq("p2"), any())).thenReturn(second);
+        var service = new RoleService(roleDao, mock(AccountRoleGrantDao.class), grantDao, mock(RoleActionDao.class),
+                activeTenantVerifier(), RoleActionGrantVerifier.platformActionsOnly(), mock(UserAccountService.class),
+                mock(EmployeeService.class), positions, mock(EmployeeAccountService.class), mock(OrganizationService.class),
+                mock(TenantApplicationService.class),
+                new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
+        try (var tenant = TenantContext.use("tenant_a")) {
+            when(positions.activePositionsForRoleResolution("alice")).thenReturn(List.of(inactive, foreign));
+            assertThatThrownBy(() -> service.grantEmployeeRole("role", "alice", null))
+                    .isInstanceOf(BusinessException.class).hasFieldOrPropertyWithValue("code", "iam.role.employment-selection-required");
+            when(positions.activePositionsForRoleResolution("alice")).thenReturn(List.of(first, inactive, foreign));
+            assertThat(service.grantEmployeeRole("role", "alice", null).grantId()).isEqualTo("binding-1");
+            when(positions.activePositionsForRoleResolution("alice")).thenReturn(List.of(first, second, inactive, foreign));
+            for (String selection : List.of("", "p3", "p4")) {
+                assertThatThrownBy(() -> service.grantEmployeeRole("role", "alice", selection))
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("code", "iam.role.employment-selection-required");
+            }
+            assertThat(service.grantEmployeeRole("role", "alice", "p2").grantId()).isEqualTo("binding-2");
+        }
+        verify(grantDao).insert(argThat(binding -> "p1".equals(binding.getEmployeePositionId())));
+        verify(grantDao).insert(argThat(binding -> "p2".equals(binding.getEmployeePositionId())));
+    }
+
+    @Test
+    void groupCarriesNoScopesAndAccountDefaultsCannotDependOnPositions() {
+        var service = service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
+                mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
+        Role group = employmentRole("group", RoleKind.GROUP);
+        group.setDefaultReadScope(RoleDefaultScope.ALL);
+        try (var tenant = TenantContext.use("tenant_a")) {
+            service.normalizeBeforeMutation(group);
+            service.beforeInsert(group);
+            assertThat(RoleScopeDefaults.of(group)).isEqualTo(new RoleScopeDefaults(null, null, null));
+            var account = accountRole("account", RoleKind.STANDARD);
+            service.beforeInsert(account);
+            assertThat(RoleScopeDefaults.of(account)).isEqualTo(
+                    new RoleScopeDefaults(RoleDefaultScope.OWNER, RoleDefaultScope.OWNER, RoleDefaultScope.OWNER));
+            account.setDefaultUpdateScope(RoleDefaultScope.DEPARTMENT);
+            assertThatThrownBy(() -> service.beforeInsert(account)).isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", "iam.role.account-role-data-scope-denied");
+        }
+    }
+
+    @Test
+    void roleScopeCategoriesNeverPromoteUnclassifiedPermissions() {
+        var defaults = new RoleScopeDefaults(RoleDefaultScope.ORGANIZATION, RoleDefaultScope.ASSIGNEE,
+                RoleDefaultScope.OWNER);
+        for (var action : List.of(PlatformAction.VIEW, PlatformAction.QUERY, PlatformAction.TREE,
+                PlatformAction.REFERENCE, PlatformAction.EXPORT, PlatformAction.RECYCLE_BIN_QUERY)) {
+            assertThat(defaults.resolve(action.permissionActionCode())).isEqualTo(DataScopePolicy.ORGANIZATION);
+        }
+        for (var action : List.of(PlatformAction.UPDATE, PlatformAction.ENABLE, PlatformAction.DISABLE,
+                PlatformAction.SORT, PlatformAction.CONTENT_EDIT, PlatformAction.CONTENT_CONFIRM)) {
+            assertThat(defaults.resolve(action.permissionActionCode())).isEqualTo(DataScopePolicy.ASSIGNEE);
+        }
+        assertThat(defaults.resolve(PlatformAction.BATCH_DELETE.permissionActionCode())).isEqualTo(DataScopePolicy.OWNER);
+        assertThat(defaults.resolve("managePermissions")).isEqualTo(DataScopePolicy.NONE);
+        assertThat(defaults.resolve("approve")).isEqualTo(DataScopePolicy.NONE);
+        assertThat(new RoleScopeDefaults(null, null, null).resolve("view")).isEqualTo(DataScopePolicy.NONE);
+    }
+
+    @Test
     void shouldGrantEmploymentRoleToEmployeePosition() {
         RoleDao roleDao = mock(RoleDao.class);
         EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
@@ -661,7 +735,6 @@ class RoleServiceContractTest {
                 employeePositionService,
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -676,24 +749,15 @@ class RoleServiceContractTest {
     }
 
     @Test
-    void shouldDefaultEmploymentDataActionToInheritedDataGrant() {
-        RoleDao roleDao = mock(RoleDao.class);
+    void shouldDefaultEmploymentDataActionToRoleDefault() {
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
         when(actionDao.insert(any())).thenReturn("action-1");
-        RoleActionGrantVerifier verifier = new RoleActionGrantVerifier() {
-            @Override
-            public String resolveGrantablePermissionActionCode(String moduleAlias, String actionCode) {
-                return actionCode;
-            }
-
-            @Override
-            public boolean requiresDataScope(String moduleAlias, String actionCode) {
-                return true;
-            }
-        };
+        RoleActionGrantVerifier verifier = (module, action) ->
+                new GrantableAction(module, action, action, null, true, true);
         RoleService service = new RoleService(
                 roleDao,
                 mock(AccountRoleGrantDao.class),
@@ -706,16 +770,20 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
         try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
+            for (String action : List.of("managePermissions", "approve")) {
+                assertThatThrownBy(() -> service.grantAction("r1", "sales.contract", action))
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("code", "iam.role.action-scope-required");
+            }
             service.grantAction("r1", "sales.contract", "view");
         }
 
         verify(actionDao).insert(argThat(action ->
-                action.getDataScopePolicy() == DataScopePolicy.INHERIT_DATA_GRANT));
+                action.getDataScopePolicy() == DataScopePolicy.ROLE_DEFAULT));
     }
 
     @Test
@@ -723,17 +791,8 @@ class RoleServiceContractTest {
         RoleDao roleDao = mock(RoleDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
-        RoleActionGrantVerifier verifier = new RoleActionGrantVerifier() {
-            @Override
-            public String resolveGrantablePermissionActionCode(String moduleAlias, String actionCode) {
-                return actionCode;
-            }
-
-            @Override
-            public boolean requiresDataScope(String moduleAlias, String actionCode) {
-                return true;
-            }
-        };
+        RoleActionGrantVerifier verifier = (module, action) ->
+                new GrantableAction(module, action, action, null, true, true);
         RoleService service = new RoleService(
                 roleDao,
                 mock(AccountRoleGrantDao.class),
@@ -746,7 +805,6 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -755,29 +813,7 @@ class RoleServiceContractTest {
                     DataScopePolicy.NONE, TenantScopePolicy.CURRENT_TENANT))
                     .isInstanceOf(BusinessException.class)
                     .satisfies(error -> assertThat(((BusinessException) error).actionMessage().code())
-                            .isEqualTo("iam.role.employment-data-scope-required"));
-        }
-    }
-
-    @Test
-    void shouldRequireDataGrantRoleBeforeBindingInheritedEmploymentRole() {
-        RoleDao roleDao = mock(RoleDao.class);
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        RoleActionDao actionDao = mock(RoleActionDao.class);
-        RoleAction inheritedAction = enabledAction("action-1", "r1", "sales.contract", "view");
-        inheritedAction.setDataScopePolicy(DataScopePolicy.INHERIT_DATA_GRANT);
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
-        when(actionDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(inheritedAction));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class), employmentGrantDao, actionDao);
-
-        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
-            assertThatThrownBy(() -> service.grantEmploymentRole("r1", "position-1"))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessage("使用继承数据权限前，任职必须先绑定数据授权角色")
-                    .satisfies(error -> assertThat(((BusinessException) error).actionMessage().code())
-                            .isEqualTo("iam.role.data-grant-required"));
+                            .isEqualTo("iam.role.action-scope-required"));
         }
     }
 
@@ -807,7 +843,6 @@ class RoleServiceContractTest {
                 employeePositionService,
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -841,126 +876,6 @@ class RoleServiceContractTest {
     }
 
     @Test
-    void shouldRequireConcreteDataScopeOnDataGrantRole() {
-        RoleDao roleDao = mock(RoleDao.class);
-        RoleActionDao actionDao = mock(RoleActionDao.class);
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("data-role", RoleKind.DATA_GRANT)))
-                .thenReturn(List.of(employmentRole("data-role", RoleKind.DATA_GRANT)));
-        when(actionDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
-        when(actionDao.insert(any())).thenReturn("ra1");
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
-                mock(EmploymentRoleGrantDao.class), actionDao);
-
-        assertThatThrownBy(() -> service.grantAction("data-role", "sales.contract", "query"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("数据授权角色必须配置具体的数据范围")
-                .hasFieldOrPropertyWithValue("code", "iam.role.data-grant-scope-required");
-        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
-            assertThat(service.grantAction(
-                    "data-role", "sales.contract", "query", DataScopePolicy.ORGANIZATION,
-                    TenantScopePolicy.CURRENT_TENANT)).isEqualTo(1);
-        }
-    }
-
-    @Test
-    void shouldRejectMoreThanOneDataGrantRoleForSameEmployment() {
-        RoleDao roleDao = mock(RoleDao.class);
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("data-2", RoleKind.DATA_GRANT)))
-                .thenReturn(List.of(employmentRole("data-1", RoleKind.DATA_GRANT)))
-                .thenReturn(List.of(employmentRole("data-2", RoleKind.DATA_GRANT)));
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("data-1", "position-1")));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class),
-                employmentGrantDao, mock(RoleActionDao.class));
-
-        assertThatThrownBy(() -> service.grantEmploymentRole("data-2", "position-1"))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage("同一任职最多只能绑定一个数据授权角色")
-                .hasFieldOrPropertyWithValue("code", "iam.role.data-grant-duplicate");
-    }
-
-    @Test
-    void shouldResolveInheritedDataGrantActionThroughEmploymentRoleGroupMember() {
-        RoleDao roleDao = mock(RoleDao.class);
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        RoleActionDao actionDao = mock(RoleActionDao.class);
-        RoleDataGrantActionDao dataDao = mock(RoleDataGrantActionDao.class);
-        Role group = employmentRole("group-1", RoleKind.GROUP);
-        group.setMemberRoleIds("data-role");
-        RoleDataGrantAction grant = dataGrantAction("ra1", "data-role", DataScopePolicy.NONE);
-        grant.setDataScopePolicy(DataScopePolicy.ORGANIZATION);
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("group-1", "position-1")));
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(group))
-                .thenReturn(List.of(employmentRole("data-role", RoleKind.DATA_GRANT)));
-        when(dataDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(grant));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class), employmentGrantDao, actionDao, dataDao);
-
-        RoleAction resolved = service.inheritedDataGrantAction(
-                EffectiveRoleGrant.employment("standard-role", "position-1", "org-1", "dept-1"),
-                "sales.contract", "query");
-
-        assertThat(resolved.getDataScopePolicy()).isEqualTo(grant.getDataScopePolicy());
-    }
-
-    @Test
-    void shouldResolveInheritedDataGrantTemplateAcrossModules() {
-        RoleDao roleDao = mock(RoleDao.class);
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        RoleActionDao actionDao = mock(RoleActionDao.class);
-        RoleDataGrantActionDao dataDao = mock(RoleDataGrantActionDao.class);
-        RoleDataGrantAction orderGrant = dataGrantAction("ra2", "data-role", DataScopePolicy.NONE);
-        orderGrant.setDataScopePolicy(DataScopePolicy.DEPARTMENT);
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("data-role", "position-1")));
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("data-role", RoleKind.DATA_GRANT)));
-        when(dataDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(orderGrant));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class), employmentGrantDao, actionDao, dataDao);
-
-        RoleAction resolved = service.inheritedDataGrantAction(
-                EffectiveRoleGrant.employment("standard-role", "position-1", "org-1", "dept-1"),
-                "sales.order", "query");
-
-        assertThat(resolved.getDataScopePolicy()).isEqualTo(orderGrant.getDataScopePolicy());
-        verify(dataDao).query(argThat(criteria -> {
-                    var compiled = new CriteriaSqlCompiler()
-                            .compile(criteria, field -> field, DBInfo.Type.POSTGRESQL);
-                    return !compiled.getSql().contains("moduleAlias")
-                            && compiled.getParams().containsValue("view");
-                }),
-                any(PageRequest.class));
-    }
-
-    @Test
-    void shouldRejectRoleGroupUpdateWhenExistingEmploymentWouldHaveTwoDataGrantRoles() {
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("group-1", "position-1")))
-                .thenReturn(List.of(
-                        employmentGrant("group-1", "position-1"),
-                        employmentGrant("data-1", "position-1")
-                ));
-        RoleService service = spy(service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
-                employmentGrantDao, mock(RoleActionDao.class)));
-        doReturn(employmentRole("data-1", RoleKind.DATA_GRANT)).when(service).select("data-1");
-        doReturn(employmentRole("data-2", RoleKind.DATA_GRANT)).when(service).select("data-2");
-        Role group = employmentRole("group-1", RoleKind.GROUP);
-        group.setMemberRoleIds("data-2");
-
-        try (TenantContext.Scope ignored = TenantContext.use("tenant_a")) {
-            assertThatThrownBy(() -> service.normalizeBeforeMutation(group))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessage("同一任职最多只能绑定一个数据授权角色")
-                    .hasFieldOrPropertyWithValue("code", "iam.role.data-grant-duplicate");
-        }
-    }
-
-    @Test
     void shouldProtectSystemManagedRoleGrantsWhenDeletingByGrantId() {
         RoleDao roleDao = mock(RoleDao.class);
         AccountRoleGrantDao accountGrantDao = mock(AccountRoleGrantDao.class);
@@ -970,16 +885,16 @@ class RoleServiceContractTest {
                 .thenReturn(List.of(systemManagedRole("managed-1")));
         RoleService service = service(roleDao, accountGrantDao, employmentGrantDao, mock(RoleActionDao.class));
 
-        assertThatThrownBy(() -> service.deleteAccountRoleGrant("managed-1", "grant-1"))
+        assertThatThrownBy(() -> service.deleteAccountRoleGrant("managed-1", "grant-1", "tenant_a", 0))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("系统托管角色不能在当前上下文中修改")
                 .hasFieldOrPropertyWithValue("code", "iam.role.system-managed-mutation-denied");
-        assertThatThrownBy(() -> service.deleteEmploymentRoleGrant("managed-1", "grant-1"))
+        assertThatThrownBy(() -> service.deleteEmploymentRoleGrant("managed-1", "grant-1", 0))
                 .isInstanceOf(BusinessException.class)
                 .hasMessage("系统托管角色不能在当前上下文中修改")
                 .hasFieldOrPropertyWithValue("code", "iam.role.system-managed-mutation-denied");
-        verify(accountGrantDao, never()).deleteById(any());
-        verify(employmentGrantDao, never()).deleteById(any());
+        verify(accountGrantDao, never()).deleteByIdAndVersion(any(), any());
+        verify(employmentGrantDao, never()).deleteByIdAndVersion(any(), any());
     }
 
     @Test
@@ -997,17 +912,17 @@ class RoleServiceContractTest {
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class));
 
         try (TenantContext.Scope ignored = TenantContext.use("tenant_b")) {
-            assertThatThrownBy(() -> service.deleteAccountRoleGrant("platform-account", "grant-1", "tenant_b"))
+            assertThatThrownBy(() -> service.deleteAccountRoleGrant("platform-account", "grant-1", "tenant_b", 0))
                     .isInstanceOf(BusinessException.class)
                     .hasMessage("该账号角色绑定不属于当前管理范围")
                     .hasFieldOrPropertyWithValue("code", "iam.role.account-grant-scope-mismatch");
         }
-        verify(accountGrantDao, never()).deleteById(any());
+        verify(accountGrantDao, never()).deleteByIdAndVersion(any(), any());
     }
 
     @Test
     void crossTenantGrantRequiresAnExplicitPlatformPrincipalAndPlatformContext() {
-        RoleDao roles = mock(RoleDao.class);
+        RoleDao roles = writableRoleDao();
         RoleActionDao actions = mock(RoleActionDao.class);
         when(roles.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(
                 platformRole("platform-role", RoleAssignmentType.EMPLOYMENT, RoleKind.STANDARD, RoleSharePolicy.PLATFORM)));
@@ -1030,8 +945,33 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void rejectConflictingAliasesBeforeWritingAnyPartOfTheDraft() {
+        RoleDao roles = mock(RoleDao.class);
+        RoleActionDao actions = mock(RoleActionDao.class);
+        when(roles.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class), actions);
+        var query = new RoleService.PermissionActionCommand("sales.contract", "query", true,
+                DataScopePolicy.OWNER, TenantScopePolicy.CURRENT_TENANT, null, null, null);
+        var view = new RoleService.PermissionActionCommand("sales.contract", "view", false,
+                null, null, null, null, null);
+        try (var ignored = TenantContext.use("tenant_a")) {
+            assertThatThrownBy(() -> service.replacePermissionActions("r1", List.of(query, view)))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", "iam.role.duplicate-permission-action");
+            assertThatThrownBy(() -> service.revokeActions("r1", List.of(
+                    new RoleService.ActionRevokeCommand("sales.contract", "delete"),
+                    new RoleService.ActionRevokeCommand("sales.contract", "batchDelete"))))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("code", "iam.role.duplicate-permission-action");
+        }
+        verify(actions, never()).insert(any());
+        verify(actions, never()).updateById(any());
+    }
+
+    @Test
     void shouldGrantAndRevokeRoleActionAsEnabledFact() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class)))
@@ -1063,7 +1003,7 @@ class RoleServiceContractTest {
 
     @Test
     void shouldStorePermissionActionCodeReturnedByGrantVerifier() {
-        RoleDao roleDao = mock(RoleDao.class);
+        RoleDao roleDao = writableRoleDao();
         RoleActionDao actionDao = mock(RoleActionDao.class);
         when(roleDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of());
@@ -1071,7 +1011,7 @@ class RoleServiceContractTest {
         RoleActionGrantVerifier verifier = (moduleAlias, actionCode) -> {
             assertThat(moduleAlias).isEqualTo("sales.contract");
             assertThat(actionCode).isEqualTo("exportData");
-            return "create";
+            return new GrantableAction(moduleAlias, actionCode, "create", null, true, false);
         };
         RoleService service = new RoleService(
                 roleDao,
@@ -1085,7 +1025,6 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -1118,7 +1057,6 @@ class RoleServiceContractTest {
                 mock(EmployeePositionService.class),
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 tenantApplicationService,
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -1131,20 +1069,72 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void workflowParticipantsLosePrivateGroupMembersAfterTransfer() {
+        var roles = mock(RoleDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class),
+                mock(RoleActionDao.class));
+        var group = employmentRole("group", RoleKind.GROUP);
+        group.setMemberRoleIds("member");
+        var member = employmentRole("member", RoleKind.STANDARD);
+        member.setOwnerScopeType(RoleOwnerScopeType.ORGANIZATION);
+        member.setOwnerScopeId("org-1");
+        member.setSharePolicy(RoleSharePolicy.PRIVATE);
+        when(roles.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(group), List.of(member), List.of(group), List.of(member), List.of(member));
+        var position = employeePosition("position-1", "employee-1", "org-1", "dept-1", true);
+        var grant = employmentGrant("group", position.getId());
+        var requested = List.of("member");
+        var now = java.time.Instant.now();
+        try (var tenant = TenantContext.use("tenant_a")) {
+            assertThat(service.suppliesEmploymentRole(grant, position, requested, now)).isTrue();
+            position.setOrganizationId("org-2");
+            assertThat(service.suppliesEmploymentRole(grant, position, requested, now)).isFalse();
+            assertThat(service.suppliesEmploymentRole(employmentGrant("member", position.getId()), position, requested, now)).isFalse();
+        }
+    }
+
+    @Test
+    void groupCannotSupplyParticipantsWithoutAnActiveMemberInTheTenant() {
+        var roles = mock(RoleDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class),
+                mock(RoleActionDao.class));
+        var group = employmentRole("group", RoleKind.GROUP);
+        group.setMemberRoleIds("member");
+        var member = employmentRole("member", RoleKind.STANDARD);
+        when(roles.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(group), List.of(member), List.of(group), List.of(member),
+                        List.of(group), List.of(member), List.of(group));
+        try (var tenant = TenantContext.use("tenant_a")) {
+            var selected = List.of(group.getId());
+            assertThat(service.effectiveAssignmentSources(selected))
+                    .containsOnlyKeys("group").containsEntry("group", RoleAssignmentType.EMPLOYMENT);
+            member.setEnabled(false);
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+            member.setEnabled(true);
+            member.setTenantId("tenant_b");
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+            group.setEnabled(false);
+            assertThat(service.effectiveAssignmentSources(selected)).isEmpty();
+        }
+    }
+
+    @Test
     void shouldAuthorizeThroughEmploymentRoleGroupMembers() {
+        TenantContext.setTenantId("tenant_a");
         RoleDao roleDao = mock(RoleDao.class);
         EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
         RoleActionDao actionDao = mock(RoleActionDao.class);
         Role group = employmentRole("group-1", RoleKind.GROUP);
         group.setMemberRoleIds("r1");
+        Role member = employmentRole("r1", RoleKind.STANDARD);
+        member.setDefaultReadScope(RoleDefaultScope.DEPARTMENT);
+        var binding = employmentGrant("group-1", "position-1");
         when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("group-1", "position-1")));
+                .thenReturn(List.of(binding));
         when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(group))
-                .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)))
-                .thenReturn(List.of(group))
-                .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)))
-                .thenReturn(List.of(employmentRole("r1", RoleKind.STANDARD)));
+                .thenReturn(List.of(group)).thenReturn(List.of(member))
+                .thenReturn(List.of(group)).thenReturn(List.of(member))
+                .thenReturn(List.of(group)).thenReturn(List.of(member));
         when(actionDao.query(any(Criteria.class), any(PageRequest.class)))
                 .thenReturn(List.of(enabledAction("ra1", "r1", "sales.contract", "view")));
         EmployeePositionService employeePositionService = mock(EmployeePositionService.class);
@@ -1162,13 +1152,21 @@ class RoleServiceContractTest {
                 employeePositionService,
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
         BusinessPrincipal principal = BusinessPrincipal.employeePosition("employee-1", null, null, "position-1");
+        assertThat(service.effectiveRoleGrants(principal)).singleElement().satisfies(grant -> {
+            assertThat(grant.roleId()).isEqualTo("r1");
+            assertThat(grant.groupRoleId()).isEqualTo("group-1");
+            assertThat(grant.employeePositionId()).isEqualTo("position-1");
+            assertThat(grant.defaults().read()).isEqualTo(RoleDefaultScope.DEPARTMENT);
+        });
         assertThat(service.effectiveRoleIds(principal)).containsExactly("group-1", "r1");
-        assertThat(service.hasActionPermission(principal, "sales.contract", "query")).isTrue();
+        assertThat(service.hasActionPermission(principal, "sales.contract", PlatformAction.QUERY.permissionActionCode())).isTrue();
+        binding.setExpiresAt(java.time.Instant.EPOCH);
+        assertThat(service.effectiveRoleGrants(principal)).isEmpty();
+        assertThat(service.hasActionPermission(principal, "sales.contract", PlatformAction.QUERY.permissionActionCode())).isFalse();
         verify(employeePositionService, atLeastOnce()).selectActiveRaw("position-1");
         verify(employeePositionService, never()).select("position-1");
     }
@@ -1205,7 +1203,6 @@ class RoleServiceContractTest {
                 employeePositionService,
                 employeeAccountService,
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -1226,28 +1223,6 @@ class RoleServiceContractTest {
         verify(employeeService, never()).select("employee-1");
         verify(employeePositionService).activePositionsForRoleResolution("employee-1");
         verify(employeePositionService, never()).positions("employee-1");
-    }
-
-    @Test
-    void shouldResolveInheritedDataGrantActionForEmploymentContext() {
-        RoleDao roleDao = mock(RoleDao.class);
-        EmploymentRoleGrantDao employmentGrantDao = mock(EmploymentRoleGrantDao.class);
-        RoleActionDao actionDao = mock(RoleActionDao.class);
-        RoleDataGrantActionDao dataDao = mock(RoleDataGrantActionDao.class);
-        RoleDataGrantAction grant = dataGrantAction("ra1", "data-role", DataScopePolicy.NONE);
-        grant.setDataScopePolicy(DataScopePolicy.ORGANIZATION);
-        when(employmentGrantDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentGrant("data-role", "position-1")));
-        when(roleDao.query(any(Criteria.class), any(PageRequest.class)))
-                .thenReturn(List.of(employmentRole("data-role", RoleKind.DATA_GRANT)));
-        when(dataDao.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(grant));
-        RoleService service = service(roleDao, mock(AccountRoleGrantDao.class), employmentGrantDao, actionDao, dataDao);
-
-        RoleAction resolved = service.inheritedDataGrantAction(
-                EffectiveRoleGrant.employment("standard-role", "position-1", "org-1", "dept-1"),
-                "sales.contract", "query");
-
-        assertThat(resolved.getDataScopePolicy()).isEqualTo(grant.getDataScopePolicy());
     }
 
     @Test
@@ -1274,6 +1249,31 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void ordinaryRoleEditsPreservePrivateSharingAndCannotChangeDataPermissions() {
+        var service = spy(service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
+                mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class)));
+        var stored = accountRole("role-1", RoleKind.STANDARD);
+        stored.setDefaultReadScope(RoleDefaultScope.MEMBER);
+        stored.setDefaultUpdateScope(RoleDefaultScope.ASSIGNEE);
+        stored.setDefaultDeleteScope(RoleDefaultScope.OWNER);
+        stored.setSharePolicy(RoleSharePolicy.PRIVATE);
+        doReturn(stored).when(service).select("role-1");
+        var edit = accountRole("role-1", RoleKind.STANDARD);
+        edit.setSharePolicy(null);
+        var request = ActionExecutionContext.ofActionCode("iam.role", "update", Set.of("role-1"),
+                Optional.of(CurrentUser.tenantUser("operator", "Operator", "tenant_a")));
+        try (var tenant = TenantContext.use("tenant_a");
+             var context = ActionExecutionContextHolder.use(request)) {
+            service.normalizeBeforeMutation(edit);
+            service.beforeUpdate(edit);
+            assertThat(RoleScopeDefaults.of(edit)).isEqualTo(RoleScopeDefaults.of(stored));
+            assertThat(edit.getSharePolicy()).isEqualTo(RoleSharePolicy.PRIVATE);
+            edit.setDefaultReadScope(RoleDefaultScope.ALL);
+            assertThatThrownBy(() -> service.beforeUpdate(edit)).isInstanceOf(PlatformAccessDeniedException.class);
+        }
+    }
+
+    @Test
     void shouldRejectRoleStructuralFieldChangesAfterCreation() {
         RoleService service = spy(service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), mock(RoleActionDao.class)));
@@ -1286,7 +1286,7 @@ class RoleServiceContractTest {
                     .hasMessage("角色创建后不能修改分配类型")
                     .hasFieldOrPropertyWithValue("code", "iam.role.assignment-type-immutable");
 
-            Role changedKind = accountRole("role-1", RoleKind.SYSTEM);
+            Role changedKind = accountRole("role-1", RoleKind.GROUP);
             assertThatThrownBy(() -> service.beforeUpdate(changedKind))
                     .isInstanceOf(BusinessException.class)
                     .hasMessage("角色创建后不能修改角色类型")
@@ -1318,17 +1318,40 @@ class RoleServiceContractTest {
         RoleService service = spy(service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), roleActionDao));
         doReturn(List.of(
-                EffectiveRoleGrant.employment("position-role", "position-1", "org-branch", "dept-branch"),
-                EffectiveRoleGrant.employment("position-role", "position-2", "org-other", "dept-other")
+                EffectiveRoleGrant.employment(employmentRole("position-role", RoleKind.STANDARD), null, "position-1", "org-branch", "dept-branch"),
+                EffectiveRoleGrant.employment(employmentRole("position-role", RoleKind.STANDARD), null, "position-2", "org-other", "dept-other")
         )).when(service).effectiveRoleGrants("user-1");
 
         List<EffectiveRoleActionGrant> grants = service.effectiveActionGrantsWithContext(
-                "user-1", "sales.contract", "query");
+                "user-1", "sales.contract", PlatformAction.QUERY.permissionActionCode());
 
         assertThat(grants).hasSize(2);
         assertThat(grants).allSatisfy(grant -> assertThat(grant.actionGrant()).isSameAs(action));
         assertThat(grants).extracting(grant -> grant.roleGrant().employeePositionId())
                 .containsExactly("position-1", "position-2");
+    }
+
+    @Test
+    void neverCombinesOlderDefaultsWithNewlyInheritedActions() {
+        RoleDao roles = mock(RoleDao.class);
+        RoleActionDao actions = mock(RoleActionDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class), actions);
+        var role = accountRole("sales", RoleKind.STANDARD);
+        role.setDefaultReadScope(RoleDefaultScope.ALL);
+        var before = EffectiveRoleGrant.account(role, "user", ManagementScopeType.TENANT, "tenant_a");
+        // A save replaces explicit OWNER with inherited OWNER between reading the role and the action.
+        role.setVersion(role.getVersion() + 1);
+        role.setDefaultReadScope(RoleDefaultScope.OWNER);
+        var current = EffectiveRoleGrant.account(role, "user", ManagementScopeType.TENANT, "tenant_a");
+        var view = enabledAction("action", "sales", "sales.contract", "view");
+        view.setDataScopePolicy(DataScopePolicy.ROLE_DEFAULT);
+        when(actions.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(view));
+        when(roles.query(any(Criteria.class), any(PageRequest.class))).thenReturn(List.of(role));
+        try (var tenant = TenantContext.use("tenant_a")) {
+            assertThat(service.effectiveActionGrantsWithContext(List.of(before), "sales.contract", "view")).isEmpty();
+            assertThat(service.effectiveActionGrantsWithContext(List.of(current), "sales.contract", "view"))
+                    .singleElement().satisfies(grant -> assertThat(grant.effectiveScope("view")).isEqualTo(DataScopePolicy.OWNER));
+        }
     }
 
     @Test
@@ -1339,11 +1362,11 @@ class RoleServiceContractTest {
         RoleService service = spy(service(mock(RoleDao.class), mock(AccountRoleGrantDao.class),
                 mock(EmploymentRoleGrantDao.class), roleActionDao));
         doReturn(List.of(
-                EffectiveRoleGrant.employment("position-role", "position-1", "org-branch", "dept-branch"),
-                EffectiveRoleGrant.employment("position-role", "position-2", "org-other", "dept-other")
+                EffectiveRoleGrant.employment(employmentRole("position-role", RoleKind.STANDARD), null, "position-1", "org-branch", "dept-branch"),
+                EffectiveRoleGrant.employment(employmentRole("position-role", RoleKind.STANDARD), null, "position-2", "org-other", "dept-other")
         )).when(service).effectiveRoleGrants("user-1");
 
-        List<RoleAction> grants = service.effectiveActionGrants("user-1", "sales.contract", "query");
+        List<RoleAction> grants = service.effectiveActionGrants("user-1", "sales.contract", PlatformAction.QUERY.permissionActionCode());
 
         assertThat(grants).containsExactly(action);
     }
@@ -1373,7 +1396,6 @@ class RoleServiceContractTest {
                 employeePositionService,
                 employeeAccountService,
                 mock(OrganizationService.class),
-                mock(RoleDataGrantActionDao.class),
                 mock(TenantApplicationService.class),
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
 
@@ -1428,7 +1450,12 @@ class RoleServiceContractTest {
         assertThat(matrix.modules()).singleElement()
                 .satisfies(module -> {
                     assertThat(module.moduleAlias()).isEqualTo("sales.contract");
-                    assertThat(module.actions()).hasSize(3);
+                    assertThat(module.actions()).hasSize(4);
+                    assertThat(module.actions().get(1).permissionActionCode()).isEqualTo("reference");
+                    assertThat(module.actions().get(1).granted()).isFalse();
+                    assertThat(module.actions()).extracting(RolePermissionAction::defaultScopeCategory)
+                            .containsExactly(RoleScopeDefaults.Category.READ, RoleScopeDefaults.Category.READ,
+                                    RoleScopeDefaults.Category.DELETE, RoleScopeDefaults.Category.UPDATE);
                     assertThat(module.actions().get(0))
                             .extracting(RolePermissionAction::actionCode,
                                     RolePermissionAction::permissionActionCode,
@@ -1438,13 +1465,13 @@ class RoleServiceContractTest {
                                     RolePermissionAction::dataAuth)
                             .containsExactly("view", "view", true, DataScopePolicy.OWNER,
                                     TenantScopePolicy.CURRENT_TENANT, true);
-                    assertThat(module.actions().get(1))
+                    assertThat(module.actions().get(2))
                             .extracting(RolePermissionAction::actionCode,
                                     RolePermissionAction::permissionActionCode,
                                     RolePermissionAction::granted,
                                     RolePermissionAction::dataScopePolicy)
                             .containsExactly("delete", "delete", false, null);
-                    assertThat(module.actions().get(2))
+                    assertThat(module.actions().get(3))
                             .extracting(RolePermissionAction::actionCode,
                                     RolePermissionAction::permissionActionCode,
                                     RolePermissionAction::granted)
@@ -1471,19 +1498,11 @@ class RoleServiceContractTest {
     private RoleService service(RoleDao roleDao, AccountRoleGrantDao accountRoleGrantDao,
                                 EmploymentRoleGrantDao employmentRoleGrantDao, RoleActionDao roleActionDao) {
         return service(roleDao, accountRoleGrantDao, employmentRoleGrantDao, roleActionDao,
-                mock(RoleDataGrantActionDao.class));
-    }
-
-    private RoleService service(RoleDao roleDao, AccountRoleGrantDao accountRoleGrantDao,
-                                EmploymentRoleGrantDao employmentRoleGrantDao, RoleActionDao roleActionDao,
-                                RoleDataGrantActionDao dataGrantActionDao) {
-        return service(roleDao, accountRoleGrantDao, employmentRoleGrantDao, roleActionDao, dataGrantActionDao,
                 new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
     }
 
     private RoleService service(RoleDao roleDao, AccountRoleGrantDao accountRoleGrantDao,
                                 EmploymentRoleGrantDao employmentRoleGrantDao, RoleActionDao roleActionDao,
-                                RoleDataGrantActionDao dataGrantActionDao,
                                 ObjectProvider<ReferenceDependencyScopeCatalogResolver> referenceCatalog) {
         EmployeePositionService positions = mock(EmployeePositionService.class);
         when(positions.requireEnabledOrThrow(anyString(), any()))
@@ -1500,19 +1519,19 @@ class RoleServiceContractTest {
                 positions,
                 mock(EmployeeAccountService.class),
                 mock(OrganizationService.class),
-                dataGrantActionDao,
                 mock(TenantApplicationService.class),
-                referenceCatalog);
+                referenceCatalog) {
+            @Override
+            public net.ximatai.muyun.spring.common.platform.DataScopeCriteriaService getDataScopeCriteriaService() {
+                return new net.ximatai.muyun.spring.common.platform.AllowAllDataScopeCriteriaService();
+            }
+        };
     }
 
-    private RoleDataGrantAction dataGrantAction(String id, String roleId, DataScopePolicy scope) {
-        RoleDataGrantAction grant = new RoleDataGrantAction();
-        grant.setId(id);
-        grant.setRoleId(roleId);
-        grant.setActionCode("view");
-        grant.setEnabled(true);
-        grant.setDataScopePolicy(scope);
-        return grant;
+    private RoleDao writableRoleDao() {
+        RoleDao dao = mock(RoleDao.class);
+        when(dao.updateByIdAndVersion(any(), any())).thenReturn(1);
+        return dao;
     }
 
     private Role accountRole(String id, RoleKind kind) {

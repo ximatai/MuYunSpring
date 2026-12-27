@@ -104,13 +104,21 @@ final class DynamicRecordAccessContext {
         return actionPolicy(entityActionDescriptor(moduleAlias, entityAlias, actionCode));
     }
 
+    boolean requiresRecordScope(String moduleAlias, ActionExecutionPolicy policy) {
+        return policy.requiresDataScope() || organizationBound(moduleAlias);
+    }
+
+    private boolean organizationBound(String moduleAlias) {
+        return runtime.registry().organizationBound(moduleAlias);
+    }
+
     DataScopeCriteriaResult actionCriteriaScope(String moduleAlias,
                                                 String entityAlias,
                                                 ActionExecutionPolicy policy,
                                                 Criteria criteria,
                                                 Collection<String> recordIds) {
         if (!supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
-                || !policy.requiresDataScope()
+                || !requiresRecordScope(moduleAlias, policy)
                 || (criteria == null && !normalizeRecordIds(recordIds).isEmpty())) {
             return null;
         }
@@ -178,20 +186,11 @@ final class DynamicRecordAccessContext {
     }
 
     DataScopeCriteriaResult requireBusinessRecordMutation(String moduleAlias,
-                                                                  String entityAlias,
-                                                                  PlatformAction action,
-                                                                  Set<String> recordIds) {
-        requireRecordAction(moduleAlias, action, recordIds);
-        return requireRecordDataScope(moduleAlias, entityAlias, action, recordIds);
-    }
-
-    void requireRecordAction(String moduleAlias, PlatformAction action, Set<String> recordIds) {
-        actionExecutionPolicyService.requireRecordAction(ActionExecutionContext.ofPlatformAction(
-                moduleAlias,
-                action,
-                recordIds,
-                CurrentUserContext.currentUser()
-        ));
+                                                          String entityAlias,
+                                                          PlatformAction action,
+                                                          Set<String> recordIds) {
+        return requireRecordActionScope(moduleAlias, entityAlias, standardPolicy(moduleAlias, entityAlias, action),
+                recordIds, CurrentUserContext.currentUser());
     }
 
     ActionAuthorizationResult authorize(String moduleAlias, ActionExecutionPolicy policy, Set<String> recordIds) {
@@ -204,38 +203,10 @@ final class DynamicRecordAccessContext {
     }
 
     void requireAction(String moduleAlias, PlatformAction action) {
-        if (action == null) {
-            throw new IllegalArgumentException("action must not be null");
-        }
-        actionExecutionPolicyService.requireAuthorized(ActionExecutionContext.ofPlatformAction(
-                moduleAlias,
-                action,
-                Set.of(),
-                CurrentUserContext.currentUser()
-        ));
-    }
-
-    DataScopeCriteriaResult requireRecordDataScope(String moduleAlias,
-                                                           String entityAlias,
-                                                           PlatformAction action,
-                                                           Set<String> recordIds) {
-        if (!supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)) {
-            return DataScopeCriteriaResult.unrestricted(Criteria.of());
-        }
-        Set<String> normalized = normalizeRecordIds(recordIds);
-        if (normalized.isEmpty()) {
-            throw new IllegalArgumentException("record action requires record ids: " + moduleAlias + "." + action.code());
-        }
-        ActionExecutionContext context = ActionExecutionContext.ofPlatformAction(
-                moduleAlias,
-                action,
-                normalized,
-                CurrentUserContext.currentUser()
-        );
-        if (!context.actionPolicy().requiresDataScope()) {
-            return DataScopeCriteriaResult.unrestricted(Criteria.of());
-        }
-        return requireActionRecordDataScope(moduleAlias, entityAlias, context.actionPolicy(), normalized);
+        var policy = runtime.registry().findModule(moduleAlias)
+                .map(module -> standardPolicy(moduleAlias, module.mainEntityAlias(), action))
+                .orElseGet(action::executionPolicy);
+        authorizeAction(moduleAlias, policy);
     }
 
     DataScopeCriteriaResult requireActionRecordDataScope(String moduleAlias,
@@ -246,7 +217,7 @@ final class DynamicRecordAccessContext {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Set<String> normalized = normalizeRecordIds(recordIds);
-        if (!policy.requiresDataScope() || normalized.isEmpty()) {
+        if (!requiresRecordScope(moduleAlias, policy) || normalized.isEmpty()) {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Criteria idCriteria = normalized.size() == 1
@@ -336,11 +307,27 @@ final class DynamicRecordAccessContext {
         return entity.actions().stream().anyMatch(action -> action.code().equals(actionCode));
     }
 
-    DataScopeCriteriaResult readScope(String moduleAlias, PlatformAction action, Criteria criteria) {
-        return readScope(moduleAlias, action.executionPolicy(), criteria);
+    // Standard reads and writes share the published entity policy.
+    // Some internal relation reads have no standalone action. Keep the restrictive standard policy there.
+    ActionExecutionPolicy standardPolicy(String moduleAlias, String entityAlias, PlatformAction action) {
+        // Retained reads have dedicated endpoints and are excluded from the generic action descriptor.
+        if (action == PlatformAction.RECYCLE_BIN_QUERY) {
+            return dataScopeCriteriaService.standardPolicy(moduleAlias, action,
+                    supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE));
+        }
+        return entityDescriptor(moduleAlias, entityAlias).actions().stream()
+                .filter(candidate -> action.code().equals(candidate.code()))
+                .findFirst().map(this::actionPolicy).orElseGet(action::executionPolicy);
+    }
+
+    DataScopeCriteriaResult readScope(String moduleAlias, String entityAlias, PlatformAction action, Criteria criteria) {
+        return readScope(moduleAlias, standardPolicy(moduleAlias, entityAlias, action), criteria);
     }
 
     DataScopeCriteriaResult readScope(String moduleAlias, ActionExecutionPolicy policy, Criteria criteria) {
+        if (organizationBound(moduleAlias) && !dataScopeCriteriaService.organizationBound(moduleAlias)) {
+            throw new PlatformAccessDeniedException("Organization boundary is unavailable: " + moduleAlias);
+        }
         return dataScopeCriteriaService.resolveReadScope(moduleAlias, policy,
                 criteria == null ? Criteria.of() : criteria,
                 CurrentUserContext.currentUser());
@@ -349,7 +336,7 @@ final class DynamicRecordAccessContext {
     Map<String, DynamicRecord> visibleActionRecords(String moduleAlias, String entityAlias,
                                                      ActionExecutionPolicy policy, Set<String> recordIds) {
         Criteria criteria = idsCriteria(recordIds);
-        if (!policy.requiresDataScope() || !supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)) {
+        if (!requiresRecordScope(moduleAlias, policy) || !supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)) {
             Map<String, DynamicRecord> records = actionRecords(moduleAlias, entityAlias,
                     DataScopeCriteriaResult.unrestricted(criteria), recordIds);
             if (records.size() != recordIds.size()) {

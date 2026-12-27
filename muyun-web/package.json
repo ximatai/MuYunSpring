@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --mode backend",
     "dev:backend": "vite --host 127.0.0.1 --mode backend",
-    "typecheck": "node scripts/run-verified.mjs typecheck node_modules/vue-tsc/bin/vue-tsc.js --noEmit",
+    "typecheck": "node scripts/run-verified.mjs typecheck node_modules/vue-tsc/bin/vue-tsc.js --noEmit --incremental --tsBuildInfoFile node_modules/.cache/muyun.tsbuildinfo",
     "build": "npm run typecheck && node scripts/run-verified.mjs host-build node_modules/vite/bin/vite.js build",
     "version:check": "node ../scripts/version.mjs check",
     "version:test": "node --test ../scripts/version.test.mjs",
@@ -25,6 +25,7 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "preview": "vite preview --host 127.0.0.1",
+    "test:affected": "node scripts/run-verified.mjs affected-tests node_modules/vitest/vitest.mjs run --changed",
     "test:watch": "vitest",
     "test:unit": "node scripts/run-verified.mjs unit-tests node_modules/vitest/vitest.mjs run --project unit",
     "test:component": "node scripts/run-verified.mjs component-tests node_modules/vitest/vitest.mjs run --project component",

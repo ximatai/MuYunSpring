@@ -4,7 +4,7 @@ import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.Sort;
 import net.ximatai.muyun.spring.ability.query.QueryLikePattern;
-import net.ximatai.muyun.spring.iam.user.UserAccount;
+import net.ximatai.muyun.spring.iam.role.RoleService;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import net.ximatai.muyun.spring.platform.web.StaticRecordReadProjectionService;
 import net.ximatai.muyun.spring.web.WebPageRequest;
@@ -28,10 +28,12 @@ public class RoleAccountCandidateQueryService {
     );
 
     private final UserAccountService userAccountService;
+    private final RoleService roles;
     private StaticRecordReadProjectionService projectionService;
 
-    public RoleAccountCandidateQueryService(UserAccountService userAccountService) {
+    public RoleAccountCandidateQueryService(UserAccountService userAccountService, RoleService roles) {
         this.userAccountService = userAccountService;
+        this.roles = roles;
     }
 
     @Autowired(required = false)
@@ -52,7 +54,7 @@ public class RoleAccountCandidateQueryService {
         }
         WebPageRequest normalizedPage = page == null ? WebPageRequest.DEFAULT : page;
         PageRequest pageRequest = PageRequest.of(normalizedPage.pageNum(), normalizedPage.pageSize());
-        return project(criteria, pageRequest);
+        return project(roles.memberScope().accounts(criteria, "id"), pageRequest);
     }
 
     private WebPageResponse<UserSelectorItem> project(Criteria criteria, PageRequest pageRequest) {

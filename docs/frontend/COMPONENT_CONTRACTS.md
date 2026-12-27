@@ -29,7 +29,11 @@ UiForm
 
 这类组件可以比较薄，但不能退化成 Ant Design Vue props 的完整透传。
 
+字段错误用 `UiError inline` 紧邻控件展示。用 `useId()` 为提示分配唯一 `id`，仅在提示显示期间将 `UiInput` 或 `UiDatePicker` 的 `aria-describedby` 关联到它。
+
 `UiDatePicker` 是日期与日期时间的公共入口，`mode` 为 `date` 或 `datetime`，日期时间支持 `minute`、`second` 精度。受控 `value` 和 `update:value` 只传字符串：日期为 `YYYY-MM-DD`，日期时间为本地日历时间 `YYYY-MM-DDTHH:mm:ss`（可接收分钟值），清空输出空字符串。组件不推断时区、不输出第三方日期对象；记录字段与查询条件沿用各自的 UTC 转换边界。无效值显示错误状态，禁用时不可修改；日历内的 Enter 用于确认选择，不触发外层查询提交。现有 `UiInput` 的 `date`、`datetime-local` 分支统一委派给该组件，静态与动态表单、查询和业务配置复用同一面板。
+
+对按账号时区编辑的时刻，复用 `useZonedDateTimeField(read, write)`。将 `calendar` 绑定给 `UiDatePicker`，在字段标签展示 `zone`，将 `showNow` 设为 `false` 以隐藏浏览器本地时间快捷项。秋季回拨的重复时刻选较早的一次，既有值原样回显时保留精度和原时刻。不存在的时刻保留输入供修正，`invalidCalendar` 非空时禁止提交，可用 `UiError inline` 展示单行字段错误。
 
 静态宿主可从 `@ximatai/muyun-web-app` 根入口引入 `RichTextEditor`、`RichTextContent`、
 `richTextFormat`、`richTextExtendedFormat` 和 `richTextDocumentFormat`。编辑器用 `v-model:value` 读写文档

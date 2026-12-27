@@ -163,7 +163,6 @@ function handleMenuSelect(key: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   position: relative;
   isolation: isolate;
   border: 1px solid transparent;
@@ -274,9 +273,13 @@ function handleMenuSelect(key: string) {
 .user-caret--open {
   transform: rotate(180deg);
 }
-@media (max-width: 480px) {
-  .user-meta,
+@media (max-width: 560px) {
   .assistant-label {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .user-meta {
     display: none;
   }
   .topbar-actions {

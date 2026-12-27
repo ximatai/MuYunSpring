@@ -2081,6 +2081,27 @@ class DynamicRecordServiceTest {
     }
 
     @Test
+    void referenceSourceTenantUsesTheModuleReferencePolicyEvenWithoutAnEntityPicker() {
+        var operations = operations();
+        when(operations.query(anyString(), anyMap())).thenReturn(
+                List.of(row("contract-1", "code", 1, false, "tenant-b")), List.of());
+        var scopes = mock(DataScopeCriteriaService.class);
+        when(scopes.resolveReadScope(eq(MODULE), any(ActionExecutionPolicy.class), any(Criteria.class), any()))
+                .thenAnswer(call -> DataScopeCriteriaResult.crossTenantUnrestricted(call.getArgument(2)));
+        var service = service(operations, dataScopedActionEntity(), RuntimeEventPublisher.noop(), scopes);
+        var context = ActionExecutionContext.ofPlatformAction(MODULE, PlatformAction.REFERENCE, java.util.Set.of(),
+                java.util.Optional.empty());
+        try (var ignored = net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder.use(context);
+             var tenant = TenantContext.use("tenant-a")) {
+            assertThat(service.referenceSourceTenant(MODULE, "contract", "contract-1")).isEqualTo("tenant-b");
+            assertThat(service.referenceSourceTenant(MODULE, "contract", "hidden")).isNull();
+            assertThat(TenantContext.tenantFilterBypassed()).isFalse();
+        }
+        verify(scopes, times(2)).resolveReadScope(eq(MODULE),
+                eq(context.actionPolicy()), any(Criteria.class), any());
+    }
+
+    @Test
     void shouldKeepCrossSourceTitleReadsInTheExistingViewScope() {
         IDatabaseOperations<Object> operations = operations();
         when(operations.query(anyString(), anyMap())).thenReturn(List.of());

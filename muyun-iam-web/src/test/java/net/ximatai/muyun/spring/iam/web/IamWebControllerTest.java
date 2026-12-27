@@ -62,11 +62,15 @@ import net.ximatai.muyun.spring.iam.position.PositionCategoryService;
 import net.ximatai.muyun.spring.iam.position.PositionDao;
 import net.ximatai.muyun.spring.iam.position.PositionService;
 import net.ximatai.muyun.spring.iam.role.AccountRoleGrant;
+import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
+import net.ximatai.muyun.spring.iam.role.RoleGrantTerms;
 import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
 import net.ximatai.muyun.spring.iam.role.EmploymentRoleGrant;
 import net.ximatai.muyun.spring.iam.role.GrantableAction;
 import net.ximatai.muyun.spring.iam.role.ManagementScopeType;
 import net.ximatai.muyun.spring.iam.role.Role;
+import net.ximatai.muyun.spring.iam.role.RoleMemberDirectory;
+import net.ximatai.muyun.spring.iam.role.RoleMembershipService;
 import net.ximatai.muyun.spring.iam.role.RoleKind;
 import net.ximatai.muyun.spring.iam.role.RoleOwnerScopeType;
 import net.ximatai.muyun.spring.iam.role.RoleDataScopePolicyCatalog;
@@ -327,6 +331,9 @@ class IamWebControllerTest {
         PositionWebController positionController = new PositionWebController();
         UserAccountWebController userAccountController = new UserAccountWebController();
         RoleWebController roleController = new RoleWebController(grantableActionResolver);
+        var membershipService = mock(RoleMembershipService.class);
+        when(membershipService.tenant("role-2", RoleAssignmentType.EMPLOYMENT, null)).thenReturn("tenant_a");
+        roleController.setMemberships(membershipService, mock(RoleMemberDirectory.class));
         RoleScopePageSelectionResolver roleScopeResolver = mock(RoleScopePageSelectionResolver.class);
         when(roleScopeResolver.selectionKind()).thenReturn(RoleScopePageSelectionResolver.SELECTION_KIND);
         when(roleScopeResolver.resolve(any(PageSelectionContextRequest.class))).thenAnswer(invocation -> {
@@ -797,10 +804,10 @@ class IamWebControllerTest {
         Role saved = new Role();
         saved.setId("role-1");
         saved.setTitle("Data Grant Role");
-        saved.setRoleKind(RoleKind.DATA_GRANT);
+        saved.setRoleKind(RoleKind.GROUP);
         when(roleService.insert(any())).thenAnswer(invocation -> {
             Role incoming = invocation.getArgument(0);
-            assertThat(incoming.getRoleKind()).isEqualTo(RoleKind.DATA_GRANT);
+            assertThat(incoming.getRoleKind()).isEqualTo(RoleKind.GROUP);
             return "role-1";
         });
         when(roleService.select("role-1")).thenReturn(saved);
@@ -811,12 +818,12 @@ class IamWebControllerTest {
                         .content("""
                                 {
                                   "title":"Data Grant Role",
-                                  "roleKind":"dataGrant"
+                                  "roleKind":"group"
                                 }
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value("role-1"))
-                .andExpect(jsonPath("$.roleKind").value("dataGrant"));
+                .andExpect(jsonPath("$.roleKind").value("group"));
     }
 
     @Test
@@ -914,6 +921,8 @@ class IamWebControllerTest {
         organizationRole.setOwnerScopeId("demo_org");
         organizationRole.setOwnerScopeKey("organization:demo_org");
         when(roleService.select("org-role")).thenReturn(organizationRole);
+        when(roleService.selectForAction(eq(PlatformAction.VIEW), any()))
+                .thenAnswer(call -> roleService.select(call.getArgument(1)));
         var securedMvc = securedRoleMvc(scopedTenantService, mock(OrganizationService.class));
 
         securedMvc.perform(get("/iam.role/view/{id}", "role-1")
@@ -1222,14 +1231,14 @@ class IamWebControllerTest {
         when(roleService.resolveAccountRoleBindingScope("role-1", "tenant_a"))
                 .thenReturn(new RoleService.AccountRoleBindingScope("tenant_a", ManagementScopeType.TENANT, "tenant_a"));
         EmploymentRoleGrant employmentGrant = employmentRoleGrant("grant-2", "role-2", "position-1");
-        when(roleService.grantAccountRoleResult("role-1", "user-2", "tenant_a"))
+        when(roleService.grantAccountRoleResult("role-1", "user-2", "tenant_a", RoleGrantTerms.PERMANENT))
                 .thenReturn(new RoleService.RoleGrantMutationResult("grant-1", true));
         when(roleService.accountRoleGrants("role-1", "tenant_a")).thenReturn(List.of(accountGrant));
-        when(roleService.deleteAccountRoleGrant("role-1", "grant-1", "tenant_a")).thenReturn(1);
-        when(roleService.grantEmploymentRoleResult("role-2", "position-1"))
+        when(roleService.deleteAccountRoleGrant("role-1", "grant-1", "tenant_a", 3)).thenReturn(1);
+        when(roleService.grantEmploymentRoleResult("role-2", "position-1", RoleGrantTerms.PERMANENT))
                 .thenReturn(new RoleService.RoleGrantMutationResult("grant-2", true));
         when(roleService.employmentRoleGrants("role-2")).thenReturn(List.of(employmentGrant));
-        when(roleService.deleteEmploymentRoleGrant("role-2", "grant-2")).thenReturn(1);
+        when(roleService.deleteEmploymentRoleGrant("role-2", "grant-2", 3)).thenReturn(1);
         when(roleService.grantAction("role-1", "sales.contract", "query",
                 DataScopePolicy.OWNER, TenantScopePolicy.CURRENT_TENANT,
                 null, null, null)).thenReturn(1);
@@ -1248,7 +1257,7 @@ class IamWebControllerTest {
                 .andExpect(jsonPath("$[0].id").value("grant-1"))
                 .andExpect(jsonPath("$[0].userId").value("user-2"))
                 .andExpect(jsonPath("$[0].managementScopeType").value("tenant"));
-        mvc().perform(post("/iam.role/{roleId}/account-grants/{grantId}/delete", "role-1", "grant-1")
+        mvc().perform(post("/iam.role/{roleId}/account-grants/{grantId}/delete", "role-1", "grant-1").param("grantVersion", "3")
                         .param("targetTenantId", "tenant_a"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").value(1));
@@ -1263,7 +1272,7 @@ class IamWebControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value("grant-2"))
                 .andExpect(jsonPath("$[0].employeePositionId").value("position-1"));
-        mvc().perform(post("/iam.role/{roleId}/employment-grants/{grantId}/delete", "role-2", "grant-2"))
+        mvc().perform(post("/iam.role/{roleId}/employment-grants/{grantId}/delete", "role-2", "grant-2").param("grantVersion", "3"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").value(1));
         mvc().perform(post("/iam.role/grant/{roleId}", "role-1")
@@ -1344,7 +1353,7 @@ class IamWebControllerTest {
         currentUser = CurrentUser.tenantUser("user-1", "User", "tenant_a");
         when(roleService.resolveAccountRoleBindingScope("role-1", "tenant_a"))
                 .thenReturn(new RoleService.AccountRoleBindingScope("tenant_a", ManagementScopeType.TENANT, "tenant_a"));
-        when(roleService.grantAccountRoleResult("role-1", "user-2", "tenant_a"))
+        when(roleService.grantAccountRoleResult("role-1", "user-2", "tenant_a", RoleGrantTerms.PERMANENT))
                 .thenThrow(new BusinessException("iam.role.not-account-role",
                         "role is not account role: role-1"));
 
@@ -1399,12 +1408,13 @@ class IamWebControllerTest {
     @Test
     void shouldReplaceRolePermissionMatrixAtomically() throws Exception {
         currentUser = CurrentUser.tenantUser("user-1", "User", "tenant_a");
-        when(roleService.replacePermissionActions(any(), any())).thenReturn(2);
+        when(roleService.replacePermissionActions(any(), any(), any(), any())).thenReturn(2);
 
         mvc().perform(post("/iam.role/permissionMatrix/{roleId}/replace", "role-1")
                         .contentType("application/json")
                         .content("""
                                 {
+                                  "version":7,
                                   "actions":[
                                     {"moduleAlias":"sales.contract","actionCode":"query","granted":true,
                                      "dataScopePolicy":"owner"},
@@ -1416,7 +1426,7 @@ class IamWebControllerTest {
                 .andExpect(jsonPath("$").value(2));
 
         ArgumentCaptor<List<RoleService.PermissionActionCommand>> actionsCaptor = ArgumentCaptor.captor();
-        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture());
+        verify(roleService).replacePermissionActions(any(), actionsCaptor.capture(), any(), eq(7));
         assertThat(actionsCaptor.getValue()).hasSize(2);
         assertThat(actionsCaptor.getValue().get(0).granted()).isTrue();
         assertThat(actionsCaptor.getValue().get(0).dataScopePolicy()).isEqualTo(DataScopePolicy.OWNER);
@@ -1491,16 +1501,16 @@ class IamWebControllerTest {
         currentUser = CurrentUser.tenantUser("user-1", "User", "tenant_a");
         when(roleService.dataScopePolicyCatalog("role-1", "sales.score"))
                 .thenReturn(new RoleDataScopePolicyCatalog("role-1",
-                        List.of(new RoleDataScopePolicyCatalog.Option(DataScopePolicy.INHERIT_DATA_GRANT, "继承数据授权"),
+                        List.of(new RoleDataScopePolicyCatalog.Option(DataScopePolicy.ROLE_DEFAULT, "使用角色默认范围"),
                                 new RoleDataScopePolicyCatalog.Option(DataScopePolicy.REFERENCE_DEPENDENCY,
                                         "引用依赖")),
                         List.of(new RoleDataScopePolicyCatalog.ReferenceDependency(
-                                "score.studentId", "学生", "school.student", "学生", "view", "查看"))));
+                                "score.studentId", "学生", "school.student", "学生", "view", "查看")), false));
 
         mvc().perform(get("/iam.role/dataScopePolicyCatalog/{roleId}", "role-1")
                         .queryParam("moduleAlias", "sales.score"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.options[0].code").value("inheritDataGrant"))
+                .andExpect(jsonPath("$.options[0].code").value("roleDefault"))
                 .andExpect(jsonPath("$.referenceDependencies[0].referenceFieldId").value("score.studentId"))
                 .andExpect(jsonPath("$.referenceDependencies[0].referenceActionCode").value("view"));
     }

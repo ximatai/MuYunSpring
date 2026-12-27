@@ -47,13 +47,26 @@ public class RelationProjectionQueryExecutor {
         return preparedPage(plan, criteria, pageRequest, additionalResponseFields, sorts);
     }
 
+    /** A single record needs no page count. An ambiguous join must not select an arbitrary identity. */
+    List<Map<String, Object>> detail(RelationProjectionSqlPlan plan, Criteria criteria) {
+        if (plan.responseFields().isEmpty() || !plan.hasRelationProjection()) return List.of();
+        CompiledCriteria compiled = compileCriteria(plan, criteria);
+        LinkedHashMap<String, Object> params = jdbcParameters(plan.baseParams());
+        params.putAll(jdbcParameters(compiled.getParams()));
+        String sql = "select " + responseSelect(plan, java.util.Set.of()) + " from (" + plan.baseSql() + ") q"
+                + where(compiled) + " limit 2";
+        var rows = jdbcOperations.queryForList(sql, params);
+        return rows.size() == 1 ? rows : List.of();
+    }
+
     /** Executes a bounded identity page without exposing internal query or sort columns. */
     public PageResult<String> pageIdentities(RelationProjectionSqlPlan plan, Criteria criteria,
                                               PageRequest pageRequest, Sort... sorts) {
         if (plan == null || !plan.queryableFields().contains("id"))
             throw new IllegalArgumentException("identity query requires a projected id");
         var identityPlan = new RelationProjectionSqlPlan(plan.baseSql(), plan.baseParams(), plan.queryableFields(),
-                plan.sortableFields(), java.util.Set.of("id"), plan.relationOutputFields(), plan.databaseType(), plan.projectionGraph());
+                plan.sortableFields(), java.util.Set.of("id"), plan.relationOutputFields(), plan.databaseType(),
+                plan.projectionGraph(), plan.scopePredicateFields());
         var result = preparedPage(identityPlan, criteria, pageRequest, java.util.Set.of(), sorts);
         return PageResult.of(result.getRecords().stream().map(row -> String.valueOf(value(row, "id"))).toList(),
                 result.getTotal(), PageRequest.of(result.getPageNum(), result.getPageSize()));
@@ -135,7 +148,7 @@ public class RelationProjectionQueryExecutor {
     private CompiledCriteria compileCriteria(RelationProjectionSqlPlan plan, Criteria criteria) {
         Criteria actual = criteria == null ? Criteria.of() : criteria;
         return criteriaSqlCompiler.compile(actual, fieldName -> {
-            if (!plan.queryableFields().contains(fieldName)) {
+            if (!plan.queryableFields().contains(fieldName) && !plan.scopePredicateFields().contains(fieldName)) {
                 throw new IllegalArgumentException("projection query field is not projected: " + fieldName);
             }
             return fieldName;

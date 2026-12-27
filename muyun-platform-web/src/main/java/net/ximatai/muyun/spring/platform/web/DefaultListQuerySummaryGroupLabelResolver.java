@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.spring.ability.PageRequests;
 import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
@@ -53,7 +55,13 @@ public class DefaultListQuerySummaryGroupLabelResolver implements ListQuerySumma
         List<String> ids = values.stream().filter(java.util.Objects::nonNull).map(String::valueOf)
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)).stream().toList();
         if (ids.isEmpty()) return Map.of();
-        var target = PlatformAbilityRuntime.referenceTargetResolver().resolve(plan.target())
+        var resolver = PlatformAbilityRuntime.referenceTargetResolver();
+        try {
+            resolver.requireCandidateAccess(plan.target());
+        } catch (PlatformAccessDeniedException | ApplicationNotOpenedException denied) {
+            return Map.of();
+        }
+        var target = resolver.resolve(plan.target())
                 .or(() -> dynamicRecords == null ? Optional.empty() : dynamicRecords.referenceAbility(plan.target()))
                 .orElseThrow(() -> new IllegalArgumentException("group reference target is unavailable: "
                         + plan.target().qualifiedName()));

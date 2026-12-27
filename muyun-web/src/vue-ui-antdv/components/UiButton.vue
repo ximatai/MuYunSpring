@@ -96,7 +96,7 @@ const emit = defineEmits<{
     @click="emit('click', $event)"
   >
     <template v-if="iconName && iconPosition === 'start'" #icon>
-      <UiIcon :name="iconName" :decorative="Boolean(ariaLabel)" />
+      <UiIcon class="ui-button-leading-icon" :name="iconName" :decorative="Boolean(ariaLabel)" />
     </template>
     <slot />
     <UiIcon
@@ -127,6 +127,11 @@ const emit = defineEmits<{
     color-mix(in srgb, var(--muyun-primary) 16%, var(--muyun-surface))
   );
   color: var(--muyun-primary);
+}
+
+/* Native SVG icons need the same gap as the adapter's other leading icons. */
+:global(.ui-button-leading-icon.ui-icon--lucide + span) {
+  margin-inline-start: 8px;
 }
 
 .ui-button-trailing-icon {

@@ -25,7 +25,8 @@ public final class StaticReferenceCompiler {
                 .map(rule -> new StaticReferenceDefinition(
                         referenceCode(rule.plan().sourceField()),
                         rule.plan().sourceField(),
-                        rule.target().qualifiedName()
+                        rule.target().qualifiedName(),
+                        rule.plan().integrity().requireEnabled()
                 ))
                 .toList();
     }

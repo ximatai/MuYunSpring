@@ -41,6 +41,7 @@ public final class ReferenceSummaryRecordOutputTransformer implements RecordOutp
         List<Map<String, Object>> sources = records.stream().map(record -> {
             Map<String, Object> values = new LinkedHashMap<>();
             values.put("id", record.getId());
+            values.put("tenantId", record.getTenantId());
             net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTextReadListener().onOwnerCopy(record, values);
             for (var summary : summaries) {
                 Object value = StaticReferenceResolver.readLoadedValue(record, summary.sourceField());

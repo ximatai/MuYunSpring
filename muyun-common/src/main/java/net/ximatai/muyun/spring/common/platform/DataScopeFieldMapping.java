@@ -7,7 +7,8 @@ public record DataScopeFieldMapping(
         String organizationField,
         String departmentField,
         String assigneeColumn,
-        String memberColumn
+        String memberColumn,
+        OrganizationQualifier organizationQualifier
 ) {
     public static final DataScopeFieldMapping STANDARD = new DataScopeFieldMapping(
             PlatformAbilityFields.AUTH_USER_FIELD,
@@ -16,6 +17,31 @@ public record DataScopeFieldMapping(
             PlatformAbilityFields.AUTH_ASSIGNEE_COLUMN,
             PlatformAbilityFields.AUTH_MEMBER_COLUMN
     );
+
+    public DataScopeFieldMapping(String ownerUserField, String organizationField, String departmentField,
+                                 String assigneeColumn, String memberColumn) {
+        this(ownerUserField, organizationField, departmentField, assigneeColumn, memberColumn, null);
+    }
+
+    /** Standard CSV columns also have logical names used by ORM queries and reference subqueries. */
+    public String assigneeField() {
+        return PlatformAbilityFields.AUTH_ASSIGNEE_COLUMN.equals(assigneeColumn)
+                ? PlatformAbilityFields.AUTH_ASSIGNEE_FIELD : assigneeColumn;
+    }
+
+    public String memberField() {
+        return PlatformAbilityFields.AUTH_MEMBER_COLUMN.equals(memberColumn)
+                ? PlatformAbilityFields.AUTH_MEMBER_FIELD : memberColumn;
+    }
+
+    /** Disambiguates an organization ID stored in a column shared by several owner types. */
+    public record OrganizationQualifier(String field, String value) {
+        public OrganizationQualifier {
+            if (normalize(field) == null || normalize(value) == null) {
+                throw new IllegalArgumentException("An organization qualifier requires a field and value");
+            }
+        }
+    }
 
     public DataScopeFieldMapping {
         ownerUserField = normalize(ownerUserField);

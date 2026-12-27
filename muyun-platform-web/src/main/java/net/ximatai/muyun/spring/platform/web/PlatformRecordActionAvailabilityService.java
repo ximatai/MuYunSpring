@@ -279,7 +279,7 @@ public class PlatformRecordActionAvailabilityService {
                             net.ximatai.muyun.spring.common.i18n.TextReference.code("platform.action.permission-denied", "没有此操作的权限")));
         }
         ActionExecutionPolicy policy = policy(action);
-        if (policy.requiresDataScope() && !hasRecordDataScope(moduleAlias, recordId, policy)) {
+        if (!hasRecordDataScope(moduleAlias, recordId, policy)) {
             return unavailable(action.actionCode(), "no data auth");
         }
         Optional<RecordActionAvailabilityDecision> businessDecision = businessAvailability(moduleAlias,
@@ -348,7 +348,7 @@ public class PlatformRecordActionAvailabilityService {
                                              ActionExecutionPolicy policy,
                                              List<String> recordIds) {
         CrudAbility<?> ability = crudAbility(moduleAlias);
-        if (!(ability instanceof DataScopeAbility<?> dataScopeAbility) || !policy.requiresDataScope()) {
+        if (!(ability instanceof DataScopeAbility<?> dataScopeAbility) || (!policy.requiresDataScope() && !dataScopeAbility.organizationBound())) {
             return Set.copyOf(recordIds);
         }
         try {

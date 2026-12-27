@@ -24,6 +24,7 @@ import {
   pageDescriptorToUrl,
   registeredBusinessMenuRouteConflicts,
   moduleDetailRecordId,
+  recordListMenu,
   resolvePageDescriptor,
   tabIdentityKeyOf,
   tabKeyOf,
@@ -33,6 +34,7 @@ import {
 } from '@muyun/platform-workbench';
 import {
   createWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
 } from '../platform-admin-runtime/workspaceViews';
 import {
@@ -207,8 +209,10 @@ export function restoreWorkbenchStartupStateFromUrl(
     return state;
   }
   if (descriptor.pageType === 'dynamic-module' && moduleDetailRecordId(descriptor)) {
+    const menu = descriptor.title ? undefined : recordListMenu(state.menus, descriptor.target.moduleAlias);
     const recordDescriptor = {
       ...descriptor,
+      ...(menu ? { title: menu.title, titleText: menu.titleText } : {}),
       tabPolicy: { ...descriptor.tabPolicy, identity: 'by-params' as const },
     };
     if (newInstance) {
@@ -353,6 +357,14 @@ function restoredWorkspaceViewDescriptor(
 ) {
   if (descriptor.pageType !== 'business-route') return undefined;
   const workspaceView = resolveWorkspaceView(descriptor);
+  if (!workspaceView && requestsWorkspaceView(descriptor)) {
+    return {
+      ...descriptor,
+      menuId: undefined,
+      params: descriptor.target.query,
+      tabPolicy: { identity: 'by-params' as const },
+    };
+  }
   return workspaceView
     ? createWorkspaceViewDescriptor(
         workspaceView.view,
@@ -788,6 +800,13 @@ function findMenuById(nodes: WorkbenchStartupState['menus'], menuId: string): Me
   }
 
   return undefined;
+}
+
+// Locked and session-restored workspaces can have a stable tab key without an InstanceKey.
+export function renameWorkbenchTab(tabs: MenuTab[], key: string, title: string): MenuTab[] {
+  const target =
+    tabs.find((tab) => tab.instanceKey === key) ?? tabs.find((tab) => !tab.instanceKey && tab.key === key);
+  return target ? tabs.map((tab) => (tab === target ? withWorkbenchTabTitle(tab, title) : tab)) : tabs;
 }
 
 /** An explicit caller title owns the label and replaces any default presentation resource. */

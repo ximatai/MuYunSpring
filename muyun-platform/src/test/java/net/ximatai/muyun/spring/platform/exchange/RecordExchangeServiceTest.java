@@ -91,6 +91,18 @@ class RecordExchangeServiceTest {
     }
 
     @Test
+    void exportResolvesSelectionInsideItsRepeatableReadTransactionBeforeWritingReceipts() {
+        assertThatThrownBy(() -> service.exportQuery(access, () -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .getCurrentTransactionIsolationLevel())
+                    .isEqualTo(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            throw new IllegalArgumentException("rejected selection");
+        }, new RecordExchangeService.Export("DATA", "en", "UTC")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("rejected selection");
+        assertThat(persisted).isEmpty();
+    }
+
+    @Test
     void readableReferencePreviewNeverReplacesTheVerifiedImportIdentity() {
         access.names.put("Machine category", List.of(new RecordExchangeAccess.Candidate("cat-one", "Category", "Machine category", "ORIGINAL")));
         access.labels.put("cat-one", "Readable equipment category");

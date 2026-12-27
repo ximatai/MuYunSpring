@@ -4,6 +4,7 @@ import type { ModulePageWorkspaceView, ModulePageWorkspaceViewInput } from './mo
 
 /** Workbench bridge owned by the host, so module runtime does not depend on a concrete Workbench implementation. */
 export interface ModulePageNavigation {
+  recordLink?(moduleAlias: string, recordId: string): string | undefined;
   openPage(descriptor: PageDescriptor): { created: boolean };
   openWorkspaceTab<TInput extends ModulePageWorkspaceViewInput>(
     view: ModulePageWorkspaceView<TInput>,

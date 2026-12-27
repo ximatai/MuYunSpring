@@ -1,5 +1,6 @@
-import { shallowMount } from '@vue/test-utils';
-import { expect, it } from 'vitest';
+import { defineComponent, h, ref } from 'vue';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
+import { expect, it, vi } from 'vitest';
 import type { ModuleContext } from '@muyun/web-core';
 import type { QueryListRecord } from '@muyun/platform-components';
 import ModuleRecordDetailActions from '@/dynamic-page-runtime/ModuleRecordDetailActions.vue';
@@ -27,6 +28,32 @@ it.each(['create', 'edit', 'view'] as const)(
     expect(bar.props('actions')).toEqual([expect.objectContaining({ title: '核实中', disabled: true })]);
   },
 );
+
+it('keeps record actions unavailable until the detail loads and restores them after a retry', async () => {
+  const wrapper = shallowMount(ModuleRecordDetailActions, {
+    props: {
+      context: { can: () => true } as unknown as ModuleContext<QueryListRecord>,
+      mode: 'view',
+      record: { id: 'employee' },
+      detailLoading: true,
+      actions: [{ key: 'roles', title: '管理角色', run() {} }],
+      configuredActions: [{ key: 'assigned', title: '分配' }],
+    },
+  });
+  const bar = () => wrapper.findComponent({ name: 'RecordActionBar' });
+  expect(bar().exists()).toBe(false);
+  await wrapper.setProps({ detailLoading: false, detailLoadFailed: true });
+  expect(bar().exists()).toBe(false);
+  await wrapper.setProps({ saveNeedsCheck: true });
+  expect(bar().props('actions')).toEqual([expect.objectContaining({ key: '__platform-check-save' })]);
+  await wrapper.setProps({ saveNeedsCheck: false, detailLoadFailed: false });
+  expect(
+    bar()
+      .props('actions')
+      .map((action: { key: string }) => action.key),
+  ).toEqual(['roles', 'assigned', '__platform-edit', '__platform-delete']);
+  wrapper.unmount();
+});
 
 it('keeps placed save actions mode-specific and disabled during saving or failed detail loads', async () => {
   const context = { can: () => true } as unknown as ModuleContext<QueryListRecord>;
@@ -189,5 +216,54 @@ it('shows a wait state for both standard and configured saves until form depende
     });
   } finally {
     wrapper.unmount();
+  }
+});
+
+it('copies only a loaded standard detail link through the host and offers manual copy if denied', async () => {
+  const clipboard = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: clipboard }, configurable: true });
+  const state = ref({ detailLoading: true, recycleBinActive: false, showStandardViewActions: true });
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        return () =>
+          h(ModuleRecordDetailActions, {
+            context: { moduleAlias: 'sales.contract' } as ModuleContext<QueryListRecord>,
+            record: { id: 'contract' },
+            mode: 'view',
+            managedActions: true,
+            recordLink: 'https://test.invalid/sales.contract/contract',
+            ...state.value,
+          });
+      },
+    }),
+    { global: { stubs: { AdaptiveHeaderActionBar: true, UiModal: true } } },
+  );
+  const bar = () => wrapper.findComponent({ name: 'AdaptiveHeaderActionBar' });
+  try {
+    expect(bar().exists()).toBe(false);
+    state.value.detailLoading = false;
+    await flushPromises();
+    expect(bar().props('actions')).toEqual([
+      expect.objectContaining({ title: '复制详情链接', actionLevel: 'secondary' }),
+    ]);
+    for (let i = 0; i < 2; i++) {
+      bar().vm.$emit('action', bar().props('actions')[0]);
+      await flushPromises();
+      expect(clipboard).toHaveBeenCalledWith('https://test.invalid/sales.contract/contract');
+      expect(wrapper.findComponent({ name: 'UiModal' }).exists()).toBe(i === 1);
+    }
+    state.value.recycleBinActive = true;
+    await flushPromises();
+    expect(bar().exists()).toBe(false);
+    expect(wrapper.findComponent({ name: 'UiModal' }).exists()).toBe(false);
+    state.value = { recycleBinActive: false, detailLoading: false, showStandardViewActions: false };
+    await flushPromises();
+    expect(bar().exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+    else Reflect.deleteProperty(navigator, 'clipboard');
   }
 });

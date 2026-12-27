@@ -1086,6 +1086,35 @@ it('returns an invalidated completion to editing when its provider resets', asyn
   ]);
 });
 
+it('keeps results in provider order while replacing selected entries with authorized labels', async () => {
+  const wrapper = mountPicker({
+    mode: 'dropdown',
+    multiple: true,
+    value: ['outside', 'record-1'],
+    provider: provider({
+      resolve: async () => [
+        { id: 'record-1', title: '已解析' },
+        { id: 'outside', title: '其他页' },
+      ],
+      searchPage: async () => ({ records, total: 2 }),
+    }),
+  });
+  await flushPromises();
+  const field = wrapper.getComponent({ name: 'UiSelect' });
+  expect(field.props('options')).toEqual([
+    { value: 'record-1', label: '已解析', disabled: false },
+    { value: 'record-2', label: '第二条', disabled: false },
+    { value: 'outside', label: '其他页', disabled: false },
+  ]);
+  await wrapper.setProps({ value: ['record-2'] });
+  await flushPromises();
+  expect(field.props('options')).toEqual([
+    { value: 'record-1', label: '第一条', disabled: false },
+    { value: 'record-2', label: 'record-2（不可用）', disabled: true },
+  ]);
+  wrapper.unmount();
+});
+
 it('shows belonging context for same-title candidates in dropdowns and the detailed table', async () => {
   const candidates = [
     { id: 'south', title: '客户', subtitle: '南店' },
@@ -1315,4 +1344,44 @@ it('isolates historical titles, candidates and late responses when a retained pr
   wrapper.findComponent({ name: 'UiModal' }).vm.$emit('confirm');
   expect(wrapper.emitted('update:value')).toEqual([[['west-24', 'east-1']]]);
   expect(wrapper.text()).not.toContain('旧授权');
+});
+
+it('debounces dropdown discovery and drops previous results and timers across authorization scopes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const old = deferred<{ records: ReferencePickerCandidate[]; total: number }>();
+  const searchPage = vi
+    .fn()
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValue({ records, total: records.length });
+  const wrapper = mountPicker({
+    mode: 'dropdown',
+    provider: provider({ searchPage }),
+    dropdownSearchDelay: 200,
+  });
+  try {
+    const field = wrapper.getComponent({ name: 'UiSelect' });
+    expect(searchPage).toHaveBeenCalledTimes(1);
+    field.vm.$emit('search', 'A');
+    field.vm.$emit('search', 'A-01');
+    old.resolve({ records, total: 2 });
+    await flushPromises();
+    expect(field.props('options')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchPage).toHaveBeenCalledTimes(2);
+    expect(searchPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'A-01', pageNum: 1 }));
+    expect(field.props('options')).toHaveLength(2);
+    field.vm.$emit('search', 'previous tenant');
+    await wrapper.setProps({ reloadKey: 'next-tenant' });
+    await vi.advanceTimersByTimeAsync(210);
+    expect(searchPage).toHaveBeenCalledTimes(3);
+    expect(searchPage).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '', pageNum: 1 }));
+    field.vm.$emit('search', 'disabled');
+    await wrapper.setProps({ disabled: true });
+    await vi.advanceTimersByTimeAsync(210);
+    expect(searchPage).toHaveBeenCalledTimes(3);
+    expect(field.props('loading')).toBe(false);
+  } finally {
+    wrapper.unmount();
+    vi.useRealTimers();
+  }
 });

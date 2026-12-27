@@ -3,10 +3,6 @@ package net.ximatai.muyun.spring.iam.role;
 import net.ximatai.muyun.spring.iam.department.DepartmentService;
 import net.ximatai.muyun.spring.iam.employee.EmployeeService;
 import net.ximatai.muyun.spring.iam.organization.OrganizationService;
-import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
-import net.ximatai.muyun.spring.iam.role.GrantableAction;
-import net.ximatai.muyun.spring.iam.role.RoleService;
-import net.ximatai.muyun.spring.iam.role.TenantScopePolicy;
 import net.ximatai.muyun.spring.iam.user.UserAccountService;
 import org.springframework.stereotype.Service;
 
@@ -24,7 +20,7 @@ public class BuiltInRolePermissionTemplateService {
             UserAccountService.MODULE_ALIAS
     );
     private static final Set<String> ORGANIZATION_ADMIN_EXCLUDED_ACTIONS = Set.of(
-            actionKey(EmployeeService.MODULE_ALIAS, "employeeAccounts")
+            GrantableAction.permissionKey(EmployeeService.MODULE_ALIAS, "employeeAccounts")
     );
 
     private final RoleService roleService;
@@ -38,7 +34,7 @@ public class BuiltInRolePermissionTemplateService {
     }
 
     public int applyOrganizationAdminTemplate(String roleId) {
-        return applyTemplate(roleId, ORGANIZATION_ADMIN_MODULE_ALIASES, DataScopePolicy.NONE,
+        return applyTemplate(roleId, ORGANIZATION_ADMIN_MODULE_ALIASES, DataScopePolicy.ALL,
                 ORGANIZATION_ADMIN_EXCLUDED_ACTIONS);
     }
 
@@ -46,23 +42,12 @@ public class BuiltInRolePermissionTemplateService {
                               List<String> moduleAliases,
                               DataScopePolicy dataScopePolicy,
                               Set<String> excludedActions) {
-        int changed = 0;
-        for (GrantableAction action : grantableActionResolver.resolve(moduleAliases)) {
-            if (excludedActions.contains(actionKey(action.moduleAlias(), action.permissionActionCode()))) {
-                continue;
-            }
-            changed += roleService.grantAction(
-                    roleId,
-                    action.moduleAlias(),
-                    action.actionCode(),
-                    action.dataAuth() ? dataScopePolicy : DataScopePolicy.NONE,
-                    TenantScopePolicy.CURRENT_TENANT
-            );
-        }
-        return changed;
-    }
-
-    private static String actionKey(String moduleAlias, String actionCode) {
-        return moduleAlias + ":" + actionCode;
+        var commands = grantableActionResolver.resolve(moduleAliases).stream()
+                .filter(action -> !excludedActions.contains(action.permissionKey()))
+                .map(action -> new RoleService.ActionGrantCommand(action.moduleAlias(), action.actionCode(),
+                        action.dataAuth() ? dataScopePolicy : DataScopePolicy.NONE,
+                        TenantScopePolicy.CURRENT_TENANT, null, null, null))
+                .toList();
+        return roleService.grantActions(roleId, commands);
     }
 }

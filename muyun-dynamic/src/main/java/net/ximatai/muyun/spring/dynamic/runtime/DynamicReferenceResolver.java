@@ -336,10 +336,7 @@ final class DynamicReferenceResolver {
     }
 
     private String dynamicLabel(DynamicRecord record) {
-        if (plan.targetLabelField() == null) return dynamicTargetService.referenceTitle(record);
-        Object value = dynamicTargetService.maskProtectedValue(plan.targetLabelField(),
-                record.getValue(plan.targetLabelField()), net.ximatai.muyun.spring.common.security.FieldOutputContext.REFERENCE);
-        return value == null ? null : String.valueOf(value);
+        return dynamicTargetService.referenceLabel(record, plan.targetLabelField());
     }
 
     private DynamicReferenceResolveStatus resolveQueryStatus(long total) {

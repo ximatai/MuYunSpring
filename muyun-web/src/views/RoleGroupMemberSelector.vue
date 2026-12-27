@@ -27,26 +27,29 @@ const emit = defineEmits<{
 }>();
 
 const selectedRoleIds = computed(() => parseRoleIds(props.value));
-const selectedDataGrantRoleIds = computed(
-  () =>
-    new Set(
-      props.candidates
-        .filter((role) => role.roleKind === 'dataGrant' && role.id && selectedRoleIds.value.includes(role.id))
-        .map((role) => role.id!),
-    ),
-);
-const options = computed(() =>
-  props.candidates
-    .filter((role) => role.id && role.id !== props.currentRoleId)
+const options = computed(() => {
+  const active = props.candidates
+    .filter(
+      (role) =>
+        role.assignmentType === 'employment' &&
+        role.roleKind === 'standard' &&
+        role.id &&
+        role.id !== props.currentRoleId,
+    )
     .map((role) => ({
-      label: `${roleTitle(role)} / ${roleKindTitle(role.roleKind)}`,
+      label: roleTitle(role),
       value: role.id!,
-      disabled:
-        role.roleKind === 'dataGrant' &&
-        selectedDataGrantRoleIds.value.size > 0 &&
-        !selectedRoleIds.value.includes(role.id!),
-    })),
-);
+    }));
+  const available = new Set(active.map((item) => item.value));
+  // Preserve an existing inactive or out-of-scope association until the administrator explicitly removes it.
+  const inactive = selectedRoleIds.value
+    .filter((id) => !available.has(id))
+    .map((id) => ({
+      value: id,
+      label: language.t('platform.role.inactive-inclusion', '已停用或不可用的角色'),
+    }));
+  return [...active, ...inactive];
+});
 
 function updateValue(value: OptionValue | OptionValueList | null) {
   if (!Array.isArray(value)) {
@@ -77,13 +80,6 @@ function roleTitle(record: Partial<Role> | undefined) {
       language.t('platform.screen.RoleManagementView.role', '角色'),
   );
 }
-
-function roleKindTitle(value: Role['roleKind']) {
-  if (value === 'dataGrant') {
-    return language.t('platform.screen.RoleManagementView.data-authorization-role', '数据授权角色');
-  }
-  return language.t('platform.screen.RoleManagementView.standard-role', '标准角色');
-}
 </script>
 
 <template>
@@ -93,6 +89,7 @@ function roleKindTitle(value: Role['roleKind']) {
     }}</span>
     <UiSelect
       mode="multiple"
+      show-search
       :value="selectedRoleIds"
       :options="options"
       :placeholder="

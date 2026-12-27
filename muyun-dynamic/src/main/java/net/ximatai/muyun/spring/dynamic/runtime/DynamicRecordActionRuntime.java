@@ -91,7 +91,7 @@ final class DynamicRecordActionRuntime {
                 continue;
             }
             ActionExecutionPolicy policy = access.actionPolicy(action);
-            if (policy.requiresDataScope() && entity.capabilities().contains(EntityCapability.DATA_SCOPE.name())) {
+            if (access.requiresRecordScope(moduleAlias, policy) && entity.capabilities().contains(EntityCapability.DATA_SCOPE.name())) {
                 recordsByAction.put(action.code(), access.visibleActionRecords(moduleAlias, entityAlias, policy, ids));
             } else {
                 if (unscopedRecords == null) unscopedRecords = access.visibleActionRecords(moduleAlias, entityAlias, policy, ids);

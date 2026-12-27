@@ -47,6 +47,7 @@ public final class RecordExchangeReferenceSupport {
 
     public RecordExchangeAccess.Reference resolve(
             Source source, String input, String language, Map<String, Object> values) {
+        PlatformAbilityRuntime.referenceTargetResolver().requireCandidateAccess(source.plan().target());
         if (source.plan().cardinality() == ReferenceCardinality.MANY) {
             var tokens =
                     Arrays.stream(input.split(","))
@@ -152,6 +153,7 @@ public final class RecordExchangeReferenceSupport {
 
     public void require(Source source, Object ids, Map<String, Object> values) {
         if (ids == null) return;
+        PlatformAbilityRuntime.referenceTargetResolver().requireCandidateAccess(source.plan().target());
         var input = source.plan().normalizeValues(ids);
         var resolved =
                 byIds(source, input, values).stream()

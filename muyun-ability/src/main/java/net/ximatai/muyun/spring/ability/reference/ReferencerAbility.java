@@ -97,7 +97,8 @@ public interface ReferencerAbility<T extends EntityContract> extends CrudAbility
         if (plan.projections().isEmpty()) {
             return;
         }
-        Map<String, Map<String, Object>> loaded = referenceProjections(plan.target(), ids, projectionSourceFields(plan));
+        var loaded = requireReferenceAbility(plan.target(), "projection").declaredProjections(ids,
+                projectionSourceFields(plan), ReferenceProjectionScope.of(plan, entity));
         for (ReferenceProjection projection : plan.projections()) {
             StaticReferenceResolver.writeLoadedValue(entity, projection.outputField(),
                     referenceProjectionValue(ids, loaded, plan, projection.targetField()));

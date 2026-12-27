@@ -42,7 +42,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -60,7 +60,7 @@ import static org.assertj.core.api.Assertions.*;
         "muyun.database.repository-schema-mode=ENSURE", "muyun.runtime.mode=development"
 })
 class StandardMutationRepositoryIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @Autowired MutationContractDao dao;
     @Autowired TenantDao tenantDao;
     @Autowired ManagedFileAssetDao assetDao;

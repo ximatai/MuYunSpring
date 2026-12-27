@@ -83,7 +83,11 @@ public final class ReferenceSelectionProjectionReader {
         }
         ReferenceLoadPath path = path(sourceTarget, projection, resolver);
         return ReferenceLoadReader.readResolvedAll(path, sourceIds,
-                target -> require(resolver, target), PlatformAbilityRuntime.referenceReadObserver());
+                target -> {
+                    if (!sourceTarget.equals(target))
+                        PlatformAbilityRuntime.referenceTargetResolver().requireCandidateAccess(target);
+                    return require(resolver, target);
+                }, PlatformAbilityRuntime.referenceReadObserver());
     }
 
     private static ReferenceLoadPath path(ReferenceTarget sourceTarget,

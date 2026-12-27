@@ -254,16 +254,24 @@ it.each(['session replacement', 'host scope change'])(
     expect(workflow.loadCount.mock.calls[0]![0].signal.aborted).toBe(true);
     expect(workflow.loadItems.mock.calls[0]![0].signal.aborted).toBe(true);
 
-    oldCount.resolve(100);
-    oldContent.resolve([{ key: 'old', title: '上次会话的内容' }]);
-    handlers[0]!({ tenantId: 'tenant-a', sectionKey: 'workflow' });
-    await flushPromises();
-    const bell = wrapper.get('button[aria-label="消息通知，共 2 项"]');
-    expect(bell.attributes('aria-expanded')).toBe('false');
-    await bell.trigger('click');
+    // The stale push must not schedule a count. Reopening legitimately schedules its own calibration.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      oldCount.resolve(100);
+      oldContent.resolve([{ key: 'old', title: '上次会话的内容' }]);
+      handlers[0]!({ tenantId: 'tenant-a', sectionKey: 'workflow' });
+      await vi.advanceTimersByTimeAsync(100);
+      await flushPromises();
+      const bell = wrapper.get('button[aria-label="消息通知，共 2 项"]');
+      expect(bell.attributes('aria-expanded')).toBe('false');
+      expect(workflow.loadCount).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+    await wrapper.get('button[aria-label="消息通知，共 2 项"]').trigger('click');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('事项 流程待办'));
     expect(document.body.textContent).not.toContain('上次会话的内容');
-    expect(workflow.loadCount).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(workflow.loadCount).toHaveBeenCalledTimes(3));
   },
 );
 
@@ -336,44 +344,65 @@ it('isolates failed counts and content, retries, and hides a zero aggregate', as
   });
 });
 
-it('recreates a host panel after a component error and scopes its invalidation to its current identity', async () => {
-  let failed = true;
-  let invalidate: NotificationSectionPanelProps['invalidate'] | undefined;
-  const hostPanel: FunctionalComponent<NotificationSectionPanelProps> = (props) => {
-    if (failed) throw new Error('host component fault');
-    invalidate = props.invalidate;
-    return h('p', `宿主版本 ${props.refreshRevision}`);
-  };
-  hostPanel.props = ['context', 'refreshRevision', 'invalidate'];
-  const host = {
-    ...listSection('host', '自定义板块', 1),
-    loadItems: undefined,
-    component: hostPanel,
-  } satisfies NotificationSection;
-  const wrapper = mount(WorkbenchNotifications, {
-    attachTo: attached(),
-    props: { session: { currentUser: user }, menus: [], sections: [host], connected: false },
-  });
-  await flushPromises();
-  await wrapper.get('button[aria-label="消息通知，共 1 项"]').trigger('click');
-  await vi.waitFor(() => expect(dialog()?.textContent).toContain('暂时无法加载板块内容'));
+it.each([
+  { entry: 'pending', onOpen: 1 },
+  { entry: 'completed', onOpen: 2 },
+])(
+  'recreates a host panel after a component error and scopes its invalidation to its current identity ($entry entry refresh)',
+  async ({ entry, onOpen }) => {
+    let failed = true;
+    let invalidate: NotificationSectionPanelProps['invalidate'] | undefined;
+    const hostPanel: FunctionalComponent<NotificationSectionPanelProps> = (props) => {
+      if (failed) throw new Error('host component fault');
+      invalidate = props.invalidate;
+      return h('p', `宿主版本 ${props.refreshRevision}`);
+    };
+    hostPanel.props = ['context', 'refreshRevision', 'invalidate'];
+    const host = {
+      ...listSection('host', '自定义板块', 1),
+      loadItems: undefined,
+      component: hostPanel,
+    } satisfies NotificationSection;
+    const wrapper = mount(WorkbenchNotifications, {
+      attachTo: attached(),
+      props: { session: { currentUser: user }, menus: [], sections: [host], connected: false },
+    });
+    await flushPromises();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await wrapper.get('button[aria-label="消息通知，共 1 项"]').trigger('click');
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain('暂时无法加载板块内容'), {
+        interval: 5,
+      });
+      // Opening a section queues a count refresh. It can coalesce with the panel's invalidation.
+      if (entry === 'completed') await vi.advanceTimersByTimeAsync(100);
+      expect(host.loadCount).toHaveBeenCalledTimes(onOpen);
 
-  failed = false;
-  const retry = [...dialog()!.querySelectorAll('button')].find(
-    (element) => element.textContent?.replace(/\s/g, '') === '重试',
-  )!;
-  retry.click();
-  await flushPromises();
-  expect(dialog()?.textContent).toContain('宿主版本 0');
-  invalidate!();
-  await vi.waitFor(() => expect(dialog()?.textContent).toContain('宿主版本 1'));
+      failed = false;
+      const retry = [...dialog()!.querySelectorAll('button')].find(
+        (element) => element.textContent?.replace(/\s/g, '') === '重试',
+      )!;
+      retry.click();
+      await flushPromises();
+      expect(dialog()?.textContent).toContain('宿主版本 0');
+      invalidate!();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(dialog()?.textContent).toContain('宿主版本 1');
+      expect(host.loadCount).toHaveBeenCalledTimes(onOpen + 1);
 
-  const staleInvalidate = invalidate!;
-  await wrapper.setProps({ session: { currentUser: { ...user, tenantId: 'tenant-b' } } });
-  staleInvalidate();
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(host.loadCount).toHaveBeenCalledTimes(3);
-});
+      const staleInvalidate = invalidate!;
+      await wrapper.setProps({ session: { currentUser: { ...user, tenantId: 'tenant-b' } } });
+      expect(host.loadCount).toHaveBeenCalledTimes(onOpen + 2);
+      expect(host.loadCount.mock.lastCall?.[0].currentUser.tenantId).toBe('tenant-b');
+      staleInvalidate();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(host.loadCount).toHaveBeenCalledTimes(onOpen + 2);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it('re-queries the selected list and updates the visible badge when its count deadline passes', async () => {
   const initial = deferred<NotificationSectionCount>();

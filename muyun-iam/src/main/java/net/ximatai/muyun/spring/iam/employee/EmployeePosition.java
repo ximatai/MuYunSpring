@@ -108,4 +108,9 @@ public class EmployeePosition extends StandardEntity implements EnabledCapable, 
     private String primaryDepartmentSource;
     @Column(name = "last_sync_run_id", type = ColumnType.VARCHAR, length = 32, comment = "Last observed run")
     private String lastSyncRunId;
+
+    public static boolean activeForAuthorization(EmployeePosition position) {
+        return position != null && Boolean.TRUE.equals(position.getEnabled())
+                && (!"directory".equals(position.getSource()) || "active".equals(position.getSourceStatus()));
+    }
 }

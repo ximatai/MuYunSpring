@@ -12,7 +12,7 @@ import net.ximatai.muyun.spring.platform.module.PlatformStaticModule;
 import net.ximatai.muyun.spring.platform.support.TestMemoryDao;
 
 import net.ximatai.muyun.spring.ability.initialdata.InitialDataAbility;
-import net.ximatai.muyun.spring.iam.role.PlatformRoleActionGrantVerifier;
+import net.ximatai.muyun.spring.iam.role.RoleGrantableActionResolver;
 import net.ximatai.muyun.spring.platform.web.workflow.WorkflowRuntimeAdminWebController;
 import net.ximatai.muyun.spring.common.identity.CurrentUser;
 import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
@@ -58,7 +58,6 @@ import net.ximatai.muyun.spring.iam.employee.EmployeeAccountService;
 import net.ximatai.muyun.spring.iam.employee.EmployeePositionService;
 import net.ximatai.muyun.spring.iam.employee.EmployeeService;
 import net.ximatai.muyun.spring.iam.organization.OrganizationService;
-import net.ximatai.muyun.spring.iam.role.RoleDataGrantActionDao;
 import net.ximatai.muyun.spring.iam.support.TenantServiceTestFactory;
 import net.ximatai.muyun.spring.iam.support.UserAccountServiceTestFactory;
 import org.junit.jupiter.api.AfterEach;
@@ -104,13 +103,12 @@ class PlatformAdminMenuVisibilityContractTest {
             employmentRoleGrantDao,
             roleActionDao,
             tenantService,
-            new PlatformRoleActionGrantVerifier(moduleService, moduleActionService),
+            new RoleGrantableActionResolver(moduleService, moduleActionService),
             userAccountService,
             mock(EmployeeService.class),
             mock(EmployeePositionService.class),
             mock(EmployeeAccountService.class),
             mock(OrganizationService.class),
-            mock(RoleDataGrantActionDao.class),
             TenantServiceTestFactory.applicationService(),
             new StaticListableBeanFactory().getBeanProvider(ReferenceDependencyScopeCatalogResolver.class));
     private final MenuSchemeService schemeService = new MenuSchemeService(

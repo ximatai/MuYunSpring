@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.query;
 
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import lombok.Getter;
 import lombok.Setter;
 import net.ximatai.muyun.database.core.IDatabaseOperations;
@@ -196,7 +198,8 @@ class AuthorizedAssociationQueryIT extends PlatformPostgresIntegrationTest {
                                 FieldSignatureMode.NONE, FieldMaskingPolicy.NONE))))
                 .withCapabilities(EntityCapability.DATA_SCOPE);
         runtime.refresh(new ModuleDefinition("sample.dynamic", "Rows", List.of(entity)));
-        scopes = new RoleDataScopeCriteriaService(mock(RoleService.class), mock(TenantAdminImplicitGrantPolicy.class),
+        scopes = new RoleDataScopeCriteriaService(mock(RoleService.class), mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(), Optional.empty(), Optional.empty());
         queries = new AuthorizedAssociationQuery(db, PlatformEntityManagers.entityMetaResolver(),
                 new PlatformDatabaseValueConverter(), actions, scopes);
@@ -212,8 +215,10 @@ class AuthorizedAssociationQueryIT extends PlatformPostgresIntegrationTest {
         seed(false, true);
         db.execute("update association_static set owner_key='reader'");
         var roles = mock(RoleService.class);
-        actions = new RoleActionExecutionPolicyService(roles);
-        scopes = new RoleDataScopeCriteriaService(roles, mock(TenantAdminImplicitGrantPolicy.class),
+        actions = new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class));
+        scopes = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class),
                 Optional.empty(), Optional.empty(), Optional.empty());
         records = new DynamicRecordService(runtime, actions, scopes);
         queries = new AuthorizedAssociationQuery(db, PlatformEntityManagers.entityMetaResolver(),

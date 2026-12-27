@@ -18,10 +18,26 @@ class MetadataCapabilityCatalogTest {
                 net.ximatai.muyun.spring.common.schema.StandardEntitySchema.fieldNames());
         assertThat(contract.declarableCapabilities()).isEqualTo(MetadataCapabilityCatalog.plan(
                 Set.of(EntityCapability.TREE, EntityCapability.SORT, EntityCapability.ENABLE, EntityCapability.RECYCLE_BIN,
-                        EntityCapability.APPROVAL, EntityCapability.EXCHANGE)));
+                        EntityCapability.APPROVAL, EntityCapability.EXCHANGE, EntityCapability.ORGANIZATION_BOUND)));
         assertThat(contract.recordName().accepts("title", "title", "STRING")).isTrue();
         assertThat(contract.recordName().accepts("customerName", "customer_name", "STRING")).isFalse();
         assertThat(contract.recordName().accepts("title", "title", "TEXT")).isFalse();
+    }
+
+    @Test
+    void organizationOwnershipIsExplicitAndRequiresScopeFieldsOnAMainModel() {
+        Metadata model = metadata();
+        model.setDataScopeEnabled(true);
+        assertThat(MetadataCapabilityCatalog.resolve(model, RelationRole.MAIN, List.of()).capabilities())
+                .doesNotContain(EntityCapability.ORGANIZATION_BOUND);
+        model.setCapabilityDeclarations(Set.of("ORGANIZATION_BOUND"));
+        assertThat(MetadataCapabilityCatalog.resolve(model, RelationRole.MAIN, List.of()).capabilities())
+                .contains(EntityCapability.ORGANIZATION_BOUND);
+        assertThatThrownBy(() -> MetadataCapabilityCatalog.resolve(model, RelationRole.CHILD, List.of()))
+                .isInstanceOf(PlatformException.class);
+        model.setDataScopeEnabled(false);
+        assertThatThrownBy(() -> MetadataCapabilityCatalog.resolve(model, RelationRole.MAIN, List.of()))
+                .isInstanceOf(PlatformException.class);
     }
 
     @Test

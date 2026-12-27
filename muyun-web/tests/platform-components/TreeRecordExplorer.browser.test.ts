@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { expect, it } from 'vitest';
 import { commands } from 'vitest/browser';
-import { createHttpClient, createModuleContext } from '@/web-core/index.ts';
+import { createHttpClient, createModuleContext, withHttpHeaders } from '@/web-core/index.ts';
 import type { TreeRecordBase } from '@/platform-components/index.ts';
 import TreeRecordExplorer from '@/platform-components/TreeRecordExplorer.vue';
 import UiTree from '@/vue-ui-antdv/components/UiTree.vue';
@@ -22,7 +22,10 @@ it.skipIf(!__TREE_SERVICE_ENABLED__)(
     });
     const context = createModuleContext<
       TreeRecordBase & { code?: string; tenantId?: string; parentId?: string; enabled?: boolean }
-    >({ http, moduleAlias: 'iam.position_category' });
+    >({
+      http: withHttpHeaders(http, { 'X-MuYun-Tenant-Id': tenantId }),
+      moduleAlias: 'iam.position_category',
+    });
     await context.runtime.ready;
     const create = async (code: string, parentId = 'root') => {
       const result = await context.crud.insert({ title: code, code, parentId, tenantId, enabled: true });
@@ -36,7 +39,13 @@ it.skipIf(!__TREE_SERVICE_ENABLED__)(
     const destination = await create('destination', deep);
     const wrapper = mount(TreeRecordExplorer, {
       attachTo: document.body,
-      props: { context, sorting: true, searchMode: 'none', externalQueryValues: { tenantId } },
+      props: {
+        context,
+        sorting: true,
+        sortPartitionFields: context.runtime.snapshot()?.sortPartitionFields,
+        searchMode: 'none',
+        externalQueryValues: { tenantId },
+      },
     });
     (wrapper.element as HTMLElement).style.width = '360px';
     await expect.poll(() => wrapper.findComponent(UiTree).exists()).toBe(true);
@@ -44,6 +53,7 @@ it.skipIf(!__TREE_SERVICE_ENABLED__)(
     const renderer = tree.element;
     tree.vm.$emit('update:expandedKeys', [left, right, deep]);
     await expect.poll(() => wrapper.find(`[data-ui-tree-key="${destination}"]`).exists()).toBe(true);
+    await expect.poll(() => tree.props('draggable')).toBe(true);
     await commands.treeGesture(`[data-ui-tree-key="${child}"]`, `[data-ui-tree-key="${destination}"]`);
     await expect.poll(() => wrapper.emitted('sorted')?.length).toBe(1);
     expect(wrapper.findComponent(UiTree).element).toBe(renderer);

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DynamicModuleStandardActionRegistrarTest {
     @Test
@@ -97,11 +98,15 @@ class DynamicModuleStandardActionRegistrarTest {
         var query = actionService.requireExecutionPolicy("education.project", "recycleBinQuery");
         var restore = actionService.requireExecutionPolicy("education.project", "recycleBinRestore");
         var purge = actionService.requireExecutionPolicy("education.project", "recycleBinPurge");
-        assertThat(query.requiresDataScope()).isTrue();
+        assertThat(query.actionAuth()).isTrue();
+        assertThat(query.requiresDataScope()).isFalse();
         assertThat(restore.permissionActionCode()).isEqualTo("recycleBinRestore");
         assertThat(purge.permissionActionCode()).isEqualTo("recycleBinPurge");
         assertThat(restore.requiresDataScope()).isFalse();
         assertThat(purge.requiresDataScope()).isFalse();
+        var unscoped = actionService.findByModuleAliasAndActionCode("education.project", "recycleBinQuery");
+        unscoped.setDataAuthOverride(true);
+        assertThatThrownBy(() -> actionService.beforeUpdate(unscoped)).hasMessageContaining("education.project");
     }
 
     @Test
@@ -115,7 +120,7 @@ class DynamicModuleStandardActionRegistrarTest {
         module.setApplicationAlias("education");
         module.setTitle("范围项目");
         module.setModuleKind(ModuleKind.DYNAMIC);
-        module.setMainCapabilityDeclarations(Set.of(EntityCapability.DATA_SCOPE.name()));
+        module.setMainCapabilityDeclarations(Set.of(EntityCapability.DATA_SCOPE.name(), EntityCapability.RECYCLE_BIN.name()));
         moduleService.insert(module);
 
         registrar.register(module);
@@ -124,7 +129,9 @@ class DynamicModuleStandardActionRegistrarTest {
         assertThat(manage).isNotNull();
         assertThat(manage.getDataAuth()).isTrue();
         assertThat(manage.getPermissionActionCode()).isEqualTo("managePermissions");
-        assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "view").getDataAuth()).isFalse();
+        assertThat(actionService.requireExecutionPolicy("education.scoped_project", "recycleBinQuery")
+                .requiresDataScope()).isTrue();
+        assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "view").getDataAuth()).isTrue();
         assertThat(actionService.findByModuleAliasAndActionCode("education.scoped_project", "create").getDataAuth()).isFalse();
     }
 

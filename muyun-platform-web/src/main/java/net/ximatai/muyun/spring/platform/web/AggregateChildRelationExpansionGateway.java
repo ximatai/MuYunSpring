@@ -40,8 +40,8 @@ public class AggregateChildRelationExpansionGateway {
                                                               String parentId, String relationCode,
                                                               RecordReadVisibility visibility) {
         if (parentService instanceof DataScopeAbility<?> scoped) {
-            var policy = (visibility == RecordReadVisibility.RETAINED ? PlatformAction.RECYCLE_BIN_QUERY : PlatformAction.VIEW).executionPolicy();
-            var scope = scoped.readScopeByPolicy(policy, net.ximatai.muyun.database.core.orm.Criteria.of().eq("id", parentId));
+            var action = visibility == RecordReadVisibility.RETAINED ? PlatformAction.RECYCLE_BIN_QUERY : PlatformAction.VIEW;
+            var scope = scoped.readScope(action, net.ximatai.muyun.database.core.orm.Criteria.of().eq("id", parentId));
             return scoped.withDataScopeTenant(scope, () -> readScoped(moduleAlias, parentService, parentId, relationCode, visibility));
         }
         return readScoped(moduleAlias, parentService, parentId, relationCode, visibility);

@@ -34,7 +34,8 @@ export interface RecordQueryRequestOptions {
 }
 
 export interface RecordSaveRequestOptions {
-  requestId: string;
+  requestId?: string;
+  createOrganizationId?: string;
 }
 export interface RecordSaveReceipt {
   committed: boolean;
@@ -220,7 +221,16 @@ export function createStaticResourceCrudClient<TRecord>(
           method: 'POST',
           path: `${modulePath}/insert`,
           body: withoutRecordPresentation(record),
-          ...(options ? { headers: { 'X-Muyun-Save-Request': options.requestId } } : {}),
+          ...(options?.requestId || options?.createOrganizationId
+            ? {
+                headers: {
+                  ...(options.requestId ? { 'X-Muyun-Save-Request': options.requestId } : {}),
+                  ...(options.createOrganizationId
+                    ? { 'X-MuYun-Create-Organization': options.createOrganizationId }
+                    : {}),
+                },
+              }
+            : {}),
         }),
       ),
     update: async (id, record, options) =>
@@ -229,7 +239,7 @@ export function createStaticResourceCrudClient<TRecord>(
           method: 'POST',
           path: `${modulePath}/update/${encodeURIComponent(id)}`,
           body: withoutRecordPresentation(record),
-          ...(options ? { headers: { 'X-Muyun-Save-Request': options.requestId } } : {}),
+          ...(options?.requestId ? { headers: { 'X-Muyun-Save-Request': options.requestId } } : {}),
         }),
       ),
     delete: async (id, request) =>

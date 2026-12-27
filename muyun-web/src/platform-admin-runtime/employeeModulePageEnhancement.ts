@@ -1,12 +1,14 @@
+import { personRoleActions } from './role/personRoleActions';
 import type { ModulePageEnhancement } from '@muyun/dynamic-page-runtime';
 import EmployeeAccountDrawer from './employee/EmployeeAccountDrawer.vue';
 
-/** The employee page remains platform-owned; only account provisioning needs a domain drawer. */
+/** The standard employee detail delegates account provisioning and role assignments to IAM actions. */
 export const employeeModulePageEnhancement: ModulePageEnhancement = {
   id: 'iam-employee-account-drawer',
   target: { moduleAlias: 'iam.employee' },
   detail: {
     actions: [
+      ...personRoleActions('employment'),
       {
         key: 'employee-account',
         title: '设置账号',

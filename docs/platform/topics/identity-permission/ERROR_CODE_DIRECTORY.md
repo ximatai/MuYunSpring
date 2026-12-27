@@ -49,9 +49,9 @@ IAM 业务失败统一通过 `BusinessExceptions.warning(...)` 返回：
 | 可绑定性     | `iam.role.inactive`、`platform-private-not-bindable`、`not-account-role`、`not-employment-role`、`account-grant-kind-denied`、`employment-grant-role-mismatch`、`account-grant-role-mismatch`                                                                           |
 | 角色维护     | `iam.role.system-managed-mutation-denied`、`assignment-type-immutable`、`kind-immutable`、`owner-scope-type-immutable`、`owner-scope-id-immutable`                                                                                                                      |
 | 归属与共享   | `iam.role.platform-management-system-context-required`、`tenant-context-required`、`owner-tenant-mismatch`、`owner-organization-tenant-mismatch`、`platform-share-policy-invalid`、`tenant-share-policy-invalid`、`organization-share-policy-invalid`                   |
-| 角色组       | `iam.role.group-action-grant-denied`、`group-member-not-found`、`group-member-assignment-type-invalid`、`group-member-kind-invalid`、`group-member-inactive`、`group-data-grant-member-duplicate`                                                                       |
-| 模块动作授权 | `iam.role.data-grant-duplicate`、`data-grant-required`、`employment-data-scope-required`、`account-role-data-scope-denied`、`data-grant-scope-required`、`custom-data-scope-unsupported`、`reference-dependency-unavailable`、`reference-dependency-action-unsupported` |
-| 数据授权角色 | `iam.role.not-data-grant-role`、`data-grant-action-unsupported`、`data-grant-scope-required`                                                                                                                                                                            |
+| 角色组 | `iam.role.group-action-grant-denied`、`group-member-not-found`、`group-member-assignment-type-invalid`、`group-member-kind-invalid`、`group-member-inactive` |
+| 模块动作授权 | `iam.role.scope-disabled`、`defaults-required`、`duplicate-permission-action`、`action-scope-required`、`account-role-data-scope-denied`、`custom-data-scope-unsupported`、`reference-dependency-unavailable`、`reference-dependency-action-unsupported` |
+| 任职选择 | `iam.role.employment-selection-required` |
 
 表格中省略 `iam.role.` 前缀的条目均以上述前缀组合为完整错误码。
 

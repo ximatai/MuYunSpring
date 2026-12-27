@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.iam.role.TenantAdminImplicitGrantPolicy;
 import net.ximatai.muyun.spring.web.*;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -279,7 +280,8 @@ class ActionEndpointInterceptorTest {
         org.mockito.Mockito.doThrow(new ApplicationNotOpenedException("tenant_a", "iam"))
                 .when(tenantApplicationService).requireModuleAvailable("tenant_a", "iam.organization");
         ActionEndpointInterceptor interceptor = new ActionEndpointInterceptor(
-                new RoleActionExecutionPolicyService(roleService, tenantApplicationService),
+                new RoleActionExecutionPolicyService(roleService, tenantApplicationService,
+                        mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class)),
                 new ActionEndpointContextResolver());
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/iam.organization/query");
 
@@ -563,7 +565,10 @@ class ActionEndpointInterceptorTest {
     void shouldResolveRoleCustomEndpointActionContext() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/iam.role/grant/role-1");
         request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("roleId", "role-1"));
+        RoleService roles = mock(RoleService.class);
+        when(roles.getModuleAlias()).thenReturn(RoleService.MODULE_ALIAS);
         RoleWebController controller = new RoleWebController(null);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "service", roles);
 
         interceptor.preHandle(request, new MockHttpServletResponse(),
                 handler(controller, RoleWebController.class.getMethod(
@@ -574,6 +579,7 @@ class ActionEndpointInterceptorTest {
             assertThat(context.platformAction()).isNull();
             assertThat(context.actionCode()).isEqualTo("rolePermissions");
             assertThat(context.permissionCode()).isEqualTo("iam.role:rolePermissions");
+            verify(roles).requireRecordScope(context.actionPolicy(), java.util.Set.of("role-1"));
             assertThat(context.actionPolicy().requiresDataScope()).isTrue();
             assertThat(context.recordIds()).containsExactly("role-1");
         });

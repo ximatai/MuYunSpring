@@ -17,7 +17,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.context.WebApplicationContext;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -31,7 +31,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @SpringBootTest(classes = MuYunSpringApplication.class, properties = "muyun.runtime.mode=development")
 class IdentityDeliveryIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @DynamicPropertySource static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
@@ -103,8 +103,10 @@ class IdentityDeliveryIT {
                 accounts.bindAccount(employee.getId(), binding);
                 target = role(tenant, "绑定目标");
                 Role grant = role(tenant, "绑定经办员");
-                roles.grantAction(grant.getId(), "iam.role", "accountRoleGrants");
-                roles.grantAction(grant.getId(), "iam.employee", "employeeAccounts");
+                roles.grantAction(grant.getId(), "iam.role", "accountRoleGrants",
+                        DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
+                roles.grantAction(grant.getId(), "iam.employee", "employeeAccounts",
+                        DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT);
                 roles.grantAccountRoleResult(grant.getId(), operator.getId(), tenant);
             }
             try (var scope = TenantContext.use(tenant + "_other")) { user("pick_50%_exact", true); }

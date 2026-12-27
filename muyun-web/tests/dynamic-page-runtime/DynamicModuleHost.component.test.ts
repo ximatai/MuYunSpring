@@ -133,6 +133,75 @@ describe('ModulePageHost', () => {
     }
   });
 
+  it('requires an authorized organization on create and sends it outside the record', async () => {
+    const writes: Request[] = [];
+    const feedback = vi.spyOn(errorFeedback, 'presentPlatformError').mockImplementation(normalizeError);
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url.endsWith('/context'))
+        return Response.json({
+          moduleAlias: 'demo.contract',
+          capabilities: ['DATA_SCOPE', 'ORGANIZATION_BOUND'],
+          actions: [{ actionCode: 'create', authorized: true }],
+          uiDescriptor: {
+            moduleAlias: 'demo.contract',
+            page: page({
+              detail: {
+                emptyDescription: '请选择记录',
+                createTitle: '新建记录',
+                editor: { viewCode: 'default_form', viewKind: 'FORM', fields: [] },
+              },
+            }),
+          },
+        });
+      if (request.url.endsWith('/context/create-organizations'))
+        return Response.json([
+          { id: 'east', title: '东区', code: 'E' },
+          { id: 'west', title: '西区', code: 'W' },
+        ]);
+      if (request.url.endsWith('/insert')) {
+        writes.push(request);
+        return Response.json({ code: 'VALIDATION_FAILED', message: '请核对' }, { status: 422 });
+      }
+      throw new Error(request.url);
+    };
+    configureModuleContext({ httpFactory: () => createHttpClient({ baseUrl: 'http://api.local' }) });
+    const wrapper = shallowMount(ModulePageHost, {
+      props: {
+        descriptor: {
+          pageType: 'dynamic-module',
+          openMode: 'dynamic-runner',
+          hostType: 'module-page-host',
+          tabPolicy: { identity: 'by-menu' },
+          target: { moduleAlias: 'demo.contract', pageMode: 'LIST' },
+        },
+      },
+      global: {
+        stubs: { ManagementWorkspace: { template: '<section><slot /><slot name="detail" /></section>' } },
+      },
+    });
+    try {
+      await flushPromises();
+      wrapper.findComponent({ name: 'RecordQueryListPanel' }).vm.$emit('action', { key: 'create' });
+      await flushPromises();
+      const session = wrapper
+        .findComponent({ name: 'ModulePageHostRuntime' })
+        .props('session') as ModulePageSessionView;
+      expect(session.createOrganization?.options.map((item) => item.value)).toEqual(['east', 'west']);
+      await session.saveRecord();
+      expect(writes).toHaveLength(0);
+      session.selectOrganization('west');
+      await session.saveRecord();
+      expect(writes).toHaveLength(1);
+      expect(writes[0].headers.get('X-MuYun-Create-Organization')).toBe('west');
+      expect(writes[0].headers.get('X-Muyun-Save-Request')).toBeTruthy();
+      expect(await writes[0].json()).not.toHaveProperty('authOrganizationId');
+    } finally {
+      wrapper.unmount();
+      feedback.mockRestore();
+    }
+  });
+
   it('retains a rejected draft and displays server feedback locally until the draft changes', async () => {
     const requests: string[] = [];
     const globalFeedback = vi.spyOn(errorFeedback, 'presentPlatformError').mockImplementation(normalizeError);
@@ -1580,6 +1649,8 @@ describe('ModulePageHost', () => {
         },
       },
     ]);
+    let finishFirstView!: (response: Response) => void;
+    let firstView = true;
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       if (request.url.endsWith('/platform.module/crm.customer/context')) {
@@ -1617,6 +1688,10 @@ describe('ModulePageHost', () => {
         });
       }
       if (request.url.endsWith('/crm.customer/view/customer-1')) {
+        if (firstView) {
+          firstView = false;
+          return new Promise<Response>((resolve) => (finishFirstView = resolve));
+        }
         return Response.json({ id: 'customer-1', title: '客户一', version: 1 });
       }
       if (request.url.includes('/crm.customer/recycle-bin/query'))
@@ -1651,6 +1726,24 @@ describe('ModulePageHost', () => {
     const explorer = wrapper.findComponent({ name: 'CrudRecordListExplorer' });
     explorer.vm.$emit('select', { id: 'customer-1' });
     await flushPromises();
+    const session = wrapper
+      .findComponent({ name: 'ModulePageHostRuntime' })
+      .props('session') as ModulePageSessionView;
+    // The route can supply an ID before the server confirms access to the detail.
+    expect(session.detailLoading).toBe(true);
+    expect(session.enhancementDetailActions).toEqual([]);
+    expect(session.flatManagementDetailActions).toEqual([]);
+    finishFirstView(Response.json({}, { status: 403 }));
+    await flushPromises();
+    expect(session.detailLoadFailed).toBe(true);
+    expect(session.enhancementDetailActions).toEqual([]);
+    expect(session.flatManagementDetailActions).toEqual([]);
+    session.handleDetailAction({ key: 'configure-extension' });
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'RecordDetailDrawer' }).exists()).toBe(false);
+    session.retryLoadDetail();
+    await flushPromises();
+    expect(session.detailLoadFailed).toBe(false);
     const actionBar = () => wrapper.findComponent({ name: 'RecordActionBar' });
     expect(actionBar().props('actions')).toEqual(
       expect.arrayContaining([expect.objectContaining({ key: 'configure-extension' })]),

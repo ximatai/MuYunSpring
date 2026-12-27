@@ -6,14 +6,18 @@ import java.util.List;
 public record RoleDataScopePolicyCatalog(
         String roleId,
         List<Option> options,
-        List<ReferenceDependency> referenceDependencies
+        List<ReferenceDependency> referenceDependencies,
+        boolean crossTenantAllowed
 ) {
     public RoleDataScopePolicyCatalog {
         options = options == null ? List.of() : List.copyOf(options);
         referenceDependencies = referenceDependencies == null ? List.of() : List.copyOf(referenceDependencies);
     }
 
-    public record Option(DataScopePolicy code, String title) {
+    public record Option(DataScopePolicy code, String title, boolean allowedAsDefault) {
+        public Option(DataScopePolicy code, String title) {
+            this(code, title, RoleDefaultScope.accepts(code));
+        }
     }
 
     public record ReferenceDependency(

@@ -38,6 +38,7 @@ import { RecordDataExchangeSurface as ModuleDataExchangeSurface } from '@muyun/p
 import ModuleRecordDetailActions from './ModuleRecordDetailActions.vue';
 import ModulePageDetailRelations from './ModulePageDetailRelations.vue';
 import ModulePageListExpansionSurface from './ModulePageListExpansionSurface.vue';
+import { CreateOrganizationField } from '@muyun/platform-components';
 import ModulePageRecordContent from './ModulePageRecordContent.vue';
 import ModuleReferenceRecordDetailBrowser from './ModuleReferenceRecordDetailBrowser.vue';
 import NavigatorManagementEditor from './NavigatorManagementEditor.vue';
@@ -82,6 +83,7 @@ export default defineComponent({
     ModulePageDetailRelations,
     ModulePageListExpansionSurface,
     ModulePageRecordContent,
+    CreateOrganizationField,
     // Resolve lazily: the reference browser composes another public Host.
     get ModuleReferenceRecordDetailBrowser() {
       return ModuleReferenceRecordDetailBrowser;
@@ -556,6 +558,9 @@ export default defineComponent({
             editorMode === 'create' || selectedRecord?.id == null ? undefined : String(selectedRecord.id)
           "
           :actions="flatManagementDetailActions"
+          :record-link="
+            flatManagementRecycleBin.active.value || listMode === 'recycleBin' ? undefined : recordLink
+          "
           @action="handleFlatManagementAction"
         />
       </template>
@@ -611,6 +616,9 @@ export default defineComponent({
           "
         />
         <ModulePageRecordContent
+          :create-organization="createOrganization"
+          @select-organization="selectOrganization"
+          @reload-organizations="reloadOrganizations"
           :save-error="recordSaveError"
           :ref="bindWorkflowPanel"
           @workflow-interaction-change="updateWorkflowInteraction"
@@ -854,6 +862,7 @@ export default defineComponent({
         </template>
         <template v-if="businessVisible" #actions>
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"
@@ -917,6 +926,9 @@ export default defineComponent({
             "
           />
           <ModulePageRecordContent
+            :create-organization="createOrganization"
+            @select-organization="selectOrganization"
+            @reload-organizations="reloadOrganizations"
             :save-error="recordSaveError"
             :ref="bindWorkflowPanel"
             @workflow-interaction-change="updateWorkflowInteraction"
@@ -1209,6 +1221,7 @@ export default defineComponent({
             @changed="refreshList"
           />
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"
@@ -1307,6 +1320,13 @@ export default defineComponent({
               </RecordDetailExtensionSection>
             </template>
             <div v-else class="module-form">
+              <CreateOrganizationField
+                v-if="createOrganization"
+                :state="createOrganization"
+                :disabled="saving"
+                @select="selectOrganization"
+                @retry="reloadOrganizations"
+              />
               <RecordFormFields
                 :record="editingRecord"
                 :mode="editorMode"
@@ -1519,6 +1539,7 @@ export default defineComponent({
           #operation
         >
           <ModuleRecordDetailActions
+            :record-link="recordLink"
             :form-pending="mainFormPending"
             :save-needs-check="recordSaveNeedsCheck"
             :checking-save="saving"
@@ -1554,6 +1575,9 @@ export default defineComponent({
               :context="recordViewContext(editingRecord)"
             />
             <ModulePageRecordContent
+              :create-organization="createOrganization"
+              @select-organization="selectOrganization"
+              @reload-organizations="reloadOrganizations"
               :save-error="recordSaveError"
               :ref="bindWorkflowPanel"
               @workflow-interaction-change="updateWorkflowInteraction"
@@ -1589,6 +1613,9 @@ export default defineComponent({
         </template>
         <template #form>
           <ModulePageRecordContent
+            :create-organization="createOrganization"
+            @select-organization="selectOrganization"
+            @reload-organizations="reloadOrganizations"
             :save-error="recordSaveError"
             :ref="bindWorkflowPanel"
             @workflow-interaction-change="updateWorkflowInteraction"

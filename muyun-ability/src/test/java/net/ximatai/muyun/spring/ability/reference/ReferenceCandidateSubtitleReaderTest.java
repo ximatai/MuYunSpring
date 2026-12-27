@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.ability.reference;
 
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
+import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
 import org.junit.jupiter.api.Test;
 import java.util.List;
@@ -47,7 +49,7 @@ class ReferenceCandidateSubtitleReaderTest {
         customers.values = Map.of("one", Map.of("organizationId", "org1"));
         organizations.values = Map.of("org1", Map.of("title", " 同名 "));
         var events = new java.util.ArrayList<ReferenceTextReadListener.CandidateSubtitles>();
-        net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.configureReferenceTextReadListener(new ReferenceTextReadListener() {
+        PlatformAbilityRuntime.configureReferenceTextReadListener(new ReferenceTextReadListener() {
             public void onProjection(Projection projection) { }
             public void onCandidateSubtitles(CandidateSubtitles subtitles) { events.add(subtitles); }
         });
@@ -67,7 +69,7 @@ class ReferenceCandidateSubtitleReaderTest {
             assertThat(events.getLast().sources()).isEmpty();
             assertThat(customers.reads).isEqualTo(1);
         } finally {
-            net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.resetReferenceTextReadListener();
+            PlatformAbilityRuntime.resetReferenceTextReadListener();
         }
     }
 
@@ -120,6 +122,27 @@ class ReferenceCandidateSubtitleReaderTest {
         customers.failure = new net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException("denied");
         assertThat(ReferenceCandidateSubtitleReader.read(customer, List.of("one"),
                 new ReferenceSelectionProjection("title"), resolver)).isEmpty();
+    }
+
+    @Test
+    void optionalCaptionOmitsAnUnopenedApplicationButSelectionStillRequiresItsGrant() {
+        customers.values = Map.of("one", Map.of("organizationId", "org1"));
+        var previous = PlatformAbilityRuntime.referenceTargetResolver();
+        PlatformAbilityRuntime.configureReferenceTargetResolver(new ReferenceTargetResolver() {
+            public Optional<ReferenceAbility<?>> resolve(ReferenceTarget target) { return resolver.resolve(target); }
+            public void requireCandidateAccess(ReferenceTarget target) {
+                if (organization.equals(target)) throw new ApplicationNotOpenedException("tenant", "crm");
+            }
+        });
+        try {
+            var projection = new ReferenceSelectionProjection("organizationId.title");
+            assertThat(ReferenceCandidateSubtitleReader.read(customer, List.of("one"), projection, resolver)).isEmpty();
+            assertThatThrownBy(() -> ReferenceSelectionProjectionReader.read(customer, List.of("one"), List.of(projection), resolver))
+                    .isInstanceOf(ApplicationNotOpenedException.class);
+            assertThat(organizations.reads).isZero();
+        } finally {
+            PlatformAbilityRuntime.configureReferenceTargetResolver(previous);
+        }
     }
 
     private static final class FakeAbility implements ReferenceAbility<StandardTitledEntity> {

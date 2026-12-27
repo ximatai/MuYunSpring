@@ -169,21 +169,22 @@ final class DynamicRecordRelationRuntime {
             return access.entityService(moduleAlias, entityAlias)
                     .resolveReference(sourceField, normalized.withCriteria(criteria), userLabelCriteria);
         }
-        DataScopeCriteriaResult scope = access.readScope(reference.targetModuleAlias(), PlatformAction.REFERENCE, criteria);
+        DataScopeCriteriaResult scope = access.readScope(reference.targetModuleAlias(),
+                reference.targetEntityAlias(), PlatformAction.REFERENCE, criteria);
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .resolveReference(sourceField, normalized.withCriteria(scope.criteria()), userLabelCriteria));
     }
 
     String title(String moduleAlias, String entityAlias, String id) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.REFERENCE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, Criteria.of().eq("id", id));
         if (!access.recordVisible(moduleAlias, entityAlias, scope, id)) return null;
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias).title(id));
     }
 
     Map<String, String> titles(String moduleAlias, String entityAlias, Collection<String> ids) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.REFERENCE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.VIEW, access.idsCriteria(ids));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.VIEW, access.idsCriteria(ids));
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .titles(access.visibleRecordIds(moduleAlias, entityAlias, scope, ids)));
     }
@@ -191,21 +192,21 @@ final class DynamicRecordRelationRuntime {
     Map<String, Map<String, Object>> projections(String moduleAlias, String entityAlias, Collection<String> ids,
                                                   Collection<String> fieldNames) {
         access.requireCapability(moduleAlias, entityAlias, EntityCapability.REFERENCE);
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.REFERENCE, access.idsCriteria(ids));
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.REFERENCE, access.idsCriteria(ids));
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .projections(access.visibleRecordIds(moduleAlias, entityAlias, scope, ids), fieldNames));
     }
 
     PageResult<ReferenceOption> referenceOptions(String moduleAlias, String entityAlias, Criteria criteria,
                                                  PageRequest pageRequest) {
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.REFERENCE, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.REFERENCE, criteria);
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .referenceOptions(scope.criteria(), pageRequest));
     }
 
     PageResult<ReferenceOption> referenceOptions(String moduleAlias, String entityAlias, ReferencePlan plan,
                                                  Criteria criteria, PageRequest pageRequest) {
-        DataScopeCriteriaResult scope = access.readScope(moduleAlias, PlatformAction.REFERENCE, criteria);
+        DataScopeCriteriaResult scope = access.readScope(moduleAlias, entityAlias, PlatformAction.REFERENCE, criteria);
         return access.withTenantScope(scope, () -> access.entityService(moduleAlias, entityAlias)
                 .referenceOptions(plan, scope.criteria(), pageRequest));
     }

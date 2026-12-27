@@ -63,6 +63,39 @@ class RelationProjectionReadServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void scopeColumnsStayPredicateOnlyAcrossPageIdentityAndAggregateQueries() {
+        var jdbc = mock(NamedParameterJdbcOperations.class);
+        var executor = new RelationProjectionQueryExecutor(jdbc);
+        var service = new RelationProjectionReadService(executor, new RelationProjectionDatabaseTypeProvider());
+        var user = userRelationDefinition();
+        var projection = defaultListProjection(user);
+        var scope = Criteria.of().eq("tenantId", "tenant_a").andGroup(g -> g.eq("authUserId", "owner"));
+        var plan = service.prepareListSource(List.of(user), user, projection, scope);
+        when(jdbc.queryForList(any(String.class), any(Map.class))).thenReturn(List.of(Map.of("id", "one")));
+        when(jdbc.queryForObject(any(String.class), any(Map.class), eq(Long.class))).thenReturn(1L);
+        var page = PageRequest.of(1, 20);
+        executor.page(plan, scope, page, Set.of("authUserId"));
+        assertThat(executor.pageIdentities(plan, scope, page).getRecords()).containsExactly("one");
+        assertThatThrownBy(() -> executor.page(plan, scope, page, Sort.asc("authUserId")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("authUserId");
+        var byOwner = AggregateQuery.groupBy(List.of("authUserId"), List.of(AggregateSelection.count("total")));
+        assertThatThrownBy(() -> service.aggregateList(List.of(user), user, projection, scope, byOwner))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("authUserId");
+        var main = RelationProjectionQueryPlanner.mainTableReadPlan(user.entities().getFirst(), null,
+                RelationProjectionReadService.requiredMainFields(scope));
+        assertThat(executor.pageIdentities(main, scope, page).getRecords()).containsExactly("one");
+        assertThatThrownBy(() -> service.aggregateMainList(user, scope, byOwner))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("authUserId");
+        ArgumentCaptor<String> queries = ArgumentCaptor.captor();
+        org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(3)).queryForList(queries.capture(), any(Map.class));
+        for (String sql : queries.getAllValues()) {
+            assertThat(sql.substring(0, sql.indexOf(" from ("))).doesNotContain("authUserId", "*");
+            assertThat(sql.substring(sql.lastIndexOf(") q"))).contains("\"authUserId\" = :");
+        }
+    }
+
+    @Test
     void shouldQueryRelationProjectionWithCriteriaSortFieldsAndResponseBoundary() {
         NamedParameterJdbcOperations jdbcOperations = mock(NamedParameterJdbcOperations.class);
         RelationProjectionReadService service = new RelationProjectionReadService(

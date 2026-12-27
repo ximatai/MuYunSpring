@@ -29,6 +29,8 @@ const props = withDefaults(
     editing?: boolean;
     /** Actual request state for specialized sorting surfaces. */
     sortingRequest?: boolean;
+    /** A single navigator and its editor can take turns in a narrow pane via the compact slot prop. */
+    compactNavigation?: boolean;
     /** Number of explorer columns shown before the detail workspace. */
     explorerCount?: number;
     /** Whether the final workspace is a list plus an independently sized detail surface. */
@@ -82,6 +84,20 @@ const primaryMinWidth = computed(() =>
     : props.listSurface
       ? MANAGEMENT_WORKSPACE_LAYOUT.listMinWidth
       : MANAGEMENT_WORKSPACE_LAYOUT.detailMinWidth,
+);
+const compact = computed(
+  () =>
+    props.compactNavigation &&
+    props.layout === 'default' &&
+    !props.detailSurface &&
+    !props.listSurface &&
+    explorerCount.value === 1 &&
+    !Object.keys(explorers).length &&
+    hostWidth.value > 0 &&
+    hostWidth.value <
+      MANAGEMENT_WORKSPACE_LAYOUT.explorerWidth +
+        MANAGEMENT_WORKSPACE_LAYOUT.columnGap +
+        primaryMinWidth.value,
 );
 const hasManualExpansion = computed(() =>
   Object.values(explorers).some((explorer) => explorer.collapsed === false),
@@ -178,6 +194,7 @@ const pageLayout = usePageLayout();
     class="management-workspace"
     :class="{
       'management-workspace--adaptive': adaptive,
+      'management-workspace--compact': compact,
       'management-workspace--constrained': pageLayout === 'workspace',
       'management-workspace--composer': layout === 'composer',
       'management-workspace--detail-surface': detailSurface,
@@ -213,7 +230,7 @@ const pageLayout = usePageLayout();
         '--muyun-management-column-gap': `${MANAGEMENT_WORKSPACE_LAYOUT.columnGap}px`,
       }"
     >
-      <slot />
+      <slot :compact="compact" />
     </div>
   </section>
 </template>
@@ -266,6 +283,11 @@ const pageLayout = usePageLayout();
   height: 100%;
   min-height: 0;
   align-items: stretch;
+}
+
+.management-workspace--compact > .management-workspace__grid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .management-workspace--detail-surface > .management-workspace__grid {

@@ -23,6 +23,32 @@ describe('ManagementTabs', () => {
     wrapper.unmount();
   });
 
+  it('moves keyboard focus without changing the active editor until activation', async () => {
+    const wrapper = mount(ManagementTabs, { attachTo: document.body, props: { tabs, activeKey: 'a' } });
+    try {
+      const [first, other] = wrapper.findAll('button');
+      expect(first!.element.tabIndex).toBe(0);
+      expect(other!.element.tabIndex).toBe(-1);
+      first!.element.focus();
+      await first!.trigger('keydown', { key: 'ArrowLeft' });
+      expect(document.activeElement).toBe(other!.element);
+      await other!.trigger('keydown', { key: 'Home' });
+      expect(document.activeElement).toBe(first!.element);
+      await first!.trigger('keydown', { key: 'End' });
+      expect(document.activeElement).toBe(other!.element);
+      expect(wrapper.emitted('update:activeKey')).toBeUndefined();
+      expect(other!.element.tabIndex).toBe(0);
+      other!.element.blur();
+      await wrapper.vm.$nextTick();
+      expect(first!.element.tabIndex).toBe(0);
+      await wrapper.setProps({ activeKey: 'b' });
+      expect(other!.element.tabIndex).toBe(0);
+      expect(first!.element.tabIndex).toBe(-1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('preserves relation tab selection and single-tab visibility', async () => {
     const wrapper = mount(RecordRelationTabs, { props: { tabs, activeKey: 'a' } });
     expect(wrapper.find('[role="tablist"]').attributes('aria-label')).toBe('关联记录');

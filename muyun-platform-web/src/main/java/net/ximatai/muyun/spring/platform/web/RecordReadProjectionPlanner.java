@@ -59,6 +59,35 @@ public final class RecordReadProjectionPlanner {
         return explicitFields(moduleAlias, readModel, viewCode, outputFieldNames, recordService, actionContext);
     }
 
+    /** Only declared, unconditionally visible read-only projections may supplement an authorized detail. */
+    static RecordReadProjection detail(ModuleExecutionPlan plan, StaticModuleDefinition definition,
+                                       Object recordService, String id, ActionExecutionContext action) {
+        if (action == null || action.authorizationResult() == null || action.currentUser().isEmpty()
+                || !plan.moduleAlias().equals(action.moduleAlias())
+                || !definition.moduleAlias().equals(action.moduleAlias())
+                || !PlatformAction.VIEW.matches(action.actionCode())
+                || action.actionPolicy().level() != PlatformActionLevel.RECORD
+                || !action.recordIds().equals(Set.of(id))) {
+            return null;
+        }
+        var page = plan.uiDescriptor().page();
+        if (page == null || page.detail() == null) return null;
+        var detail = page.detail();
+        var view = detail.display() != null ? detail.display() : detail.editor();
+        if (view == null) return null;
+        var fields = new LinkedHashSet<String>();
+        for (var field : view.fields()) {
+            if (field.fieldRef().relationCode() == null && Boolean.TRUE.equals(field.visible().constant())
+                    && Boolean.TRUE.equals(field.readOnly().constant())) {
+                fields.add(field.fieldRef().fieldName());
+            }
+        }
+        var names = definition.readProjections().stream().map(projection -> projection.outputField())
+                .filter(fields::contains).toList();
+        if (names.isEmpty()) return null;
+        return explicitFields(plan.moduleAlias(), plan.readModel(), view.viewCode(), names, recordService, action);
+    }
+
     /** Plans a bounded candidate read authorized by its owning record action, not a target list grant. */
     public static RecordReadProjection authorizedCandidates(String moduleAlias,
                                                             ResolvedModuleReadModel readModel,

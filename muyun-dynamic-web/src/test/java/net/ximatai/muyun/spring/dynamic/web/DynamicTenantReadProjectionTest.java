@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +31,7 @@ class DynamicTenantReadProjectionTest {
     @Test
     void projectsTenantTitleAsBatchReadOutputAndKeepsItOutOfDynamicMutationFields() {
         ReferenceAbility<?> tenant = mock(ReferenceAbility.class);
-        when(tenant.projections(List.of("tenant-1"), List.of("title")))
+        when(tenant.declaredProjections(eq(List.of("tenant-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("tenant-1", Map.of("title", "总部租户")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(target -> ReferenceTarget.of("iam", "tenant").equals(target)
                 ? java.util.Optional.of(tenant) : java.util.Optional.empty());

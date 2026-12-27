@@ -3,6 +3,7 @@ package net.ximatai.muyun.spring.platform.reference;
 import net.ximatai.muyun.spring.ability.BaseDao;
 import net.ximatai.muyun.spring.ability.CrudAbility;
 import net.ximatai.muyun.spring.ability.reference.ReferenceAbility;
+import net.ximatai.muyun.spring.ability.reference.ReferenceProjectionScope;
 import net.ximatai.muyun.spring.ability.reference.ReferenceLoad;
 import net.ximatai.muyun.spring.ability.reference.ReferenceReadFacade;
 import net.ximatai.muyun.spring.ability.reference.ReferenceTo;
@@ -100,7 +101,8 @@ class PlatformReferenceLoadResolverTest {
         }
 
         @Override
-        public Map<String, Map<String, Object>> projections(Collection<String> ids, Collection<String> fields) {
+        public Map<String, Map<String, Object>> declaredProjections(Collection<String> ids, Collection<String> fields,
+                                                                    ReferenceProjectionScope scope) {
             requests.add(List.copyOf(ids));
             assertThat(fields).containsExactly("title");
             return Map.of(

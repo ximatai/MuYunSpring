@@ -12,7 +12,7 @@ import type {
   RouteQueryValue,
   StandardModulePageDescriptor,
 } from '@muyun/web-contracts';
-import { resolveWorkspaceView } from './workspaceViews';
+import { requestsWorkspaceView } from './workspaceViews';
 
 export function moduleDetailRecordId(descriptor: StandardModulePageDescriptor | undefined) {
   const id = descriptor?.params?.recordId;
@@ -532,7 +532,8 @@ export function pageDescriptorFromUrl(
     throw new Error(`The technical dynamic module URL is no longer supported: ${url}`);
   }
 
-  const registeredWorkspaceView = registeredWorkspaceViewAt(path, query);
+  // An invalid registered view still belongs to its route, never to the module list at the same URL.
+  const registeredWorkspaceView = requestsWorkspaceView({ target: { route: path, query } });
   const registeredBusinessMenuRoute = options.businessMenuRoutes?.[path] !== undefined;
   const dynamicModuleAlias =
     !registeredWorkspaceView && !registeredBusinessMenuRoute && !isBusinessRoutePath(path, options)
@@ -705,19 +706,6 @@ export function pageDescriptorFromUrl(
     pageType: 'platform-route',
     hostType: 'platform-route-host',
   };
-}
-
-/** A registered workspace view may deliberately use a standard module URL. */
-function registeredWorkspaceViewAt(path: string, query: Record<string, RouteQueryValue>): boolean {
-  const resolved = resolveWorkspaceView({
-    pageType: 'business-route',
-    openMode: 'workbench-route',
-    hostType: 'business-route-host',
-    target: { route: path, query },
-    params: query,
-    tabPolicy: { identity: 'by-params' },
-  });
-  return resolved?.view.route === path;
 }
 
 export function tryPageDescriptorFromUrl(

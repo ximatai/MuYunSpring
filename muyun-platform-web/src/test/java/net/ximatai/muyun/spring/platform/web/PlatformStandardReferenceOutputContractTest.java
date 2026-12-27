@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -28,7 +30,7 @@ class PlatformStandardReferenceOutputContractTest {
     @Test
     void suppliesStaticAuditLabelsWithoutAddingPhysicalColumns() {
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
-        when(target.projections(List.of("user-1"), List.of("title")))
+        when(target.declaredProjections(eq(List.of("user-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("user-1", Map.of("title", "管理员")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> ReferenceTarget.of("iam", "user").equals(key)
                 ? java.util.Optional.of(target) : java.util.Optional.empty());
@@ -43,13 +45,13 @@ class PlatformStandardReferenceOutputContractTest {
         assertThat(StandardEntitySchema.fieldNames()).doesNotContain(
                 StandardEntitySchema.CREATED_BY_TITLE_FIELD, StandardEntitySchema.UPDATED_BY_TITLE_FIELD);
         assertThat(StandardEntitySchema.auditColumns()).hasSize(9);
-        verify(target, times(1)).projections(List.of("user-1"), List.of("title"));
+        verify(target, times(1)).declaredProjections(eq(List.of("user-1")), eq(List.of("title")), any());
     }
 
     @Test
     void suppliesStaticTenantTitleWithoutMakingItAPersistedField() {
         ReferenceAbility<?> target = mock(ReferenceAbility.class);
-        when(target.projections(List.of("tenant-1"), List.of("title")))
+        when(target.declaredProjections(eq(List.of("tenant-1")), eq(List.of("title")), any()))
                 .thenReturn(Map.of("tenant-1", Map.of("title", "总部租户")));
         PlatformAbilityRuntime.configureReferenceTargetResolver(key -> ReferenceTarget.of("iam", "tenant").equals(key)
                 ? java.util.Optional.of(target) : java.util.Optional.empty());
@@ -60,6 +62,6 @@ class PlatformStandardReferenceOutputContractTest {
 
         assertThat(record.getTenantTitle()).isEqualTo("总部租户");
         assertThat(StandardEntitySchema.fieldNames()).doesNotContain(StandardEntitySchema.TENANT_TITLE_FIELD);
-        verify(target).projections(List.of("tenant-1"), List.of("title"));
+        verify(target).declaredProjections(eq(List.of("tenant-1")), eq(List.of("title")), any());
     }
 }

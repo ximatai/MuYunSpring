@@ -16,8 +16,6 @@ const title = computed(() => {
     employment: language.t('platform.screen.RoleManagementView.position-role', '任职角色'),
     standard: language.t('platform.screen.RoleManagementView.standard-role', '标准角色'),
     group: language.t('platform.screen.RoleManagementView.role-group', '角色组'),
-    dataGrant: language.t('platform.screen.RoleManagementView.data-authorization-role', '数据授权角色'),
-    system: language.t('platform.screen.RoleManagementView.system-role', '系统角色'),
     private: language.t('platform.screen.RoleManagementView.private', '私有'),
     ownerAndChildren: language.t(
       'platform.screen.RoleManagementView.current-scope-and-descendants',

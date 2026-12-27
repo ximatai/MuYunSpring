@@ -39,7 +39,7 @@ public enum PlatformAction {
 
     REFERENCE(PlatformActionGroup.REFERENCE, "reference", "platform.action.reference", "引用选择", "Reference",
             PlatformActionLevel.LIST, 10,
-            ActionAccessMode.AUTH_REQUIRED, true, true, ActionDefaultGrantPolicy.NONE, VIEW),
+            ActionAccessMode.AUTH_REQUIRED, true, true, ActionDefaultGrantPolicy.NONE, null),
 
     ENABLE(PlatformActionGroup.ENABLE, "enable", "platform.action.enable", "启用", "Enable",
             PlatformActionLevel.RECORD, 10,
@@ -74,7 +74,7 @@ public enum PlatformAction {
             ActionAccessMode.AUTH_REQUIRED, true, false, ActionDefaultGrantPolicy.NONE, null),
     EXPORT(PlatformActionGroup.EXCHANGE, "export", "platform.action.export", "导出", "Export",
             PlatformActionLevel.LIST, 20,
-            ActionAccessMode.AUTH_REQUIRED, true, true, ActionDefaultGrantPolicy.NONE, VIEW);
+            ActionAccessMode.AUTH_REQUIRED, true, true, ActionDefaultGrantPolicy.NONE, null);
 
     private final PlatformActionGroup group;
     private final String code;
@@ -166,6 +166,11 @@ public enum PlatformAction {
 
     public boolean dataAuth() {
         return dataAuth;
+    }
+
+    /** All standard declarations, including retained reads, follow the model's data-scope capability. */
+    public boolean dataAuthFor(boolean supportsDataScope) {
+        return dataAuth && supportsDataScope;
     }
 
     public ActionDefaultGrantPolicy defaultGrantPolicy() {

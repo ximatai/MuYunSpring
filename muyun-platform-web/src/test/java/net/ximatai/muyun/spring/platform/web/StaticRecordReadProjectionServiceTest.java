@@ -20,6 +20,11 @@ import net.ximatai.muyun.spring.common.option.OptionSourceRegistry;
 import net.ximatai.muyun.spring.common.option.OptionField;
 import net.ximatai.muyun.spring.common.option.OptionSourceType;
 import net.ximatai.muyun.spring.common.model.contract.CodeTitleEnum;
+import net.ximatai.muyun.spring.common.identity.CurrentUser;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContext;
+import net.ximatai.muyun.spring.common.platform.ActionAuthorizationResult;
+import net.ximatai.muyun.spring.ability.FieldReadAbility;
+import net.ximatai.muyun.spring.ability.FieldReadPolicy;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy;
 import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaResult;
@@ -393,6 +398,43 @@ class StaticRecordReadProjectionServiceTest {
         assertThat(dataSql.substring(0, dataSql.indexOf(" from (")))
                 .contains("\"id\"", "\"username\"", "\"employeeTitle\"")
                 .doesNotContain("\"employeeNo\"");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void plansOnlyTheAuthorizedDetailAndMasksItsReadOnlyProjectionWithoutCountingPages() {
+        var user = userReferenceProjectionDefinition().toBuilder()
+                .uiDefinition(ModuleUiDefinition.builder("iam.user")
+                        .page(PageTemplates.listDetailCard(page -> page
+                                .list(slot -> slot.fields(list -> list.field("username")))
+                                .detail(detail -> detail.editor(form -> form.field("username")
+                                        .field("employeeTitle", field -> field.readOnly())))))
+                        .build())
+                .build();
+        var definitions = List.of(user, employeeAccountReferenceDefinition(), protectedEmployeeReferenceDefinition());
+        var catalog = new StaticModuleDefinitionCatalog(definitions);
+        var plan = new ModuleExecutionPlanCatalog(catalog).find("iam.user").orElseThrow();
+        var original = ActionExecutionContext.ofPlatformAction("iam.user", PlatformAction.VIEW, Set.of("a"),
+                Optional.of(CurrentUser.tenantUser("admin", "Admin", "tenant")));
+        var action = original.withAuthorizationResult(ActionAuthorizationResult.allowed(original));
+        assertThat(RecordReadProjectionPlanner.detail(plan, user, null, "a", original)).isNull();
+        assertThat(RecordReadProjectionPlanner.detail(plan, user, null, "b", action)).isNull();
+        var restricted = mock(FieldReadAbility.class);
+        when(restricted.fieldReadPolicy(action)).thenReturn(FieldReadPolicy.readableFields(List.of("username")));
+        assertThat(RecordReadProjectionPlanner.detail(plan, user, restricted, "a", action).outputFields()).isEmpty();
+        var projection = RecordReadProjectionPlanner.detail(plan, user, null, "a", action);
+        assertThat(projection.outputFields()).extracting(ViewFieldRef::fieldName).containsExactly("employeeTitle");
+        NamedParameterJdbcOperations jdbc = mock(NamedParameterJdbcOperations.class);
+        when(jdbc.queryForList(any(String.class), any(Map.class)))
+                .thenReturn(List.of(Map.of("employeeTitle", "Sensitive")))
+                .thenReturn(List.of(Map.of("employeeTitle", "A"), Map.of("employeeTitle", "B")));
+        var reader = new RelationProjectionReadService(new RelationProjectionQueryExecutor(jdbc),
+                new RelationProjectionDatabaseTypeProvider());
+        var criteria = Criteria.of().eq("id", "a").eq("tenantId", "tenant").eq("deleted", false)
+                .eq("authUserId", "admin");
+        assertThat(reader.detail(definitions, user, projection, criteria)).containsEntry("employeeTitle", "S*******e");
+        assertThat(reader.detail(definitions, user, projection, criteria)).isEmpty();
+        verify(jdbc, org.mockito.Mockito.never()).queryForObject(any(String.class), any(Map.class), eq(Long.class));
     }
 
     @Test

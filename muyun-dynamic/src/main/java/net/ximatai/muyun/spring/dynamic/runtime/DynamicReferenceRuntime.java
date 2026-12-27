@@ -36,6 +36,12 @@ final class DynamicReferenceRuntime extends DynamicAbilityRuntime<DynamicTitledR
     }
 
     @Override
+    public Object referenceProjectionValue(String fieldName, Object value) {
+        return owner.maskProtectedValue(fieldName, value,
+                net.ximatai.muyun.spring.common.security.FieldOutputContext.REFERENCE);
+    }
+
+    @Override
     public void restoreReferenceProtectedFields(DynamicTitledRecord entity) {
         if (entity != null) owner.restoreProtectedFieldsFromStorage(entity.record());
     }

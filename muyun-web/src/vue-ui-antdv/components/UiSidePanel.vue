@@ -10,7 +10,7 @@ import {
   type UiDrawerDismissalOptions,
 } from '../drawerDismissal';
 import { useUiBlockingOverlayVisibility } from '../blockingOverlays';
-import { sidePanelHostKey, type UiSidePanelScope } from './sidePanelHost';
+import { sidePanelHostKey, useSidePanelOwner, type UiSidePanelScope } from './sidePanelHost';
 
 defineOptions({ name: 'UiSidePanel', inheritAttrs: false });
 
@@ -68,6 +68,11 @@ const resolvedWidth = computed(() => {
   return props.renderMode === 'inline' ? `min(${width}px, calc(100% - 32px))` : `min(${width}px, 100%)`;
 });
 const overlayContent = ref<HTMLElement>();
+const covered = useSidePanelOwner(
+  overlayContent,
+  () => visibleOpen.value,
+  () => container.value,
+);
 const updateOverlayVisibility = useUiBlockingOverlayVisibility(() => visibleOpen.value, overlayContent);
 const dismissalOptions = computed<UiDrawerDismissalOptions>(() => ({
   dismissal: props.dismissal,
@@ -88,7 +93,7 @@ function handleAfterVisibleChange(visible: boolean) {
 }
 
 async function requestOutsideClose() {
-  if (await mayCloseUiDrawer(dismissalOptions.value, 'outside')) {
+  if (!covered.value && (await mayCloseUiDrawer(dismissalOptions.value, 'outside'))) {
     emit('close');
   }
 }
@@ -103,9 +108,9 @@ async function requestOutsideClose() {
     :width="resolvedWidth"
     :get-container="container"
     :mask="outsideDismissalAllowed"
-    :mask-closable="outsideDismissalAllowed"
+    :mask-closable="outsideDismissalAllowed && !covered"
     :mask-style="{ background: 'transparent' }"
-    :keyboard="outsideDismissalAllowed"
+    :keyboard="outsideDismissalAllowed && !covered"
     :closable="false"
     :header-style="{ display: 'none' }"
     :content-wrapper-style="{ height: '100%' }"
@@ -116,6 +121,15 @@ async function requestOutsideClose() {
     @close="requestOutsideClose"
     @after-open-change="handleAfterVisibleChange"
   >
-    <div ref="overlayContent" style="height: 100%"><slot /></div>
+    <div ref="overlayContent" :inert="covered || undefined" class="ui-side-panel-content"><slot /></div>
   </ADrawer>
 </template>
+
+<style scoped>
+.ui-side-panel-content {
+  height: 100%;
+}
+.ui-side-panel-content[inert] {
+  opacity: 0.55;
+}
+</style>

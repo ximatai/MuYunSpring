@@ -154,6 +154,11 @@ public class MetadataRelationChangeSetApplyService {
                 "platform.rejection.metadata-relation-change-set-apply.metadata-is-missing",
                 "Metadata is missing: {value1}"), Map.of("value1", String.valueOf(metadataId)));
         if (!Boolean.TRUE.equals(metadata.getDataScopeEnabled())) return;
+        var declarations = MetadataCapabilityCatalog.declarations(metadata);
+        if (declarations != null && declarations.contains(EntityCapability.ORGANIZATION_BOUND)) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.metadata.organization-bound-requires-scope", "机构归属需要启用数据范围字段"));
+        }
         long records = lockedPhysicalRecordCount(moduleAlias, metadata);
         if (records > 0) {
             throw PlatformErrors.badRequestText(TextReference.code(

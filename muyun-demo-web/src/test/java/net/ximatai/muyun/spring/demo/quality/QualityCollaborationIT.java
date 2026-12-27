@@ -27,7 +27,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.*;
 import org.springframework.test.web.servlet.*;
 import org.springframework.web.context.WebApplicationContext;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.*;
 import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @ContextConfiguration(classes = QualityDemoConfiguration.class)
 @ActiveProfiles("collaboration-demo")
 class QualityCollaborationIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     @Autowired WebApplicationContext web;
     @Autowired ObjectMapper mapper;
     @Autowired EquipmentCategoryService categories;

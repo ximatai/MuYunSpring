@@ -505,26 +505,29 @@ public class StaticModuleDefinitionScanner {
         LinkedHashMap<String, StaticModuleActionDefinition> actions = new LinkedHashMap<>();
         addMenuAction(actions, beanClass);
         addStandardActions(actions, bean, beanClass);
-        addSourceReferenceAction(actions, bean);
+        addReferenceAction(actions, bean, capabilities);
         addWorkflowActions(actions, capabilities);
         java.util.Set<PlatformAction> disabledActions = StaticServiceAbilityCompiler.disabledActions(service(bean));
         ReflectionUtils.doWithMethods(beanClass,
                 method -> { if (contentEndpointEnabled(method, capabilities)) addAnnotatedAction(actions, method, disabledActions); });
+        if (service(bean) instanceof CrudAbility<?> && !capabilities.contains(EntityCapability.DATA_SCOPE)) {
+            // Only normalize standard declarations. Explicit business policies keep their own semantics.
+            actions.replaceAll((code, declaration) -> PlatformAction.fromCode(code)
+                    .filter(action -> declaration.equals(StaticModuleActionDefinition.platformAction(action)))
+                    .map(action -> StaticModuleActionDefinition.platformAction(action, false))
+                    .orElse(declaration));
+        }
         return List.copyOf(actions.values());
     }
 
-    /**
-     * Static {@code @ReferenceTo} fields are resolved through the platform-owned source-module
-     * endpoint.  Publishing that endpoint is therefore a model fact, not an implementation detail
-     * of a particular {@link ReferenceWeb} controller.
-     */
-    private void addSourceReferenceAction(Map<String, StaticModuleActionDefinition> actions, Object bean) {
+    /** The platform picker has an action on the declaring source and on a candidate-only target. */
+    private void addReferenceAction(Map<String, StaticModuleActionDefinition> actions, Object bean,
+                                    java.util.Set<EntityCapability> capabilities) {
         Class<?> modelClass = modelClass(bean);
-        if (modelClass == null || StaticReferenceResolver.plans(modelClass).isEmpty()) {
-            return;
-        }
-        java.util.Set<PlatformAction> disabledActions = StaticServiceAbilityCompiler.disabledActions(service(bean));
-        addPlatformUnlessDisabled(actions, PlatformAction.REFERENCE, disabledActions);
+        if (!capabilities.contains(EntityCapability.REFERENCE)
+                && (modelClass == null || StaticReferenceResolver.plans(modelClass).isEmpty())) return;
+        addPlatformUnlessDisabled(actions, PlatformAction.REFERENCE,
+                StaticServiceAbilityCompiler.disabledActions(service(bean)));
     }
 
     private void addActionContributions(LinkedHashMap<String, StaticModuleDefinition> definitions) {

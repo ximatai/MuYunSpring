@@ -288,3 +288,31 @@ it('delegates static page workspace navigation to the shared workbench host', as
     wrapper.unmount();
   }
 });
+
+it('shows an unavailable view for a broken registered link without mounting the default editor', async () => {
+  const path = '/test/broken';
+  const View = { template: '<output>default editor</output>' };
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component: View }] });
+  await router.push(path + '?workspaceView=test.broken&workspacePresentation=tab');
+  configureWorkspaceViewContributions('invalid-view', [
+    {
+      type: 'test.broken',
+      route: path,
+      moduleAlias: 'test.broken',
+      presentations: ['tab'],
+      component: View,
+      titleOf: () => 'broken',
+      parse: () => undefined,
+    },
+  ]);
+  const wrapper = mount(StaticRoutePageHost, {
+    props: { component: View, route: router.currentRoute.value },
+  });
+  try {
+    expect(wrapper.find('output').exists()).toBe(false);
+    expect(wrapper.text()).toContain('无法恢复该工作视图');
+  } finally {
+    wrapper.unmount();
+    configureWorkspaceViewContributions('invalid-view', []);
+  }
+});

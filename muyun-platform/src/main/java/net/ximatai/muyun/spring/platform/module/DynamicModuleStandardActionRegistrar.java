@@ -231,9 +231,9 @@ public class DynamicModuleStandardActionRegistrar implements PlatformBootstrapTa
     private static ModuleActionContribution contribution(PlatformModule module, PlatformAction action, Set<String> capabilities) {
         return new ModuleActionContribution(
                 module.getAlias(), null, action.code(), action.permissionActionCode(), action.title(),
-                null, null, null, action.actionAuth(), (action == PlatformAction.MANAGE_PERMISSIONS
-                        || action == PlatformAction.RECYCLE_BIN_QUERY || (action == PlatformAction.CONTENT_EDIT
-                        || action == PlatformAction.CONTENT_CONFIRM) && capabilities.contains(EntityCapability.DATA_SCOPE.name())), action.defaultGrantPolicy(),
+                null, null, null, action.actionAuth(),
+                action.dataAuthFor(capabilities.contains(EntityCapability.DATA_SCOPE.name())),
+                action.defaultGrantPolicy(),
                 null, null, null, null,
                 ModuleActionSourceType.DYNAMIC_MODULE, module.getAlias(), null,
                 null, null, null, true

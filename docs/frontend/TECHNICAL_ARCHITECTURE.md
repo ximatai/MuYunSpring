@@ -264,6 +264,9 @@ npm run verify:consumer
 `test:unit`、`test:component` 可单独选择项目，追加路径或 `-t` 过滤用例；无匹配测试会失败。
 `check` 保留版本检查、lint、格式、全部测试（含浏览器）、类型和构建。
 各阶段输出开始、结束与耗时，超过 30 秒输出当前运行阶段。
+机器至少有 12 个可用逻辑核和 24 GiB 内存时，版本检查通过后可并行执行 lint、格式检查和 build。
+同组全部退出且成功后再运行测试，失败时列出未运行的阶段。可用 `MUYUN_CHECK_PARALLEL=0` 恢复串行。
+本地变更选择、并发预算和报告对比见[测试反馈与性能](../TEST_PERFORMANCE.md)。
 消费者准备的复用与强制冷验证见[消费者接入](LOCAL_CONSUMER.md#消费者准备复用)。
 
 测试 npm 入口生成原生 JSON 报告至 ignored 的 `test-results/verification/run-*`，浏览器截图位于 `test-results/browser`。

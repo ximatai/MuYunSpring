@@ -110,5 +110,6 @@ tasks.register<BootRun>("collaborationDemoBootRun") {
 
 // Public fixture credential only, supplied through the same environment-reference path as deployments.
 tasks.named<Test>("integrationTest") {
+    inputs.file(rootProject.file("scripts/migrations/organization-permission-inventory-postgresql.sql"))
     environment("MUYUN_WELINK_IT_CLIENT_SECRET", "welink-integration-test-secret")
 }

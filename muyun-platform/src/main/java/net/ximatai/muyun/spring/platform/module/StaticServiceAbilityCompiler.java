@@ -6,6 +6,7 @@ import net.ximatai.muyun.spring.ability.CacheAbility;
 import net.ximatai.muyun.spring.ability.CrudAbility;
 import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.DisablePlatformOperations;
+import net.ximatai.muyun.spring.ability.OrganizationBoundAbility;
 import net.ximatai.muyun.spring.ability.PlatformOperation;
 import net.ximatai.muyun.spring.ability.PlatformOperationDefinition;
 import net.ximatai.muyun.spring.ability.SoftDeleteAbility;
@@ -57,6 +58,7 @@ public final class StaticServiceAbilityCompiler {
             capabilities.add(EntityCapability.REFERENCE_DEPENDENCY);
         }
         if (service instanceof DataScopeAbility<?>) capabilities.add(EntityCapability.DATA_SCOPE);
+        if (service instanceof OrganizationBoundAbility<?>) capabilities.add(EntityCapability.ORGANIZATION_BOUND);
         if (service instanceof ChildrenAbility<?>) capabilities.add(EntityCapability.CHILD_RELATION);
         validateDependencies(capabilities, registry.staticModules(), service);
         return Set.copyOf(capabilities);

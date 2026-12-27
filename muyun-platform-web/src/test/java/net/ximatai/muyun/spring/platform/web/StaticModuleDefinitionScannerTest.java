@@ -27,6 +27,7 @@ import net.ximatai.muyun.spring.iam.web.PasswordSecurityPolicyWebController;
 import net.ximatai.muyun.spring.iam.web.PositionCategoryWebController;
 import net.ximatai.muyun.spring.iam.web.PositionWebController;
 import net.ximatai.muyun.spring.iam.web.RoleWebController;
+import net.ximatai.muyun.spring.iam.web.PermissionQueryWebController;
 import net.ximatai.muyun.spring.iam.web.TenantWebController;
 import net.ximatai.muyun.spring.iam.web.UserAccountWebController;
 import net.ximatai.muyun.spring.platform.web.workflow.WorkflowRuntimeAdminWebController;
@@ -290,6 +291,8 @@ class StaticModuleDefinitionScannerTest {
                                     mock(net.ximatai.muyun.spring.common.tenant.ActiveTenantVerifier.class))));
             context.registerBean(PositionCategoryWebController.class,
                     () -> withService(new PositionCategoryWebController(), mock(PositionCategoryService.class)));
+            context.registerBean(PermissionQueryWebController.class,
+                    () -> new PermissionQueryWebController(null, null));
             context.registerBean(RoleWebController.class,
                     () -> withService(new RoleWebController(null), mock(RoleService.class)));
             UserAccountService userAccountService = UserAccountServiceTestFactory.create(mock(UserAccountDao.class),
@@ -326,7 +329,7 @@ class StaticModuleDefinitionScannerTest {
 
             assertThat(byAlias.keySet()).containsExactlyInAnyOrder(
                     "iam.tenant", "iam.organization", "iam.department", "iam.employee",
-                    "iam.position_category", "iam.position", "iam.role", "iam.user",
+                    "iam.position_category", "iam.position", "iam.role", "iam.permission_query", "iam.user",
                     "iam.password_policy_rule", "iam.password_security_policy");
             assertThat(byAlias.get("iam.tenant")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isFalse();
@@ -335,6 +338,11 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
                                 "sort", "enable", "disable", "recycleBinQuery", "recycleBinRestore", "reference");
+                assertThat(definition.actions()).filteredOn(action -> "recycleBinQuery".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> {
+                            assertThat(action.actionAuth()).isTrue();
+                            assertThat(action.dataAuth()).isFalse();
+                        });
             });
             assertThat(byAlias.get("iam.organization")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isTrue();
@@ -346,7 +354,12 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.entryRoute()).isBlank();
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
-                                "tree", "sort", "enable", "disable", "reference");
+                                "tree", "sort", "enable", "disable", "reference", "manageModuleAccess");
+                assertThat(definition.actions()).filteredOn(action -> "manageModuleAccess".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> {
+                            assertThat(action.actionAuth()).isTrue();
+                            assertThat(action.dataAuth()).isTrue();
+                        });
             });
             assertThat(byAlias.get("iam.department")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isTrue();
@@ -366,11 +379,13 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.entryRoute()).isBlank();
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .contains("menu", "create", "view", "update", "delete", "query",
-                                "sort", "enable", "disable", "reference", "employeeAccounts",
+                                "sort", "enable", "disable", "reference", "employeeAccounts", "manageRoles",
                                 "employeeDelegations", "employeeDelegatedToMe",
                                 "recycleBinQuery", "recycleBinRestore");
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .doesNotContain("recycleBinPurge");
+                assertThat(definition.actions()).filteredOn(action -> "recycleBinQuery".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> assertThat(action.dataAuth()).isTrue());
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("employeeAccounts"))
                         .singleElement()
                         .satisfies(action -> assertCustomRecordAction(action, "employeeAccounts", "职员账号"));
@@ -466,16 +481,26 @@ class StaticModuleDefinitionScannerTest {
                         .extracting(field -> field.fieldRef().fieldName())
                         .containsExactly("categoryId", "code", "title", "description", "enabled");
             });
+            assertThat(byAlias.get("iam.permission_query")).satisfies(definition -> {
+                assertThat(definition.tenantRequired()).isTrue();
+                assertThat(definition.entryType()).isEqualTo(ModuleEntryType.ROUTE);
+                assertThat(definition.entryRoute()).isEqualTo("/iam/permissions");
+                assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
+                        .containsExactlyInAnyOrder("menu", "inspectAccount");
+            });
             assertThat(byAlias.get("iam.role")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isFalse();
                 assertThat(definition.applicationAlias()).isEqualTo("iam");
                 assertThat(definition.title()).isEqualTo("角色管理");
-                assertThat(definition.entryType()).isEqualTo(ModuleEntryType.MODULE);
-                assertThat(definition.entryRoute()).isEmpty();
+                assertThat(definition.entryType()).isEqualTo(ModuleEntryType.ROUTE);
+                assertThat(definition.entryRoute()).isEqualTo("/iam/role");
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
-                                "sort", "enable", "disable", "accountRoleGrants", "employmentRoleGrants",
-                                "rolePermissions");
+                                "sort", "enable", "disable", "reference", "accountRoleGrants", "employmentRoleGrants",
+                                "rolePermissions", "explainPermissions");
+                assertThat(definition.actions()).filteredOn(action -> List.of("view", "query", "update", "delete",
+                                "sort", "enable", "disable", "reference").contains(action.actionCode()))
+                        .hasSize(8).allMatch(StaticModuleActionDefinition::dataAuth);
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("accountRoleGrants"))
                         .singleElement()
                         .satisfies(action -> assertCustomRecordAction(action, "accountRoleGrants", "账号角色授权"));
@@ -533,7 +558,7 @@ class StaticModuleDefinitionScannerTest {
                         });
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactlyInAnyOrder("menu", "create", "view", "update", "delete", "query",
-                                "enable", "disable", "managePermissions", "userSelector", "changePassword", "resetPassword",
+                                "enable", "disable", "managePermissions", "reference", "manageRoles", "userSelector", "changePassword", "resetPassword",
                                 "forceLogout", "sessions", "sessionStatuses", "revokeSession", "revokeSessions",
                                 "employeeBinding", "selfProfile", "loginContext");
                 assertThat(definition.actions()).filteredOn(action -> action.actionCode().equals("selfProfile"))
@@ -665,7 +690,7 @@ class StaticModuleDefinitionScannerTest {
                 });
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
-                                "sort", "enable", "disable");
+                                "sort", "enable", "disable", "reference");
             });
             assertThat(byAlias.get("iam.password_security_policy")).satisfies(definition -> {
                 assertThat(definition.applicationAlias()).isEqualTo("iam");
@@ -1429,6 +1454,19 @@ class StaticModuleDefinitionScannerTest {
                             assertThat(measureUnit.conversionScopeFieldName()).isEqualTo("skuId");
                         }));
             });
+        }
+    }
+
+    @Test
+    void candidateOnlyServicePublishesAReferenceActionWithoutNavigatorOrSourceFields() {
+        var target = mock(net.ximatai.muyun.spring.ability.reference.ReferenceAbility.class);
+        try (GenericApplicationContext context = new GenericApplicationContext()) {
+            context.registerBean(ServiceDeclaredAbilityWeb.class, () -> new ServiceDeclaredAbilityWeb(target));
+            context.refresh();
+            var module = new StaticModuleDefinitionScanner(context).scan().getFirst();
+            assertThat(module.capabilities()).contains(EntityCapability.REFERENCE);
+            assertThat(module.actions()).extracting(StaticModuleActionDefinition::actionCode).containsOnly("reference");
+            assertThat(module.actions().getFirst().dataAuth()).isFalse();
         }
     }
 

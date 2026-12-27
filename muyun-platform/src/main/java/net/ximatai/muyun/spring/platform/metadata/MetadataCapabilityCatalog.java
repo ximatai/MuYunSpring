@@ -24,7 +24,7 @@ import java.util.Set;
 public final class MetadataCapabilityCatalog {
     private static final Set<EntityCapability> DECLARABLE = Set.copyOf(EnumSet.of(
             EntityCapability.TREE, EntityCapability.SORT, EntityCapability.ENABLE, EntityCapability.RECYCLE_BIN,
-            EntityCapability.APPROVAL, EntityCapability.EXCHANGE));
+            EntityCapability.APPROVAL, EntityCapability.EXCHANGE, EntityCapability.ORGANIZATION_BOUND));
     private static final Set<EntityCapability> MUTABLE_IN_FIRST_RELEASE = Set.copyOf(EnumSet.of(
             EntityCapability.TREE, EntityCapability.SORT, EntityCapability.ENABLE, EntityCapability.RECYCLE_BIN,
             EntityCapability.APPROVAL, EntityCapability.EXCHANGE));
@@ -82,6 +82,10 @@ public final class MetadataCapabilityCatalog {
         Set<EntityCapability> declarations = declarations(metadata);
         boolean legacy = declarations == null;
         Set<EntityCapability> effective = legacy ? legacyCapabilities(metadata, savedFields) : declarations;
+        if (effective.contains(EntityCapability.ORGANIZATION_BOUND) && !Boolean.TRUE.equals(metadata.getDataScopeEnabled())) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.metadata.organization-bound-requires-scope", "机构归属需要启用数据范围字段"));
+        }
         if (!legacy) validateApplicability(effective, relationRole);
         return new MetadataCapabilityResolution(legacy, effective, plan(effective));
     }

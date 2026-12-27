@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.platform.module.PlatformModuleActionService;
+import net.ximatai.muyun.spring.iam.role.TenantAdminImplicitGrantPolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.database.core.orm.PageRequest;
 import net.ximatai.muyun.database.core.orm.PageResult;
@@ -50,7 +52,9 @@ class WorkflowWorkbenchWebControllerTest {
         var applications = mock(TenantApplicationService.class);
         var mvc = MockMvcBuilders.standaloneSetup(new WorkflowWorkbenchWebController(runtime))
                 .addFilters(new CurrentUserWebFilter(() -> Optional.of(CurrentUser.tenantUser("member", "Member", "tenant-a"))))
-                .addInterceptors(new ActionEndpointInterceptor(new RoleActionExecutionPolicyService(roles, applications),
+                .addInterceptors(new ActionEndpointInterceptor(
+                        new RoleActionExecutionPolicyService(roles, applications,
+                                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class)),
                         new ActionEndpointContextResolver()))
                 .setControllerAdvice(new PlatformWebExceptionHandler()).build();
         mvc.perform(post("/iam.workflow_workbench/query").param("userId", "another-user"))
@@ -110,7 +114,8 @@ class WorkflowWorkbenchWebControllerTest {
         var runtime = mock(WorkflowRuntimeReadFacade.class);
         var mvc = MockMvcBuilders.standaloneSetup(new WorkflowWorkbenchWebController(runtime))
                 .addInterceptors(new ActionEndpointInterceptor(new RoleActionExecutionPolicyService(mock(RoleService.class),
-                        mock(TenantApplicationService.class)), new ActionEndpointContextResolver()))
+                        mock(TenantApplicationService.class), mock(TenantAdminImplicitGrantPolicy.class),
+                        mock(PlatformModuleActionService.class)), new ActionEndpointContextResolver()))
                 .setControllerAdvice(new PlatformWebExceptionHandler()).build();
         mvc.perform(post("/iam.workflow_workbench/query")).andExpect(status().isUnauthorized());
         verifyNoInteractions(runtime);

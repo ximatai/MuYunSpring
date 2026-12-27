@@ -6,16 +6,16 @@ import net.ximatai.muyun.spring.common.identity.CurrentUserTimeZoneResolver;
 import java.util.Objects;
 
 /** One live account projection for authenticated sessions and trusted deferred executions. */
-final class UserAccountIdentity {
+public final class UserAccountIdentity {
     private final CurrentUserOrganizationResolver organizations;
     private final CurrentUserTimeZoneResolver timeZones;
 
-    UserAccountIdentity(UserSessionCollaborators collaborators) {
+    public UserAccountIdentity(UserSessionCollaborators collaborators) {
         var resolved = collaborators == null ? UserSessionCollaborators.empty() : collaborators;
         organizations = resolved.organizationResolver(); timeZones = resolved.timeZoneResolver();
     }
 
-    CurrentUser currentUserOf(UserAccount user, boolean passwordChangeRequired) {
+    public CurrentUser currentUserOf(UserAccount user, boolean passwordChangeRequired) {
         Objects.requireNonNull(user, "user");
         CurrentUser current = user.getTenantId() == null || user.getTenantId().isBlank()
                 ? CurrentUser.systemUser(user.getId(), user.getUsername(), passwordChangeRequired)

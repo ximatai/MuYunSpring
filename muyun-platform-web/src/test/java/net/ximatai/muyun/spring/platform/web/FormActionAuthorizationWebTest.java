@@ -1,5 +1,7 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.iam.role.TenantAdminImplicitGrantPolicy;
+import net.ximatai.muyun.spring.iam.tenant.TenantApplicationService;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.spring.ability.DataScopeAbility;
 import net.ximatai.muyun.spring.ability.CrudAbility;
@@ -127,7 +129,9 @@ class FormActionAuthorizationWebTest {
                 .setControllerAdvice(new PlatformWebExceptionHandler())
                 .addFilters(new CurrentUserWebFilter(() -> Optional.of(
                         CurrentUser.tenantUser("user", "User", "tenant-a"))))
-                .addInterceptors(new ActionEndpointInterceptor(new RoleActionExecutionPolicyService(roles),
+                .addInterceptors(new ActionEndpointInterceptor(
+                        new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class)),
                         new ActionEndpointContextResolver(actions))).build();
 
         mvc.perform(post("/demo.crud-form/form-actions/calculate")
@@ -163,7 +167,9 @@ class FormActionAuthorizationWebTest {
         MockMvc mvc = standaloneSetup(controller)
                 .setControllerAdvice(new PlatformWebExceptionHandler())
                 .addFilters(new CurrentUserWebFilter(() -> Optional.of(CurrentUser.tenantUser("user", "User", "tenant-a"))))
-                .addInterceptors(new ActionEndpointInterceptor(new RoleActionExecutionPolicyService(roles),
+                .addInterceptors(new ActionEndpointInterceptor(
+                        new RoleActionExecutionPolicyService(roles, mock(TenantApplicationService.class),
+                                mock(TenantAdminImplicitGrantPolicy.class), mock(PlatformModuleActionService.class)),
                         new ActionEndpointContextResolver(actions))).build();
         return new Fixture(mvc, roles, controller, action);
     }

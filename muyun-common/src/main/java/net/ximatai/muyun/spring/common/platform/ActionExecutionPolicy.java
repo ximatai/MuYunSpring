@@ -30,13 +30,17 @@ public record ActionExecutionPolicy(
     }
 
     public static ActionExecutionPolicy standard(PlatformAction action) {
+        return standard(action, true);
+    }
+
+    public static ActionExecutionPolicy standard(PlatformAction action, boolean supportsDataScope) {
         java.util.Objects.requireNonNull(action, "action must not be null");
         return new ActionExecutionPolicy(
                 action.code(),
                 action.level(),
                 action.accessMode(),
                 action.actionAuth(),
-                action.dataAuth(),
+                action.dataAuthFor(supportsDataScope),
                 action.defaultGrantPolicy(),
                 action.inheritActionCode()
         );

@@ -36,6 +36,7 @@ public final class RecordExchangeService {
     private final RecordExchangeReceipts receipts;
     private final ObjectMapper json;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate exportTransactions;
     private final ExcelWorkbookParser parser = new ExcelWorkbookParser(true);
     private final ExcelWorkbookPlanWriter writer = new ExcelWorkbookPlanWriter();
     private final DynamicImportValueConverter converter = new DynamicImportValueConverter();
@@ -48,6 +49,8 @@ public final class RecordExchangeService {
         this.json = Objects.requireNonNull(json);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.exportTransactions = new TransactionTemplate(transactions, this.transactions);
+        this.exportTransactions.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
     public record Export(String purpose, String language, String timeZone) {
@@ -257,10 +260,16 @@ public final class RecordExchangeService {
      * current producer authorization.
      */
     public byte[] export(RecordExchangeAccess access, List<String> ids, Export options) {
-        if (ids == null || ids.size() > MAX_ROWS)
-            throw new IllegalArgumentException("Choose at most 1000 records for export");
-        return tx(
-                () -> {
+        return exportQuery(access, () -> ids, options);
+    }
+
+    /** Resolve eligibility, reopen rows and issue receipts in one database snapshot. */
+    public byte[] exportQuery(RecordExchangeAccess access, Supplier<List<String>> selection, Export options) {
+        return exportTransactions.execute(
+                status -> {
+                    var ids = selection.get();
+                    if (ids == null || ids.size() > MAX_ROWS)
+                        throw new IllegalArgumentException("Choose at most 1000 records for export");
                     var definition = access.definition();
                     var document =
                             receipts.document(

@@ -4,6 +4,12 @@ export { default as WorkbenchMenu } from './WorkbenchMenu.vue';
 export { default as WorkbenchOutlet } from './WorkbenchOutlet.vue';
 export { default as WorkspaceViewOutlet } from './WorkspaceViewOutlet.vue';
 export { syncModulePageWorkspaceViewContributions } from './modulePageWorkspaceViews';
+export {
+  recordListMenu,
+  parseModuleRecordLink,
+  moduleRecordDescriptor,
+  createWorkbenchRecordNavigation,
+} from './recordNavigation';
 export { provideWorkbenchNavigation, useWorkbenchNavigation } from './workbenchNavigation';
 export type { OpenRouteOptions, WorkbenchNavigation, WorkbenchPageOpenResult } from './workbenchNavigation';
 export { routeUrlWithOpenOptions } from './workbenchNavigation';
@@ -12,6 +18,7 @@ export {
   createWorkspaceViewDescriptor,
   createWorkspaceViewRegistry,
   dismissWorkspaceViewDescriptor,
+  requestsWorkspaceView,
   resolveWorkspaceView,
 } from './workspaceViews';
 export { provideWorkspaceViewHost, useWorkspaceViewHost } from './workspaceViewHost';

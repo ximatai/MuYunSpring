@@ -45,6 +45,19 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class FileReferenceSaveLifecycleListenerTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void assignedIdsWithoutFileFieldsDoNotRequireSnapshotReads() {
+        var listener = listener(() -> null);
+        net.ximatai.muyun.spring.ability.CrudAbility<StandardEntity> ability =
+                mock(net.ximatai.muyun.spring.ability.CrudAbility.class);
+        StandardEntity row = new StandardEntity() {};
+        row.setId("preassigned");
+        listener.prepareValues(ability, null, row);
+        listener.beforeSave(ability, null, row);
+        verify(ability, never()).selectActiveRaw(anyString());
+    }
+
     @AfterEach
     void resetRuntime() {
         PlatformAbilityRuntime.resetEntitySaveLifecycleListener();

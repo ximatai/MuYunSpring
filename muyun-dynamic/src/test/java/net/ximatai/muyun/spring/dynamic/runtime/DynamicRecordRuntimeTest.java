@@ -288,6 +288,9 @@ class DynamicRecordRuntimeTest {
                 .entityService("sales.contract", "contract");
 
         assertThat(entityService.title("contract-1")).isEqualTo("S****************t");
+        var treeRow = entityService.activeRaw("contract-1");
+        assertThat(entityService.referenceLabel(treeRow, null)).isEqualTo("S****************t");
+        assertThat(entityService.referenceLabel(treeRow, "title")).isEqualTo("S****************t");
         assertThat(entityService.referenceOptions(Criteria.of(), PageRequest.of(1, 10)).getRecords().getFirst().title())
                 .isEqualTo("S****************t");
     }

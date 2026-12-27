@@ -15,6 +15,7 @@ import {
 } from '@/platform-admin-runtime/platformModulePageEnhancement.ts';
 import { passwordPolicyPageEnhancement } from '@/platform-admin-runtime/passwordPolicyPageEnhancement.ts';
 import { tenantModulePageEnhancement } from '@/platform-admin-runtime/tenantModulePageEnhancement.ts';
+import { employeeModulePageEnhancement } from '@/platform-admin-runtime/employeeModulePageEnhancement.ts';
 import { userModulePageEnhancement } from '@/platform-admin-runtime/userModulePageEnhancement.ts';
 
 describe('module page enhancements', () => {
@@ -337,14 +338,25 @@ describe('module page enhancements', () => {
     });
   });
 
-  it('keeps IAM session operations in the list expansion and password behavior in detail actions', () => {
-    const registry = createModulePageEnhancementRegistry([userModulePageEnhancement]);
+  it('keeps session and password actions alongside guarded role actions on both identity detail pages', () => {
+    const registry = createModulePageEnhancementRegistry([
+      userModulePageEnhancement,
+      employeeModulePageEnhancement,
+    ]);
+    const roles = [
+      { key: 'person-roles', actionCode: 'manageRoles' },
+      { key: 'person-permission-inspection', actionCode: 'manageRoles' },
+    ];
+    expect(registry.resolve('iam.employee')?.detail?.actions).toMatchObject([
+      ...roles,
+      { key: 'employee-account' },
+    ]);
 
     expect(registry.resolve('iam.user')).toMatchObject({
       target: { moduleAlias: 'iam.user' },
       list: { columns: [{ key: 'onlineStatus' }], rowExpansion: { key: 'iam-user-sessions' } },
       detail: {
-        actions: [{ key: 'iam-user-password' }],
+        actions: [...roles, { key: 'iam-user-password' }],
       },
     });
 

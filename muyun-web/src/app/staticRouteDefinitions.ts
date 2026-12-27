@@ -41,7 +41,8 @@ const componentPathByRoute: Record<string, StaticRouteDefinition['componentPath'
   '/platform/logs/activity': '/src/views/BusinessActivityLogView.vue',
   '/platform/logs/errors': '/src/views/RequestErrorLogView.vue',
   '/iam/logs/login': '/src/views/LoginAuditLogView.vue',
-  '/iam/role/authorization': '/src/views/RoleAuthorizationView.vue',
+  '/iam/role': '/src/views/RoleManagementView.vue',
+  '/iam/permissions': '/src/views/PermissionQueryView.vue',
 };
 
 const platformStaticRouteDefinitions: StaticRouteDefinition[] = platformAdminRoutes.map((route) => ({

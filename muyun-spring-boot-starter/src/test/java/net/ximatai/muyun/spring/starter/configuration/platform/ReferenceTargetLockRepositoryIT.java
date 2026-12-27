@@ -9,7 +9,7 @@ import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.*;
 /** Exercises the installed starter operator, including its key encoding and outer transaction lifetime. */
 @Testcontainers(disabledWithoutDocker = true)
 class ReferenceTargetLockRepositoryIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     private static final ReferenceTarget TARGET = ReferenceTarget.of("test.target", "entry");
 
     @ParameterizedTest @ValueSource(booleans = {false, true})

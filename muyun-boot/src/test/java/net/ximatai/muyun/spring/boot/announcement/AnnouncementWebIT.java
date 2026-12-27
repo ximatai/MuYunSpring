@@ -51,7 +51,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -81,7 +81,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         properties = {"muyun.database.repository-schema-mode=ENSURE", "muyun.runtime.mode=development",
                 "spring.http.converters.preferred-json-mapper=jackson2"})
 class AnnouncementWebIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     private static final String BOARD = "/" + AnnouncementBoard.MODULE_ALIAS;
     private static final String MANAGEMENT = "/" + AnnouncementService.MODULE_ALIAS;
 

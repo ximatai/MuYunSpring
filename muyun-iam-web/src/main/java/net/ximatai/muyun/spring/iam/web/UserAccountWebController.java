@@ -1,5 +1,9 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.iam.role.RoleAssignmentType;
+import net.ximatai.muyun.spring.iam.role.RoleMembershipService;
+import net.ximatai.muyun.spring.web.BusinessMutationResultSupport;
+import net.ximatai.muyun.spring.web.BusinessMutation;
 import jakarta.servlet.http.HttpServletRequest;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.PageRequest;
@@ -228,8 +232,41 @@ public class UserAccountWebController extends StaticModuleWebControllerAdapter<U
             UserAccount record = RecordReadSupport.requireVisible(UserAccountService.MODULE_ALIAS, id,
                     service().selectForView(id));
             requireMenuEntryRecord(PlatformAction.VIEW, record);
-            return WebOutputSupport.record(service(), record, FieldOutputContext.VIEW);
+            UserAccount visible = WebOutputSupport.record(service(), record, FieldOutputContext.VIEW);
+            return staticRecordReadProjectionService == null ? visible
+                    : staticRecordReadProjectionService.projectDetail(service(), visible);
         });
+    }
+
+    private RoleMembershipService memberships;
+
+    @Autowired
+    void setMemberships(RoleMembershipService memberships) {
+        this.memberships = memberships;
+    }
+
+    @GetMapping("/{id}/roles")
+    @CustomActionEndpoint(value = "manageRoles", title = "管理账号角色", level = PlatformActionLevel.RECORD,
+            dataAuth = true, recordIdPathVariable = "id")
+    public RoleMembershipService.PersonRoles personRoles(@PathVariable String id) {
+        return MutationTenantScopeExecutor.forExistingRecord(this, id, () -> webScope(() -> memberships.forPerson(id, RoleAssignmentType.ACCOUNT)));
+    }
+
+    @PostMapping("/{id}/roles")
+    @CustomActionEndpoint(value = "manageRoles", title = "管理账号角色", level = PlatformActionLevel.RECORD,
+            dataAuth = true, recordIdPathVariable = "id")
+    @BusinessMutation
+    public int changePersonRoles(@PathVariable String id, @RequestBody RoleMembershipService.Changes request) {
+        return MutationTenantScopeExecutor.forExistingRecord(this, id, () -> webScope(() -> {
+            int count = memberships.changePerson(id, RoleAssignmentType.ACCOUNT, request);
+            if (count > 0) {
+                BusinessMutationResultSupport.successCollectionChanged("iam.role.members-saved", "角色成员已保存",
+                        net.ximatai.muyun.spring.iam.role.RoleService.MODULE_ALIAS);
+            } else {
+                BusinessMutationResultSupport.success("iam.role.members-saved", "角色成员已保存");
+            }
+            return count;
+        }));
     }
 
     @PostMapping("/changePassword/{id}")

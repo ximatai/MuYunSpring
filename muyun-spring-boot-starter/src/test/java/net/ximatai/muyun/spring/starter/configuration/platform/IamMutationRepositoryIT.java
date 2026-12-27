@@ -45,7 +45,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.PostgreSQLContainer;
+import net.ximatai.muyun.spring.platform.support.TestDatabase;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -64,7 +64,7 @@ import static org.mockito.Mockito.*;
         "muyun.database.repository-schema-mode=ENSURE", "muyun.runtime.mode=development"
 })
 class IamMutationRepositoryIT {
-    @Container static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+    @Container static final TestDatabase postgres = new TestDatabase();
     private static final String TENANT = "iam-mutation-it";
     private static final CurrentUser ACTOR = CurrentUser.tenantUser("operator", "Operator", TENANT);
     private static final ActionExecutionPolicy POLICY = new ActionExecutionPolicy("employeeAccounts",

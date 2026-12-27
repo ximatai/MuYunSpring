@@ -85,6 +85,10 @@ public record StaticModuleActionDefinition(
     }
 
     public static StaticModuleActionDefinition platformAction(PlatformAction action) {
+        return platformAction(action, true);
+    }
+
+    public static StaticModuleActionDefinition platformAction(PlatformAction action, boolean supportsDataScope) {
         return new StaticModuleActionDefinition(
                 action.code(),
                 action.permissionActionCode(),
@@ -93,7 +97,7 @@ public record StaticModuleActionDefinition(
                 null,
                 EntityActionAccessMode.valueOf(action.accessMode().name()),
                 action.actionAuth(),
-                action.dataAuth(),
+                action.dataAuthFor(supportsDataScope),
                 action.defaultGrantPolicy(),
                 null,
                 null, false

@@ -5,12 +5,40 @@ import net.ximatai.muyun.spring.web.WebListQuerySummaryItem;
 import net.ximatai.muyun.spring.web.WebPageResponse;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class StaticModuleWebWireValuesTest {
+    @Test
+    void addsDetailFieldsOnlyToTheirOriginalResponseWithoutOverwritingSerializedValues() {
+        var attrs = new ServletRequestAttributes(new MockHttpServletRequest());
+        var previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(attrs);
+        try {
+            var mapper = new ObjectMapper();
+            var record = Map.of("id", "1", "name", "visible", "amount", 12L);
+            var other = new java.util.LinkedHashMap<>(record);
+            StaticModuleWebWireValues.markDetail(record, Map.of("name", "overwrite", "employeeNo", "E100"));
+            assertThat(StaticModuleWebWireValues.detailFields(other, attrs)).isEmpty();
+            var fields = StaticModuleWebWireValues.detailFields(record, attrs);
+            var output = mapper.valueToTree(StaticModuleWebWireValues.adapt(record,
+                    Map.of("amount", FieldValueType.LONG), fields, mapper));
+            assertThat(output.path("name").asText()).isEqualTo("visible");
+            assertThat(output.path("employeeNo").asText()).isEqualTo("E100");
+            assertThat(output.path("amount").isTextual()).isTrue();
+            assertThat(record.containsKey("employeeNo")).isFalse();
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+            attrs.requestCompleted();
+        }
+    }
+
     @Test void rendersScientificDecimalsAsExactPlainTextIncludingNestedRecordsAndPages() {
         var mapper = new ObjectMapper();
         var original = Map.of("amount", new java.math.BigDecimal("1.2E+2"),
