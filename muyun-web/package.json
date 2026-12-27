@@ -1,7 +1,7 @@
 {
   "name": "muyun-web",
   "private": true,
-  "version": "0.26.48-SNAPSHOT",
+  "version": "0.26.49-SNAPSHOT",
   "type": "module",
   "engines": {
     "node": ">=22.23.0"
