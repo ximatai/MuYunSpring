@@ -251,6 +251,9 @@ export function roleHttp(respond?: (request: HttpRequestOptions) => unknown) {
         return { records: [], pages: 1, pageNum: 1, totalKnown: true } as T;
       if (path.endsWith('/form-defaults'))
         return { ownerScopeType: 'tenant', ownerScopeId: 'tenant1', sharePolicy: 'tenant' } as T;
+      if (path === '/iam.role/shared') return [] as T;
+      if (path.startsWith('/iam.role/shared/') && path.endsWith('/overview'))
+        return { roleId: path.split('/').at(-2), modules: [], memberPermissions: [] } as T;
       if (path === '/iam.role/query')
         return {
           records: roles.map((r) => ({

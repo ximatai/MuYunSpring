@@ -207,6 +207,8 @@ class IamWorkflowIdentityResolverTest {
         position.setTenantId("tenant-a"); position.setOrganizationId("org"); position.setEnabled(true); positionRows.put(position.getId(), position);
         var grant = new EmploymentRoleGrant(); grant.setTenantId("tenant-a"); grant.setRoleId("role");
         grant.setEmployeePositionId("position"); grant.setEnabled(true); employmentGrantRows.add(grant);
+        when(roles.suppliesEmploymentRole(org.mockito.ArgumentMatchers.eq(grant), org.mockito.ArgumentMatchers.eq(position),
+                org.mockito.ArgumentMatchers.eq(List.of("role")), org.mockito.ArgumentMatchers.any())).thenReturn(true);
         var rule = new WorkflowParticipantRule("ROLE", List.of("role"), null, null, 0, false);
         assertThat(resolver.resolve(rule, "origin", "org")).containsExactly("first");
         grant.setExpiresAt(java.time.Instant.EPOCH);

@@ -804,6 +804,8 @@ public class DynamicRecordWebController implements
                 applyRecordScopeForCreate(normalized);
                 validateWritableSaveFields(normalized, "");
                 validateUiSave(DynamicWebRequest.moduleAlias(), normalized);
+                net.ximatai.muyun.spring.platform.web.RecordSaveRequestSupport.applyCreateOrganization(
+                        DynamicWebRequest.moduleAlias(), normalized);
                 String id = service().insert(normalized);
                 syncAttachmentsIfPresent(DynamicWebRequest.moduleAlias(), id, normalized);
                 DynamicRecord saved = detailOutput(service().select(id));

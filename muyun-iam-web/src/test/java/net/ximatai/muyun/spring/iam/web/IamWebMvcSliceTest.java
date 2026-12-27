@@ -160,6 +160,9 @@ class IamWebMvcSliceTest {
     private OrganizationService organizationService;
 
     @MockitoBean
+    private net.ximatai.muyun.spring.iam.organization.OrganizationModulePolicy modulePolicy;
+
+    @MockitoBean
     private DepartmentService departmentService;
 
     @MockitoBean

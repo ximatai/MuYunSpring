@@ -557,6 +557,34 @@ public class RoleWebController extends WebSupport<RoleService> implements
 
     public record CopyRequest(String title) {}
 
+    @GetMapping("/shared")
+    @ActionEndpoint(PlatformAction.QUERY)
+    public List<RoleWorkspaceService.SharedRole> sharedRoles(@RequestParam String selectionKey) {
+        var target = requireRoleScopeSelectionFacade().sharedRoleScope(selectionKey);
+        if (target.type() != RoleOwnerScopeType.ORGANIZATION) return List.of();
+        return MutationTenantScopeExecutor.forAuthoritativeTenantScope(target.tenantId(), () -> workspace.shared(target.id()));
+    }
+
+    @GetMapping("/shared/{organizationId}/{roleId}/overview")
+    @ActionEndpoint(PlatformAction.QUERY)
+    public RoleWorkspaceService.Workspace sharedOverview(@PathVariable String organizationId, @PathVariable String roleId) {
+        var target = requireRoleScopeSelectionFacade().sharedRoleScope("organization:" + organizationId);
+        return MutationTenantScopeExecutor.forAuthoritativeTenantScope(target.tenantId(),
+                () -> workspace.sharedOverview(target.id(), roleId));
+    }
+
+    @PostMapping("/shared/{organizationId}/{roleId}/copy")
+    @ActionEndpoint(PlatformAction.CREATE)
+    @BusinessMutation
+    public String localCopy(@PathVariable String organizationId, @PathVariable String roleId,
+                            @RequestBody CopyRequest request) {
+        var target = requireRoleScopeSelectionFacade().sharedCopyScope(organizationId);
+        String id = MutationTenantScopeExecutor.forAuthoritativeTenantScope(target.tenantId(),
+                () -> workspace.localCopy(target.id(), roleId, request.title()));
+        reportGrantMutation("iam.role.copied", "角色已复制", true);
+        return id;
+    }
+
     @PostMapping("/permissions/explain")
     @CustomActionEndpoint(value = "explainPermissions", title = "解释权限", level = PlatformActionLevel.LIST)
     public RolePermissionExplanation explainPermissions(@RequestBody PermissionExplanationRequest request) {

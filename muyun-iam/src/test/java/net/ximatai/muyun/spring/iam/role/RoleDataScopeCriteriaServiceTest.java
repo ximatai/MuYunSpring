@@ -4,7 +4,15 @@ import net.ximatai.muyun.database.core.metadata.DBInfo;
 import net.ximatai.muyun.database.core.orm.CompiledCriteria;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.CriteriaSqlCompiler;
+import net.ximatai.muyun.spring.ability.OrganizationBoundAbility;
+import net.ximatai.muyun.spring.ability.StandardBusinessService;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
+import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
+import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaService;
+import net.ximatai.muyun.spring.iam.user.UserAccount;
+import net.ximatai.muyun.spring.iam.user.UserAccountDao;
+import net.ximatai.muyun.spring.platform.reference.StaticAbilityCatalog;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import net.ximatai.muyun.spring.common.identity.ActingContext;
 import net.ximatai.muyun.spring.common.identity.ActingContextHolder;
 import net.ximatai.muyun.spring.common.identity.BusinessPrincipal;
@@ -37,6 +45,49 @@ import static org.mockito.Mockito.when;
 
 class RoleDataScopeCriteriaServiceTest {
     private final CriteriaSqlCompiler compiler = new CriteriaSqlCompiler();
+
+    @Test
+    void grantAuthorityUsesFinalPermissionCodesIndependentlyOfReviewWarnings() {
+        assertThat(RoleAdministrationPolicy.reserved(new GrantableAction("sales.contract", "approveAccess",
+                "managePermissions", "Access", true, true))).isTrue();
+        assertThat(RoleAdministrationPolicy.reserved(new GrantableAction("iam.organization", "changeModules",
+                "manageModuleAccess", "Modules", true, true))).isTrue();
+        assertThat(RoleAdministrationPolicy.reserved(GrantableAction.ofPlatformDefaults("sales.contract",
+                PlatformAction.EXPORT))).isFalse();
+    }
+
+    @Test
+    void staticOrganizationBoundarySurvivesDisabledActionScopeAndMissingEmploymentContext() {
+        var roles = mock(RoleService.class);
+        var organizations = mock(OrganizationService.class);
+        when(organizations.selfAndDescendantIds("east")).thenReturn(List.of("east", "branch"));
+        var scopes = new RoleDataScopeCriteriaService(roles, mock(RoleActionExecutionPolicyService.class),
+                mock(TenantAdminImplicitGrantPolicy.class), Optional.of(organizations), Optional.empty(), Optional.empty());
+        class BoundService extends StandardBusinessService<UserAccount> implements OrganizationBoundAbility<UserAccount> {
+            BoundService() { super("sales.contract", UserAccount.class, mock(UserAccountDao.class)); }
+            @Override public DataScopeCriteriaService getDataScopeCriteriaService() { return scopes; }
+        }
+        var service = new BoundService();
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("statics", new StaticAbilityCatalog(List.of(service)));
+        scopes.models(beans.getBeanProvider(StaticAbilityCatalog.class), null);
+        var policy = ActionExecutionPolicy.standard(PlatformAction.VIEW, false);
+        var source = effectiveRoleGrant("reader", RoleAssignmentType.EMPLOYMENT, "job", "east", "sales", "job");
+        var missing = effectiveRoleGrant("missing", RoleAssignmentType.EMPLOYMENT, "other", null, null, "other");
+        when(roles.effectiveActionGrantsWithContext("user", "sales.contract", "view"))
+                .thenReturn(List.of(effectiveActionGrant(grant(DataScopePolicy.NONE, "reader"), source),
+                        effectiveActionGrant(grant(DataScopePolicy.ALL, "missing"), missing)))
+                .thenReturn(List.of(effectiveActionGrant(grant(DataScopePolicy.ALL, "missing"), missing)));
+        try (var ignored = CurrentUserContext.use(CurrentUser.tenantUser("user", "User", "tenant", "west"))) {
+            var result = service.readScopeByPolicy(policy, Criteria.of().eq("title", "contract"));
+            assertThat(result.restricted()).isTrue();
+            assertThat(result.crossTenant()).isFalse();
+            var sql = compile(result.criteria());
+            assertThat(sql.getSql()).contains("authOrganizationId", "title", " AND ");
+            assertThat(sql.getParams()).containsValue("east").containsValue("branch").doesNotContainValue("west");
+            assertThat(compile(service.readScopeByPolicy(policy, Criteria.of()).criteria()).getSql()).contains("1 = 0");
+        }
+    }
 
     @Test
     void shouldDenyWhenUserHasNoActionGrant() {

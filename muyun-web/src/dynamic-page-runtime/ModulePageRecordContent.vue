@@ -24,6 +24,8 @@ import type {
   ModulePageFormFieldPolicy,
 } from './modulePageEnhancements';
 import ModulePageDetailRelations from './ModulePageDetailRelations.vue';
+import { CreateOrganizationField } from '@muyun/platform-components';
+import type { CreateOrganizationState } from '@muyun/platform-components';
 import RecordFormSurface from './RecordFormSurface.vue';
 
 const language = useLanguageContext();
@@ -40,6 +42,7 @@ const props = defineProps<{
   detailDisplayFields: Map<string, RecordFormFieldDescriptor>;
   formFields: Map<string, RecordFormFieldDescriptor>;
   formSessionKey: number;
+  createOrganization?: CreateOrganizationState;
   validationRequestKey: number;
   pickerConfigs: Record<string, RecordFormFieldPickerConfig>;
   saving?: boolean;
@@ -56,6 +59,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  'select-organization': [id: string];
+  'reload-organizations': [];
   'update:field': [fieldName: string, value: RecordFormFieldValue];
   'validity-change': [validity: { valid: boolean; pending?: boolean }];
   'reference-display-change': [
@@ -154,6 +159,13 @@ function updateChildren(
     </ul>
     <small v-if="saveError.traceId">{{ saveError.traceId }}</small>
   </div>
+  <CreateOrganizationField
+    v-if="mode === 'create' && createOrganization"
+    :state="createOrganization"
+    :disabled="saving"
+    @select="emit('select-organization', $event)"
+    @retry="emit('reload-organizations')"
+  />
   <RecordFormSurface
     v-if="mode !== 'view'"
     :server-errors="serverFieldErrors"

@@ -54,7 +54,7 @@ final class ApprovalMutationSupport {
         return PlatformAbilityDispatcher.inMutationTransaction(() -> {
             try (var action = ActionExecutionContextHolder.use(ActionExecutionContext.ofPolicy(
                     service.getModuleAlias(), policy, Set.of(id), CurrentUserContext.currentUser()))) {
-                if (service instanceof DataScopeAbility<?> scoped && policy.requiresDataScope()) {
+                if (service instanceof DataScopeAbility<?> scoped && (policy.requiresDataScope() || scoped.organizationBound())) {
                     var proof = scoped.verifyMutationScope(service.getModuleAlias(), policy, PlatformAction.UPDATE, Set.of(id));
                     return VerifiedMutationScopeExecutor.execute(service, PlatformAction.UPDATE, Set.of(id), proof,
                             () -> updateRecord(service, id, state));

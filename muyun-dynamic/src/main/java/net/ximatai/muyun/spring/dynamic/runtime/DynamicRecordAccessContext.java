@@ -104,13 +104,21 @@ final class DynamicRecordAccessContext {
         return actionPolicy(entityActionDescriptor(moduleAlias, entityAlias, actionCode));
     }
 
+    boolean requiresRecordScope(String moduleAlias, ActionExecutionPolicy policy) {
+        return policy.requiresDataScope() || organizationBound(moduleAlias);
+    }
+
+    private boolean organizationBound(String moduleAlias) {
+        return runtime.registry().organizationBound(moduleAlias);
+    }
+
     DataScopeCriteriaResult actionCriteriaScope(String moduleAlias,
                                                 String entityAlias,
                                                 ActionExecutionPolicy policy,
                                                 Criteria criteria,
                                                 Collection<String> recordIds) {
         if (!supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
-                || !policy.requiresDataScope()
+                || !requiresRecordScope(moduleAlias, policy)
                 || (criteria == null && !normalizeRecordIds(recordIds).isEmpty())) {
             return null;
         }
@@ -209,7 +217,7 @@ final class DynamicRecordAccessContext {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Set<String> normalized = normalizeRecordIds(recordIds);
-        if (!policy.requiresDataScope() || normalized.isEmpty()) {
+        if (!requiresRecordScope(moduleAlias, policy) || normalized.isEmpty()) {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Criteria idCriteria = normalized.size() == 1
@@ -317,6 +325,9 @@ final class DynamicRecordAccessContext {
     }
 
     DataScopeCriteriaResult readScope(String moduleAlias, ActionExecutionPolicy policy, Criteria criteria) {
+        if (organizationBound(moduleAlias) && !dataScopeCriteriaService.organizationBound(moduleAlias)) {
+            throw new PlatformAccessDeniedException("Organization boundary is unavailable: " + moduleAlias);
+        }
         return dataScopeCriteriaService.resolveReadScope(moduleAlias, policy,
                 criteria == null ? Criteria.of() : criteria,
                 CurrentUserContext.currentUser());
@@ -325,7 +336,7 @@ final class DynamicRecordAccessContext {
     Map<String, DynamicRecord> visibleActionRecords(String moduleAlias, String entityAlias,
                                                      ActionExecutionPolicy policy, Set<String> recordIds) {
         Criteria criteria = idsCriteria(recordIds);
-        if (!policy.requiresDataScope() || !supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)) {
+        if (!requiresRecordScope(moduleAlias, policy) || !supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)) {
             Map<String, DynamicRecord> records = actionRecords(moduleAlias, entityAlias,
                     DataScopeCriteriaResult.unrestricted(criteria), recordIds);
             if (records.size() != recordIds.size()) {

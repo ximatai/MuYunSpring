@@ -32,6 +32,12 @@ WHERE r.id IS NULL OR p.permission_code IS NULL OR a.module_alias = 'iam.role'
    OR (p.uses_scope AND coalesce(a.data_scope_policy, 'none') = 'none')
 ORDER BY r.tenant_id, a.role_id, a.module_alias, a.action_code;
 
+-- 旧版会对未接入数据范围的回收站也发布 data_auth。按新版模型能力核对显式覆盖。
+SELECT 'review_recycle_override' AS finding, module_alias, data_auth, data_auth_override, enabled, deleted
+FROM public.platform_module_action
+WHERE action_code = 'recycleBinQuery' AND data_auth_override IS NOT NULL
+ORDER BY module_alias;
+
 -- 同一共享角色在不同租户的绑定上限分别核对。
 SELECT 'account_limit' AS finding, tenant_id, role_id, management_scope_type, management_scope_id,
        enabled, deleted, count(*) AS assignments

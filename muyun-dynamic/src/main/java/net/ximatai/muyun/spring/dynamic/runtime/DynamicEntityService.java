@@ -227,6 +227,11 @@ public class DynamicEntityService implements
     }
 
     @Override
+    public boolean organizationBound() {
+        return dao.getEntity().supports(EntityCapability.ORGANIZATION_BOUND);
+    }
+
+    @Override
     public String getModuleAlias() {
         return moduleAlias;
     }
@@ -372,6 +377,10 @@ public class DynamicEntityService implements
     @Override
     public void beforeUpdate(DynamicRecord record, DynamicRecord existing) {
         rejectWriteProtectedFields(record);
+        if (organizationBound() && existing != null && record.getAuthOrganizationId() == null
+                && !record.isExplicitlySet(PlatformAbilityFields.AUTH_ORGANIZATION_FIELD)) {
+            record.setAuthOrganizationId(existing.getAuthOrganizationId());
+        }
         lifecycle.beforeUpdate(record);
         DynamicFormulaRuntime formulaRuntime = capabilityRuntimes.formula();
         if (formulaRuntime.hasBeforeUpdateRules(record)) {

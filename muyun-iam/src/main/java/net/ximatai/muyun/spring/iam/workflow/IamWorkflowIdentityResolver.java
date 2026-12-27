@@ -80,7 +80,8 @@ public class IamWorkflowIdentityResolver implements WorkflowIdentityResolver {
                 if (!grant.effectiveAt(now)) continue;
                 var position = tenantRecord(positions.select(grant.getEmployeePositionId()));
                 if (EmployeePosition.activeForAuthorization(position)
-                        && (organizationId == null || organizationId.equals(position.getOrganizationId())))
+                        && (organizationId == null || organizationId.equals(position.getOrganizationId()))
+                        && roles.suppliesEmploymentRole(grant, position, roleIds, now))
                     ids.addAll(userIds(List.of(position.getEmployeeId())));
             }
         }

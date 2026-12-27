@@ -23,6 +23,11 @@ public class EmploymentRoleGrant extends RoleGrant {
             comment = "Employee position id")
     private String employeePositionId;
 
+    /** A delegated use of a shared definition, distinct from an independent tenant assignment. */
+    @Column(name = "shared_assignment", type = ColumnType.BOOLEAN, nullable = false,
+            comment = "Granted through shared role")
+    private Boolean sharedAssignment = false;
+
     @Column(name = "source", type = ColumnType.VARCHAR, length = 16, nullable = false,
             comment = "manual or directory", defaultVal = @Default(varchar = "manual"))
     private String source = "manual";

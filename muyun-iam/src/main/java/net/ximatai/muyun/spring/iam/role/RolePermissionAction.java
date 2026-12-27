@@ -47,7 +47,7 @@ public record RolePermissionAction(
 
     public boolean isSensitive() {
         if (switch (permissionActionCode) {
-            case "rolePermissions", "accountRoleGrants", "employmentRoleGrants", "manageRoles" -> true;
+            case "rolePermissions", "accountRoleGrants", "employmentRoleGrants", "manageRoles", "manageModuleAccess" -> true;
             default -> false;
         }) return true;
         return PlatformAction.fromCode(permissionActionCode).map(action -> switch (action) {

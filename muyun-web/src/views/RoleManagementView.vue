@@ -36,6 +36,7 @@ const {
   current,
   group,
   managed,
+  shared,
   tab,
   tabs,
   filter,
@@ -272,12 +273,26 @@ function collapse(key: string) {
             />
           </template>
           <template v-else-if="canCopy" #actions>
-            <UiButton class="copy-role" :disabled="!editable" @click="begin('copy')">
+            <UiButton class="copy-role" :disabled="busy" @click="begin('copy')">
               {{ t('platform.role.copy', '复制角色') }}
             </UiButton>
           </template>
           <div class="role-content">
-            <p v-if="managed" class="callout">{{ purpose }}</p>
+            <p v-if="shared" class="callout">
+              <strong>{{
+                t('platform.role.maintainer', '维护方 · {owner}', {
+                  owner: current.ownerTitle || t('platform.organization.admin', '租户管理员'),
+                })
+              }}</strong>
+              ·
+              {{
+                t(
+                  'platform.role.shared-use',
+                  '公共角色由上级维护。可直接分配给任职，或复制为本机构独立维护的私有角色。',
+                )
+              }}
+            </p>
+            <p v-else-if="managed" class="callout">{{ purpose }}</p>
             <p v-else-if="!isEnabled && !target" class="callout">
               {{ t('platform.role.disabled-help', '此角色已停用。重新启用后可以配置权限和成员。') }}
             </p>
@@ -306,6 +321,7 @@ function collapse(key: string) {
                 v-model:filter="moduleFilters.filter"
                 class="body"
                 :draft="draft"
+                :restricted-at="definition?.restrictedAt"
                 :summary="summary"
                 :client="client"
                 :disabled="!editable"
@@ -353,16 +369,18 @@ function collapse(key: string) {
                 <RolePermissionOverviewPanel
                   v-else-if="tab === 'overview' && definition"
                   :roles="definition.memberPermissions"
+                  :restricted-at="definition.restrictedAt"
                   :modules="definition.modules"
                 />
                 <template v-else-if="tab === 'settings'">
                   <RoleSettingsFields
                     v-model:record="settings"
                     :scope="selection?.label"
+                    :shared="shared"
                     :candidates="groupCandidates"
                     :disabled="!editable || !may('update')"
                   />
-                  <div v-if="!managed && !target" class="lifecycle">
+                  <div v-if="!managed && !shared && !target" class="lifecycle">
                     <UiButton
                       v-if="isEnabled && may('disable')"
                       :disabled="busy"
@@ -403,7 +421,9 @@ function collapse(key: string) {
                   {{ t('platform.role.review-save', '核对并保存') }}
                 </UiButton>
               </footer>
-              <footer v-else-if="(tab === 'settings' || tab === 'group') && !managed && may('update')">
+              <footer
+                v-else-if="(tab === 'settings' || tab === 'group') && !managed && !shared && may('update')"
+              >
                 <p>{{ settingsDirty ? t('platform.role.unsaved', '有未保存的修改') : '' }}</p>
                 <UiButton :disabled="!editable || !settingsDirty" @click="reset">
                   {{ t('platform.role.reset', '撤销修改') }}
@@ -479,6 +499,7 @@ function collapse(key: string) {
       <RoleSettingsFields
         v-model:record="creating.record"
         :mode="creating.mode"
+        :shared-copy="shared"
         :disabled="saving"
         :scope="selection?.label"
         :candidates="groupCandidates"

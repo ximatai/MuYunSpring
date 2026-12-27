@@ -10,6 +10,8 @@ import RoleGroupMemberSelector from './RoleGroupMemberSelector.vue';
 const props = defineProps<{
   record: Role;
   mode?: RoleFormMode;
+  sharedCopy?: boolean;
+  shared?: boolean;
   disabled?: boolean;
   scope?: string;
   candidates: Role[];
@@ -63,7 +65,17 @@ const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() =>
         @update:value="change({ title: $event })"
       />
     </label>
-    <p v-if="mode === 'copy'">
+    <p v-if="mode === 'copy' && sharedCopy">
+      <strong>{{ t('platform.role.copy-target', '复制到「{target}」', { target: scope || '' }) }}</strong
+      ><br />
+      {{
+        t(
+          'platform.role.shared-copy',
+          '副本归当前机构私有，不复制成员，也不会跟随原角色变化。权限无法完整复制时会取消创建。',
+        )
+      }}
+    </p>
+    <p v-else-if="mode === 'copy'">
       {{
         t(
           'platform.role.copy-info',
@@ -114,7 +126,11 @@ const shareOptions = computed<{ label: string; value: RoleSharePolicy }[]>(() =>
       <details :open="!mode">
         <summary>{{ t('platform.role.advanced', '高级设置') }}</summary>
         <div class="assignment">
-          <span>{{ t('platform.navigator.management-scope', '管理范围') }}</span
+          <span>{{
+            shared
+              ? t('platform.role.using-organization', '使用机构')
+              : t('platform.navigator.management-scope', '管理范围')
+          }}</span
           ><strong>{{ scope }}</strong>
         </div>
         <label

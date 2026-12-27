@@ -354,7 +354,12 @@ class StaticModuleDefinitionScannerTest {
                 assertThat(definition.entryRoute()).isBlank();
                 assertThat(definition.actions()).extracting(StaticModuleActionDefinition::actionCode)
                         .containsExactly("menu", "create", "view", "update", "delete", "query",
-                                "tree", "sort", "enable", "disable", "reference");
+                                "tree", "sort", "enable", "disable", "reference", "manageModuleAccess");
+                assertThat(definition.actions()).filteredOn(action -> "manageModuleAccess".equals(action.actionCode()))
+                        .singleElement().satisfies(action -> {
+                            assertThat(action.actionAuth()).isTrue();
+                            assertThat(action.dataAuth()).isTrue();
+                        });
             });
             assertThat(byAlias.get("iam.department")).satisfies(definition -> {
                 assertThat(definition.tenantRequired()).isTrue();

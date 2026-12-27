@@ -273,6 +273,10 @@ public class DynamicModuleOverviewModeService {
     }
 
     private void validate(DynamicModuleOverviewMode mode, Set<EntityCapability> capabilities) {
+        if (capabilities.contains(EntityCapability.ORGANIZATION_BOUND) && !capabilities.contains(EntityCapability.DATA_SCOPE)) {
+            throw PlatformErrors.badRequestText(TextReference.code(
+                    "platform.metadata.organization-bound-requires-scope", "机构归属需要启用数据范围字段"));
+        }
         boolean tree = capabilities.contains(EntityCapability.TREE);
         if (mode == DynamicModuleOverviewMode.TREE_CARD && (!tree || !capabilities.contains(EntityCapability.SORT))) {
             throw PlatformErrors.badRequestText(TextReference.code(

@@ -2052,6 +2052,7 @@ export interface RolePermissionWorkspace {
   matrix?: RolePermissionMatrix;
   catalog?: RoleDataScopePolicyCatalog;
   memberPermissions: RolePermissionDefinition[];
+  restrictedAt?: Record<string, string>;
 }
 
 export interface EffectiveRoleGrant {
@@ -2100,6 +2101,13 @@ export interface RolePermissionExplanation {
   decision: string;
   roles: EffectiveRoleGrant[];
   actionRoleIds: string[];
+  blockedSources?: Array<{
+    grantId: string;
+    roleId: string;
+    source: string;
+    restrictedAt: string;
+    issuer?: string;
+  }>;
   recordResult: 'NOT_REQUESTED' | 'ACTION_DENIED' | 'MATCHED' | 'OUTSIDE_SCOPE_OR_MISSING' | 'UNSUPPORTED';
   scopes: Array<{
     actionCode: string;
@@ -2117,6 +2125,7 @@ export interface RolePermissionExplanation {
       | 'INVALID_ACCOUNT_SCOPE'
       | 'FIELD_OR_IDENTITY_UNAVAILABLE'
       | 'MANAGEMENT_SCOPE_UNAVAILABLE'
+      | 'ORGANIZATION_UNAVAILABLE'
       | 'REFERENCE_UNAVAILABLE';
     matched?: boolean;
   }>;

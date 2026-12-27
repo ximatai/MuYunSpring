@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.dynamic.runtime;
 
+import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.dynamic.metadata.EntityDefinition;
 import net.ximatai.muyun.spring.dynamic.metadata.ModuleDefinition;
 import net.ximatai.muyun.spring.dynamic.metadata.ModuleDefinitionException;
@@ -49,6 +50,11 @@ public class DynamicModuleRegistry {
         ModuleDefinition removed = modules.remove(moduleAlias);
         snapshot = Map.copyOf(modules);
         return Optional.ofNullable(removed);
+    }
+
+    public synchronized boolean organizationBound(String moduleAlias) {
+        var module = modules.get(moduleAlias);
+        return module != null && module.entities().stream().anyMatch(entity -> entity.supports(EntityCapability.ORGANIZATION_BOUND));
     }
 
     public synchronized Optional<ModuleDefinition> findModule(String moduleAlias) {

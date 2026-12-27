@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
+import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
+import net.ximatai.muyun.spring.common.model.capability.DataScopeCapable;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import net.ximatai.muyun.spring.common.model.contract.EntityContract;
@@ -14,6 +17,7 @@ import java.util.function.Supplier;
 /** Narrow bridge installed by MVC; ordinary saves retain their existing contract. */
 public final class RecordSaveRequestSupport {
     public static final String HEADER = "X-Muyun-Save-Request";
+    public static final String CREATE_ORGANIZATION = "X-MuYun-Create-Organization";
     static final String ATTRIBUTE = RecordSaveRequestSupport.class.getName();
     private final RecordSaveReceiptService receipts;
     private final ObjectMapper mapper;
@@ -34,7 +38,7 @@ public final class RecordSaveRequestSupport {
         if (support == null) throw new IllegalStateException("Reliable record saves are unavailable");
         Map<String, String> headers = new TreeMap<>();
         for (String name : java.util.List.of("X-MuYun-Tenant-Id", "X-MuYun-Page-Context",
-                "X-MuYun-Page-Selection", "X-MuYun-Menu-Id", PageContextScopePolicy.RECORD_CONTEXT_HEADER)) {
+                "X-MuYun-Page-Selection", "X-MuYun-Menu-Id", CREATE_ORGANIZATION, PageContextScopePolicy.RECORD_CONTEXT_HEADER)) {
             String value = request.getHeader(name);
             if (value != null) headers.put(name, value);
         }
@@ -44,6 +48,19 @@ public final class RecordSaveRequestSupport {
         envelope.set("scope", support.mapper.valueToTree(headers));
         String digest = RecordSaveReceiptService.digest(canonical(envelope));
         return support.receipts.execute(requestId, controller.webScopeName(), action, digest, save, controller::view);
+    }
+
+    /** Bind only after validating ordinary form fields. The service authorizes the selected organization again. */
+    public static void applyCreateOrganization(String moduleAlias, EntityContract record) {
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) return;
+        String id = attributes.getRequest().getHeader(CREATE_ORGANIZATION);
+        if (id == null) return;
+        if (id.isBlank() || !(record instanceof DataScopeCapable scoped)
+                || !PlatformAbilityRuntime.dataScopeCriteriaService().organizationBound(moduleAlias)
+                || (scoped.getAuthOrganizationId() != null && !id.equals(scoped.getAuthOrganizationId()))) {
+            throw new PlatformAccessDeniedException("Invalid create organization");
+        }
+        scoped.setAuthOrganizationId(id);
     }
 
     public static SaveReceipt lookup(CrudWeb<?, ?> controller, String requestId) {

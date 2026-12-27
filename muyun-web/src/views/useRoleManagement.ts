@@ -18,7 +18,7 @@ import type { RoleMembersTarget } from './roleMembersWorkspaceView';
 import { rolePresentation } from './rolePresentation';
 
 export type RoleTab = 'permissions' | 'scopes' | 'group' | 'members' | 'overview' | 'settings';
-type IdentifiedRole = Role & { id: string };
+type IdentifiedRole = Role & { id: string; targetOrganizationId?: string; ownerTitle?: string };
 interface ScopeSelection {
   key: string;
   label: string;
@@ -94,14 +94,21 @@ export function useRoleManagement(target?: RoleMembersTarget) {
   const canInspect = computed(() => context.can('explainPermissions') === true);
   const canCreate = computed(() => context.can('create') === true && !!selection.value);
   const may = (code: string) => !!current.value && context.can(code, current.value.id) === true;
-  const editable = computed(() => !managed.value && !busy.value);
-  const canPermissions = computed(() => isEnabled.value && may('rolePermissions'));
+  const shared = computed(() => !!current.value?.targetOrganizationId);
+  const editable = computed(() => !shared.value && !managed.value && !busy.value);
+  const canPermissions = computed(() => !shared.value && isEnabled.value && may('rolePermissions'));
   const canMembers = computed(
     () =>
       isEnabled.value &&
       may(current.value?.assignmentType === 'account' ? 'accountRoleGrants' : 'employmentRoleGrants'),
   );
-  const canCopy = computed(() => canCreate.value && canPermissions.value && !group.value && !managed.value);
+  const canCopy = computed(
+    () =>
+      canCreate.value &&
+      (shared.value ? context.can('rolePermissions') === true : canPermissions.value) &&
+      !group.value &&
+      !managed.value,
+  );
   const groupCandidates = computed(() =>
     roles.value.filter(
       (r) =>
@@ -120,12 +127,17 @@ export function useRoleManagement(target?: RoleMembersTarget) {
       {
         key: 'standard',
         label: t('platform.role.roles', '普通角色'),
-        items: visible.filter((r) => !r.systemManaged && r.roleKind !== 'group'),
+        items: visible.filter((r) => !r.targetOrganizationId && !r.systemManaged && r.roleKind !== 'group'),
       },
       {
         key: 'group',
         label: t('platform.role.groups', '角色组'),
         items: visible.filter((r) => !r.systemManaged && r.roleKind === 'group'),
+      },
+      {
+        key: 'shared',
+        label: t('platform.role.shared-roles', '公共角色'),
+        items: visible.filter((r) => r.targetOrganizationId),
       },
       {
         key: 'managed',
@@ -143,7 +155,7 @@ export function useRoleManagement(target?: RoleMembersTarget) {
         { key: 'scopes', title: t('platform.role.range', '数据范围') },
       );
     if (canMembers.value) items.push({ key: 'members', title: t('platform.role.members', '角色成员') });
-    if (group.value && canPermissions.value)
+    if ((group.value && canPermissions.value) || shared.value)
       items.push({ key: 'overview', title: t('platform.role.overview', '权限概览') });
     items.push({ key: 'settings', title: t('platform.role.settings', '基本设置') });
     return items;
@@ -209,8 +221,8 @@ export function useRoleManagement(target?: RoleMembersTarget) {
       await context.recordActions(role.id);
       if (request !== revision) return;
       if (target) tab.value = 'members';
-      if (canPermissions.value && (!target || canMembers.value)) {
-        const result = await client.workspace(role.id);
+      if (shared.value || (canPermissions.value && (!target || canMembers.value))) {
+        const result = await client.workspace(role.id, role.targetOrganizationId);
         if (request !== revision) return;
         if (result.roleId !== role.id || result.version !== role.version) {
           throw new Error(t('platform.role.stale', '角色已变更，请刷新列表后重试。'));
@@ -272,6 +284,14 @@ export function useRoleManagement(target?: RoleMembersTarget) {
         )
           break;
       }
+      if (!target) {
+        const inherited = await context.http.request<IdentifiedRole[]>({
+          path: '/iam.role/shared',
+          query: { selectionKey: selection.value.key },
+        });
+        if (request !== revision) return;
+        for (const role of inherited) if (!result.has(role.id)) result.set(role.id, role);
+      }
       roles.value = Array.from(result.values());
       const requested = target && result.get(target.roleId);
       if (
@@ -287,7 +307,9 @@ export function useRoleManagement(target?: RoleMembersTarget) {
       }
       const first =
         result.get(id || '') ??
-        roles.value.find((r) => r.enabled !== false && !r.systemManaged && r.roleKind !== 'group') ??
+        roles.value.find(
+          (r) => r.enabled !== false && !r.targetOrganizationId && !r.systemManaged && r.roleKind !== 'group',
+        ) ??
         roles.value[0];
       if (first) {
         loading.value = false;
@@ -392,7 +414,7 @@ export function useRoleManagement(target?: RoleMembersTarget) {
     if (!form || !title || !canCreate.value) return;
     return save(async () => {
       if (form.mode === 'copy') {
-        const result = await client.copy(current.value!.id, title);
+        const result = await client.copy(current.value!.id, title, current.value!.targetOrganizationId);
         return { result, id: typeof result === 'string' ? result : result.data };
       }
       const result = await crud().insert({ ...form.record, title });
@@ -427,10 +449,16 @@ export function useRoleManagement(target?: RoleMembersTarget) {
       !(await confirmAction(
         {
           title: t('platform.role.save-group-title', '确认更改角色配置？'),
-          content: t(
-            'platform.role.save-group-help',
-            '可用范围或包含的角色发生变化，现有成员的权限可能随之变化。',
-          ),
+          content:
+            role.sharePolicy !== settings.value.sharePolicy && settings.value.sharePolicy === 'private'
+              ? t(
+                  'platform.role.withdraw',
+                  '改为私有后，通过共享分配的任职将失效，其他机构的角色组会移除此角色。重新开放后需重新添加。独立分配和私有副本不受影响。',
+                )
+              : t(
+                  'platform.role.save-group-help',
+                  '可用范围或包含的角色发生变化，现有成员的权限可能随之变化。',
+                ),
           okText: t('platform.role.save', '保存'),
         },
         language,
@@ -486,6 +514,7 @@ export function useRoleManagement(target?: RoleMembersTarget) {
     current,
     group,
     managed,
+    shared,
     tab,
     tabs,
     filter,

@@ -1,5 +1,8 @@
 package net.ximatai.muyun.spring.platform.web;
 
+import net.ximatai.muyun.spring.ability.PlatformAbilityRuntime;
+import net.ximatai.muyun.spring.common.platform.ActionExecutionContextHolder;
+import net.ximatai.muyun.spring.common.platform.DataScopeCriteriaService;
 import net.ximatai.muyun.spring.common.platform.ActionEndpoint;
 import net.ximatai.muyun.spring.common.platform.PlatformAction;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +18,15 @@ public class PlatformModuleRuntimeContextWebController {
 
     public PlatformModuleRuntimeContextWebController(PlatformModuleRuntimeContextService contextService) {
         this.contextService = contextService;
+    }
+
+    @GetMapping("/create-organizations")
+    @ActionEndpoint(PlatformAction.CREATE)
+    public java.util.List<DataScopeCriteriaService.OrganizationChoice>
+            createOrganizations(@PathVariable String moduleAlias) {
+        var context = ActionExecutionContextHolder.current().orElseThrow();
+        return PlatformAbilityRuntime.dataScopeCriteriaService()
+                .createOrganizations(moduleAlias, context.actionPolicy(), context.currentUser());
     }
 
     @GetMapping

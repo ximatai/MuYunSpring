@@ -1,3 +1,4 @@
+import { useCreateOrganization } from '@muyun/platform-components';
 import { formCreateDefaults } from './formCreateDefaults';
 import { isRecordSaveRejection } from './recordSaveFeedback';
 import { moduleRecordTitle, recordPresentationLabel } from '@muyun/web-core';
@@ -4195,6 +4196,13 @@ export function useModulePageSession(
     if (editorMode.value === 'create' ? context.can('create') !== true : context.can('update') !== true) {
       return;
     }
+    const organization = createOrganization.value;
+    const createOrganizationId = organization?.selected;
+    if (organization && !createOrganizationId) {
+      if (presentValidation)
+        throw new OperationUsageError(language.t('platform.record.organization-select', '请选择归属机构'));
+      return;
+    }
     const payload = () =>
       recordMutationPayload(draft, formFields.value.values(), context.runtime.snapshot()?.capabilities);
     // Freeze the validation baseline before any asynchronous record-level authorization.
@@ -4222,12 +4230,15 @@ export function useModulePageSession(
       mode === editorMode.value &&
       extension === workspaceDraft.value &&
       draft === editingRecord.value &&
+      organization === createOrganization.value &&
+      createOrganizationId === createOrganization.value?.selected &&
       snapshot === JSON.stringify(payload());
     if (!isCurrent() || mainFormPending.value || !mainFormValid.value || !relationDraftValid.value) return;
     return {
       record,
       mode,
       extension,
+      createOrganizationId,
       snapshot,
       isCurrent,
       requestId: reliableRecordSaveAvailable.value ? (requestId ?? createUuid()) : undefined,
@@ -4250,6 +4261,21 @@ export function useModulePageSession(
       treeResource.value?.resource,
     ]),
   );
+  const {
+    state: createOrganization,
+    select: selectOrganization,
+    reload: reloadOrganizations,
+  } = useCreateOrganization(
+    context.http,
+    context.moduleAlias,
+    computed(() =>
+      editorMode.value === 'create' &&
+      context.runtime.snapshot()?.capabilities?.includes('ORGANIZATION_BOUND')
+        ? JSON.stringify([recordSaveScope.value, formSessionKey.value])
+        : undefined,
+    ),
+  );
+
   function recordSaveReference(
     requestId: string,
   ): Extract<OperationReceiptReference, { kind: 'record-save' }> {
@@ -4481,10 +4507,23 @@ export function useModulePageSession(
       const id = record.id == null ? undefined : String(record.id);
       const result = await (
         extension
-          ? extension.save({ record, mode, recordDirty: detailDirty.value, requestId })
+          ? extension.save({
+              record,
+              mode,
+              recordDirty: detailDirty.value,
+              requestId,
+              createOrganizationId: prepared.createOrganizationId,
+            })
           : mode === 'edit' && id
             ? context.crud.update(id, record, requestId ? { requestId } : undefined)
-            : context.crud.insert(record, requestId ? { requestId } : undefined)
+            : context.crud.insert(
+                record,
+                prepared.createOrganizationId
+                  ? { requestId, createOrganizationId: prepared.createOrganizationId }
+                  : requestId
+                    ? { requestId }
+                    : undefined,
+              )
       ).catch((cause: unknown) => {
         if (isCurrent() && cause instanceof AppError && isRecordSaveRejection(cause)) {
           recordSaveError.value = cause;
@@ -5835,6 +5874,9 @@ export function useModulePageSession(
     canReviewRecordDraft,
     reviewRecordDraft,
     prepareRecordDraftDiscard,
+    createOrganization,
+    selectOrganization,
+    reloadOrganizations,
     recordSaveReviewAvailable,
     editRecord,
     deleteRecord,

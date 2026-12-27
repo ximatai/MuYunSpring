@@ -10,6 +10,7 @@ import {
 import { passwordPolicyPageEnhancement } from './passwordPolicyPageEnhancement';
 import { passwordSecurityPageEnhancement } from './passwordSecurityPageEnhancement';
 import { tenantModulePageEnhancement } from './tenantModulePageEnhancement';
+import OrganizationModuleDrawer from './OrganizationModuleDrawer.vue';
 import { employeeModulePageEnhancement } from './employeeModulePageEnhancement';
 import { userModulePageEnhancement } from './userModulePageEnhancement';
 import { scheduledActionPlanPageEnhancement } from './scheduledActionPlanPageEnhancement';
@@ -35,6 +36,30 @@ configureModulePageEnhancementContributions('platform-admin-runtime', [
   passwordSecurityPageEnhancement,
   tenantModulePageEnhancement,
   employeeModulePageEnhancement,
+  {
+    id: 'iam-organization-module-access',
+    target: { moduleAlias: 'iam.organization' },
+    detail: {
+      actions: [
+        {
+          key: 'organization-module-access',
+          actionCode: 'manageModuleAccess',
+          title: '模块开放',
+          titleKey: 'platform.organization.modules',
+          state: (record) => ({ visible: Boolean(record.id) }),
+          run({ module, record, openDrawer }) {
+            if (!record.id || module.can('manageModuleAccess', String(record.id)) !== true) return;
+            openDrawer({
+              title: '模块开放',
+              titleKey: 'platform.organization.modules',
+              component: OrganizationModuleDrawer,
+              width: 'standard',
+            });
+          },
+        },
+      ],
+    },
+  },
   userModulePageEnhancement,
   tenantCurrencySettingPageEnhancement,
   roleModulePageEnhancement,

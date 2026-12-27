@@ -1069,6 +1069,31 @@ class RoleServiceContractTest {
     }
 
     @Test
+    void workflowParticipantsLosePrivateGroupMembersAfterTransfer() {
+        var roles = mock(RoleDao.class);
+        var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class),
+                mock(RoleActionDao.class));
+        var group = employmentRole("group", RoleKind.GROUP);
+        group.setMemberRoleIds("member");
+        var member = employmentRole("member", RoleKind.STANDARD);
+        member.setOwnerScopeType(RoleOwnerScopeType.ORGANIZATION);
+        member.setOwnerScopeId("org-1");
+        member.setSharePolicy(RoleSharePolicy.PRIVATE);
+        when(roles.query(any(Criteria.class), any(PageRequest.class)))
+                .thenReturn(List.of(group), List.of(member), List.of(group), List.of(member), List.of(member));
+        var position = employeePosition("position-1", "employee-1", "org-1", "dept-1", true);
+        var grant = employmentGrant("group", position.getId());
+        var requested = List.of("member");
+        var now = java.time.Instant.now();
+        try (var tenant = TenantContext.use("tenant_a")) {
+            assertThat(service.suppliesEmploymentRole(grant, position, requested, now)).isTrue();
+            position.setOrganizationId("org-2");
+            assertThat(service.suppliesEmploymentRole(grant, position, requested, now)).isFalse();
+            assertThat(service.suppliesEmploymentRole(employmentGrant("member", position.getId()), position, requested, now)).isFalse();
+        }
+    }
+
+    @Test
     void groupCannotSupplyParticipantsWithoutAnActiveMemberInTheTenant() {
         var roles = mock(RoleDao.class);
         var service = service(roles, mock(AccountRoleGrantDao.class), mock(EmploymentRoleGrantDao.class),

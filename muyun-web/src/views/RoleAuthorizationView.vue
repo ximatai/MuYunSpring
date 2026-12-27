@@ -34,6 +34,7 @@ import RolePermissionCell from './RolePermissionCell.vue';
 
 const props = defineProps<{
   draft: PermissionDraft;
+  restrictedAt?: Record<string, string>;
   summary: PermissionSummary;
   client: ReturnType<typeof createRoleGrantClient>;
   tab: 'permissions' | 'scopes';
@@ -357,6 +358,11 @@ const countFor = (field: ScopeKey) =>
                 >
                   <span :title="row.moduleAlias">{{ moduleName(row.moduleAlias) }}</span>
                 </UiCheckbox>
+                <small v-if="restrictedAt?.[row.moduleAlias]" class="module-restriction">{{
+                  t('platform.role.module-restricted', '「{target}」及下级受限', {
+                    target: restrictedAt[row.moduleAlias]!,
+                  })
+                }}</small>
               </th>
               <td v-for="(action, j) in common" :key="columns[j]!.code" :class="{ blank: !action }">
                 <RolePermissionCell
@@ -547,6 +553,13 @@ const countFor = (field: ScopeKey) =>
   </div>
 </template>
 <style scoped>
+.module-restriction {
+  text-wrap: balance;
+  display: block;
+  white-space: normal;
+  color: var(--muyun-warning-text);
+  overflow-wrap: anywhere;
+}
 .matrix {
   height: 100%;
   min-height: 0;

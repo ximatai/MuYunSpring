@@ -369,6 +369,7 @@ it.each([
   [false, false, undefined],
   [true, undefined, undefined],
   [true, 'invalid', '查看范围已匹配，导出没有可用的数据范围。'],
+  [true, 'organization', '查看范围已匹配，导出没有可用的数据范围。'],
 ] as const)(
   'prioritizes the record verdict when view matches %s and export matches %s',
   async (view, exported, hint) => {
@@ -384,8 +385,15 @@ it.each([
           scopes: [
             { actionCode: 'view', contributes: true, matched: false },
             { actionCode: 'view', contributes: true, matched: view },
-            ...(exported === 'invalid'
-              ? [{ actionCode: 'export', contributes: false, matched: false, issue: 'NO_SCOPE' }]
+            ...(exported === 'invalid' || exported === 'organization'
+              ? [
+                  {
+                    actionCode: 'export',
+                    contributes: false,
+                    matched: false,
+                    issue: exported === 'invalid' ? 'NO_SCOPE' : 'ORGANIZATION_UNAVAILABLE',
+                  },
+                ]
               : [
                   { actionCode: 'export', contributes: true, matched: exported },
                   { actionCode: 'export', contributes: false, matched: true },
@@ -404,6 +412,7 @@ it.each([
     await flushPromises();
     const verdict = wrapper.get('.diagnosis.denied');
     expect(verdict.get('strong').text()).toBe(hint ?? '这条记录不在可访问范围内，或记录不存在。');
+    if (exported === 'organization') expect(wrapper.text()).toContain('无法确定这条授权的有效归属机构');
     if (hint) expect(verdict.text()).not.toContain('记录不存在');
     expect(verdict.text()).not.toContain('功能权限通过');
     if (hint) expect(verdict.text()).toContain(hint);
@@ -1215,4 +1224,24 @@ it('does not use the previous catalogue while a fresh overview is pending', asyn
   await flushPromises();
   expect(wrapper.get('.fields > button').attributes('disabled')).toBeDefined();
   expect(requests.filter((req) => req.path.endsWith('/explain'))).toHaveLength(1);
+});
+
+it('identifies the blocked position, restriction level and issuer while another assignment still works', () => {
+  const data = overview();
+  const result = explanation({
+    userId: data.userId,
+    moduleAlias: 'sales.m0',
+    actionCode: 'view',
+    recordId: 'contract',
+  });
+  result.blockedSources = [
+    { grantId: 'blocked', roleId: 'sales', source: '杭州分部', restrictedAt: '华东', issuer: '总部' },
+  ];
+  const wrapper = mount(PermissionDiagnosis, { props: { overview: data, result } });
+  cleanup.push(() => wrapper.unmount());
+  expect(wrapper.get('.diagnosis').text()).toContain(
+    '杭州分部的「销售负责人」未生效。总部限制了「华东」及其下级使用该模块。',
+  );
+  expect(wrapper.get('.active-jobs').text()).toContain('华东分公司');
+  expect(wrapper.get('.matched').text()).toContain('销售负责人');
 });

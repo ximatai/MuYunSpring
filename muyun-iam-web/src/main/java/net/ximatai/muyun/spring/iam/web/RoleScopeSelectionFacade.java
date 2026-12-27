@@ -86,6 +86,10 @@ public final class RoleScopeSelectionFacade {
                 defaults.navigations());
     }
 
+    RoleScopePageSelectionResolver.Scope sharedRoleScope(String selectionKey) {
+        return selections.resolveScope(selectionKey, requireAuthorizedRoleQuery());
+    }
+
     private DataScopeCriteriaResult organizationScope(CurrentUser user) {
         return user.system() ? DataScopeCriteriaResult.unrestricted(Criteria.of())
                 : organizationService.readScopeByPolicy(RoleService.MODULE_ALIAS, PlatformAction.VIEW.executionPolicy(), Criteria.of());
@@ -226,13 +230,21 @@ public final class RoleScopeSelectionFacade {
                 result.getPageNum(), result.getPageSize(), result.getPages(), result.isTotalKnown(), null);
     }
 
+    RoleScopePageSelectionResolver.Scope sharedCopyScope(String organizationId) {
+        return selections.resolveScope("organization:" + organizationId, requireAuthorizedRoleAction(PlatformAction.CREATE));
+    }
+
     private CurrentUser requireAuthorizedRoleQuery() {
+        return requireAuthorizedRoleAction(PlatformAction.QUERY);
+    }
+
+    private CurrentUser requireAuthorizedRoleAction(PlatformAction action) {
         CurrentUser currentUser = CurrentUserContext.currentUser()
                 .orElseThrow(() -> denied("role scope selection requires a current user"));
         ActionExecutionContext context = ActionExecutionContextHolder.current()
                 .orElseThrow(() -> denied("role scope selection requires an authorized action context"));
         if (!RoleService.MODULE_ALIAS.equals(context.moduleAlias())
-                || context.platformAction() != PlatformAction.QUERY
+                || context.platformAction() != action
                 || context.authorizationResult() == null
                 || context.currentUser().filter(user -> user.userId().equals(currentUser.userId())).isEmpty()) {
             throw denied("role scope selection action context does not match the request");

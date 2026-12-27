@@ -57,6 +57,11 @@ public class ModuleDefinitionValidator {
         Set<String> tableNames = new HashSet<>();
         for (EntityDefinition entity : module.entities()) {
             validateEntity(entity);
+            if (entity.supports(EntityCapability.ORGANIZATION_BOUND)
+                    && (!entity.supports(EntityCapability.DATA_SCOPE) || !entity.alias().equals(module.mainEntityAlias()))) {
+                throw new ModuleDefinitionException(DiagnosticText.code("dynamic.declaration.organization-bound-requires-main-scope",
+                        "ORGANIZATION_BOUND requires a main entity with DATA_SCOPE: {alias}", Map.of("alias", entity.alias())));
+            }
             requireUnique(entityAliases, entity.alias(), "entity alias");
             requireUnique(tableNames, physicalTableKey(entity), "table name");
         }

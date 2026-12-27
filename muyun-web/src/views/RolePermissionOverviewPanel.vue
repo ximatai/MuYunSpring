@@ -11,6 +11,7 @@ import { permissionModuleLabels, rolePresentation } from './rolePresentation';
 import { permissionKey } from './rolePermissionDraft';
 const props = defineProps<{
   roles: RolePermissionDefinition[];
+  restrictedAt?: Record<string, string>;
   modules: RoleAuthorizationModule[];
   actions?: RolePermissionAction[];
 }>();
@@ -104,7 +105,12 @@ function grantCount(count: number, total: number) {
     <details v-for="{ role, count, sections } in groups" :key="role.id" open>
       <summary>{{ role.title }} · {{ grantCount(count, role.actions.length) }}</summary>
       <div v-for="[alias, section] in sections" :key="alias" class="module">
-        <strong :title="section.app">{{ section.name }}</strong>
+        <strong :title="section.app"
+          >{{ section.name }}
+          <small v-if="restrictedAt?.[alias]">{{
+            t('platform.role.module-restricted', '「{target}」及下级受限', { target: restrictedAt[alias]! })
+          }}</small></strong
+        >
         <div>
           <div v-for="action in section.actions" :key="permissionKey(action)" class="entry">
             <span>{{ actionTitle(action) }}</span>
@@ -153,6 +159,11 @@ function grantCount(count: number, total: number) {
   </div>
 </template>
 <style scoped>
+.module small {
+  display: block;
+  color: var(--muyun-warning-text);
+  text-wrap: balance;
+}
 .role-overview {
   container: role-overview / inline-size;
 }

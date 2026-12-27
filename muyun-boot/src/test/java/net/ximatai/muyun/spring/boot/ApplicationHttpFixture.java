@@ -305,6 +305,9 @@ abstract class ApplicationHttpFixture {
                 module.setApplicationAlias(applicationAlias);
                 module.setModuleKind(ModuleKind.DYNAMIC);
                 module.setTitle("Dynamic reference target");
+                if (Boolean.TRUE.equals(capabilities.get(EntityCapability.ORGANIZATION_BOUND))) {
+                    module.setMainCapabilityDeclarations(Set.of("DATA_SCOPE", "ORGANIZATION_BOUND"));
+                }
                 moduleService.insert(module);
                 var actions = new java.util.ArrayList<>(List.of(PlatformAction.MENU, PlatformAction.CREATE,
                         PlatformAction.VIEW, PlatformAction.UPDATE));
@@ -338,6 +341,7 @@ abstract class ApplicationHttpFixture {
                 title.setEnabled(Boolean.TRUE);
                 var mutableCapabilities = new java.util.LinkedHashMap<>(capabilities);
                 mutableCapabilities.remove(EntityCapability.DATA_SCOPE);
+                mutableCapabilities.remove(EntityCapability.ORGANIZATION_BOUND);
                 MetadataRelationChangeSetPreviewCommand proposal = new MetadataRelationChangeSetPreviewCommand(
                         main.metadata().getVersion(), mutableCapabilities, List.of(new MetadataFieldChangeSetDraft(
                                 MetadataFieldChangeSetDraft.Operation.ADD, null, null, title)));

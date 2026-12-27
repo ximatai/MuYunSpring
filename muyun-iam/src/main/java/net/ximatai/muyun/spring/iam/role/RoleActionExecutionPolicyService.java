@@ -1,5 +1,6 @@
 package net.ximatai.muyun.spring.iam.role;
 
+import net.ximatai.muyun.spring.iam.organization.OrganizationModulePolicy;
 import net.ximatai.muyun.spring.common.exception.AuthenticationRequiredException;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.identity.ActingContext;
@@ -141,6 +142,31 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
             return ActionAuthorizationResult.allowed(context, DECISION_SYSTEM_USER);
         }
         requireOpenedApplication(currentUser, context.moduleAlias());
+        ActingContext actingContext = ActingContextHolder.current()
+                .filter(acting -> acting.matches(context.moduleAlias(), context.actionCode()))
+                .orElse(null);
+        if (actingContext != null && !currentUser.userId().equals(actingContext.operator().userId())) {
+            throw new PlatformAccessDeniedException("acting context operator does not match current user");
+        }
+        boolean defaultAccess = context.actionPolicy().accessMode() == ActionAccessMode.LOGIN_REQUIRED
+                || !context.actionPolicy().actionAuth()
+                || actingContext == null && grantsAuthenticatedUser(context.actionPolicy().defaultGrantPolicy());
+        if (defaultAccess && OrganizationModulePolicy.business(context.moduleAlias())) {
+            if (actingContext != null) {
+                var blocked = roleService.blockedOrganizations(context.moduleAlias());
+                String source = actingContext.principal().organizationId();
+                if (!blocked.isEmpty() && (source == null || blocked.contains(source))) {
+                    throw new PlatformAccessDeniedException("Module restricted by organization");
+                }
+            } else if (roleService.defaultModuleBlocked(context.moduleAlias(), currentUser.userId(), currentUser.organizationId())
+                    && !tenantAdminImplicitGrantPolicy.grants(currentUser, context.moduleAlias(), context.actionPolicy())) {
+                if (roleService.hasActionPermission(currentUser.userId(), context.moduleAlias(),
+                        context.actionPolicy().permissionActionCode())) {
+                    return ActionAuthorizationResult.allowed(context, DECISION_ROLE_GRANTED);
+                }
+                throw new PlatformAccessDeniedException("Module restricted by organization");
+            }
+        }
         if (context.actionPolicy().accessMode() == ActionAccessMode.LOGIN_REQUIRED) {
             return ActionAuthorizationResult.allowed(context, DECISION_LOGIN_REQUIRED);
         }
@@ -148,13 +174,7 @@ public class RoleActionExecutionPolicyService implements ActionExecutionPolicySe
             return ActionAuthorizationResult.allowed(context, DECISION_ACTION_AUTH_DISABLED);
         }
         String permissionActionCode = context.actionPolicy().permissionActionCode();
-        ActingContext actingContext = ActingContextHolder.current()
-                .filter(acting -> acting.matches(context.moduleAlias(), context.actionCode()))
-                .orElse(null);
         if (actingContext != null) {
-            if (!currentUser.userId().equals(actingContext.operator().userId())) {
-                throw new PlatformAccessDeniedException("acting context operator does not match current user");
-            }
             if (roleService.hasActionPermission(actingContext.principal(), context.moduleAlias(), permissionActionCode)) {
                 return ActionAuthorizationResult.allowed(context, DECISION_ROLE_GRANTED);
             }

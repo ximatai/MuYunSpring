@@ -150,9 +150,10 @@ public class ActionEndpointInterceptor implements AsyncHandlerInterceptor {
                 moduleTenantScope.requireActiveTenantIfRequired(resolved.moduleAlias());
             }
             if (customEndpoint != null && !customEndpoint.formContext()
-                    && customEndpoint.level() == PlatformActionLevel.RECORD && resolved.actionPolicy().requiresDataScope()
+                    && customEndpoint.level() == PlatformActionLevel.RECORD
                     && handlerMethod.getBean() instanceof ScopedWeb<?> web
                     && web.service() instanceof DataScopeAbility<?> scoped
+                    && (resolved.actionPolicy().requiresDataScope() || scoped.organizationBound())
                     && resolved.moduleAlias().equals(scoped.getModuleAlias())) {
                 // A custom record action has no standard CRUD dispatcher to verify its target.
                 scoped.requireRecordScope(resolved.actionPolicy(), resolved.recordIds());

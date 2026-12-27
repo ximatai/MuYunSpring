@@ -7,6 +7,7 @@ import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.database.core.orm.CriteriaSqlCompiler;
 import net.ximatai.muyun.database.core.orm.SqlSubQuery;
 import net.ximatai.muyun.spring.common.exception.ApplicationNotOpenedException;
+import net.ximatai.muyun.spring.common.exception.ErrorScope;
 import net.ximatai.muyun.spring.common.exception.PlatformAccessDeniedException;
 import net.ximatai.muyun.spring.common.exception.PlatformErrors;
 import net.ximatai.muyun.spring.common.exception.PlatformException;
@@ -28,12 +29,15 @@ import net.ximatai.muyun.spring.common.platform.ReferenceDependencyScopeRequest;
 import net.ximatai.muyun.spring.common.platform.ReferenceDependencyScopeResolver;
 import net.ximatai.muyun.spring.common.schema.StandardEntitySchema;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
+import net.ximatai.muyun.spring.dynamic.runtime.DynamicRecordRuntime;
+import net.ximatai.muyun.spring.platform.reference.StaticAbilityCatalog;
 import net.ximatai.muyun.spring.iam.department.DepartmentService;
 import net.ximatai.muyun.spring.iam.organization.OrganizationService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -51,6 +55,103 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
     private final Optional<DepartmentService> departmentService;
     private final Optional<ReferenceDependencyScopeResolver> referenceDependencyScopeResolver;
     private ObjectProvider<JobSystemActionPolicy> jobSystemPolicies;
+    private ObjectProvider<StaticAbilityCatalog> staticModels;
+    private ObjectProvider<DynamicRecordRuntime> dynamicModels;
+
+    @Autowired
+    void models(ObjectProvider<StaticAbilityCatalog> statics, ObjectProvider<DynamicRecordRuntime> dynamic) {
+        staticModels = statics;
+        dynamicModels = dynamic;
+    }
+
+    @Override
+    public boolean organizationBound(String moduleAlias) {
+        if (staticModels == null) return false;
+        if (staticModels.getObject().organizationBound(moduleAlias)) return true;
+        return dynamicModels.getObject().registry().organizationBound(moduleAlias);
+    }
+
+    @Override
+    public String resolveCreateOrganization(String moduleAlias, ActionExecutionPolicy policy,
+                                            Optional<CurrentUser> currentUser, String requested) {
+        var scope = createScope(moduleAlias, policy, currentUser);
+        String target = nonBlank(requested);
+        if (target == null) target = scope.defaultId();
+        if (target == null || OrganizationService.ROOT_ID.equals(target)) throw invalidOrganization();
+        if (!scope.tenantWide() && roleService.blockedOrganizations(moduleAlias).contains(target)) throw invalidOrganization();
+        if (!scope.tenantWide() && !scope.roots().contains(target)) {
+            String selected = target;
+            if (scope.roots().stream().noneMatch(root -> organizationIds(root).contains(selected))) throw invalidOrganization();
+        }
+        var organization = organizationService.orElseThrow(RoleDataScopeCriteriaService::invalidOrganization)
+                .selectActiveRaw(target);
+        if (organization == null || !Boolean.TRUE.equals(organization.getEnabled())) throw invalidOrganization();
+        return target;
+    }
+
+    @Override
+    public List<OrganizationChoice> createOrganizations(String moduleAlias, ActionExecutionPolicy policy,
+                                                         Optional<CurrentUser> currentUser) {
+        if (!organizationBound(moduleAlias)) return List.of();
+        var scope = createScope(moduleAlias, policy, currentUser);
+        Criteria criteria = Criteria.of().eq("enabled", true);
+        if (!scope.tenantWide()) {
+            var blocked = roleService.blockedOrganizations(moduleAlias);
+            var ids = scope.roots().stream().flatMap(root -> organizationIds(root).stream())
+                    .filter(id -> !blocked.contains(id)).distinct().toList();
+            if (ids.isEmpty()) return List.of();
+            criteria.in("id", ids);
+        }
+        return organizationService.orElseThrow(RoleDataScopeCriteriaService::invalidOrganization)
+                .listRaw(criteria, net.ximatai.muyun.spring.ability.PageRequests.all()).stream()
+                .map(org -> new OrganizationChoice(org.getId(), org.getTitle(), org.getCode()))
+                .sorted(java.util.Comparator.comparing(OrganizationChoice::code))
+                .toList();
+    }
+
+    private record CreateScope(boolean tenantWide, Set<String> roots, String defaultId) {}
+
+    private CreateScope createScope(String moduleAlias, ActionExecutionPolicy policy, Optional<CurrentUser> currentUser) {
+        var user = currentUser.orElseThrow(RoleDataScopeCriteriaService::invalidOrganization);
+        String tenant = TenantContext.currentTenantId().orElseThrow(RoleDataScopeCriteriaService::invalidOrganization);
+        if (TenantContext.tenantFilterBypassed() || (!user.system() && !tenant.equals(user.tenantId()))) {
+            throw invalidOrganization();
+        }
+        var acting = actingContext(moduleAlias, policy, user);
+        if (acting == null && (user.system() || hasDirectTenantAdministratorAccess(user, moduleAlias, policy))) {
+            return new CreateScope(true, Set.of(), nonBlank(user.organizationId()));
+        }
+        var grants = acting == null
+                ? roleService.effectiveActionGrantsWithContext(user.userId(), moduleAlias, policy.permissionActionCode())
+                : roleService.effectiveActionGrantsWithContext(acting.principal(), moduleAlias, policy.permissionActionCode());
+        boolean tenantWide = false;
+        Set<String> roots = new HashSet<>();
+        for (var grant : grants) {
+            var role = grant.roleGrant();
+            if (role == null) continue;
+            if (role.sourceType() == RoleAssignmentType.EMPLOYMENT) {
+                if (nonBlank(role.organizationId()) != null) roots.add(role.organizationId());
+            } else if (role.sourceType() == RoleAssignmentType.ACCOUNT) {
+                if (role.managementScopeType() == ManagementScopeType.ORGANIZATION) {
+                    if (nonBlank(role.managementScopeId()) != null) roots.add(role.managementScopeId());
+                } else if (role.managementScopeType() == ManagementScopeType.PLATFORM
+                        || (role.managementScopeType() == ManagementScopeType.TENANT && tenant.equals(role.managementScopeId()))) {
+                    tenantWide = true;
+                }
+            }
+        }
+        return new CreateScope(tenantWide, roots, roots.size() == 1 ? roots.iterator().next() : null);
+    }
+
+    private List<String> organizationIds(String id) {
+        if (nonBlank(id) == null || OrganizationService.ROOT_ID.equals(id)) return List.of();
+        return organizationService.orElseThrow(RoleDataScopeCriteriaService::invalidOrganization).selfAndDescendantIds(id);
+    }
+
+    private static PlatformAccessDeniedException invalidOrganization() {
+        return new PlatformAccessDeniedException(TextReference.code(
+                "iam.role.organization-required", "请指定一个有权操作的机构。"), ErrorScope.empty());
+    }
 
     public RoleDataScopeCriteriaService(RoleService roleService,
                                         RoleActionExecutionPolicyService actionPolicies,
@@ -114,7 +215,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             return resolveReadScope(moduleAlias, policy, criteria, currentUser, mapping, new HashSet<>(), observer);
         }
         ActionExecutionPolicy view = actionPolicies.requireExportView(moduleAlias, currentUser);
-        DataScopeCriteriaResult visible = view.requiresDataScope()
+        DataScopeCriteriaResult visible = view.requiresDataScope() || organizationBound(moduleAlias)
                 ? resolveReadScope(moduleAlias, view, criteria, currentUser, mapping, new HashSet<>(), observer)
                 : DataScopeCriteriaResult.unrestricted(criteria);
         DataScopeCriteriaResult exportable = resolveReadScope(moduleAlias, policy, visible.criteria(), currentUser,
@@ -147,7 +248,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
         if (!policy.requiresDataScope()) {
             // A scope-free read still needs its action grant. Keep the normal tenant filter.
             actionPolicies.requireAuthorized(ActionExecutionContext.ofPolicy(moduleAlias, policy, Set.of(), currentUser));
-            return DataScopeCriteriaResult.unrestricted(base);
+            if (!organizationBound(moduleAlias)) return DataScopeCriteriaResult.unrestricted(base);
         }
         if (hasDirectTenantAdministratorAccess(user, moduleAlias, policy)) {
             // TenantContext remains bound to the current tenant; this deliberately does not
@@ -174,7 +275,20 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
                     .map(EffectiveRoleActionGrant::actionGrant)
                     .anyMatch(this::allowsCrossTenant));
             if (!managesRoles) return granted;
-            var manageable = roleService.administration().manageableDefinitions(granted);
+            Set<String> shared = Set.of();
+            if (granted.restricted() && !granted.crossTenant() && organizationService.isPresent()
+                    && TenantContext.currentTenantId().isPresent()) {
+                var organizations = organizationService.get();
+                var eligible = grantScopes(moduleAlias, policy, user, principal, grants, organizations.dataScopeFieldMapping(), visiting, null);
+                var orgScope = combineGrantedScopes(Criteria.of(), user, eligible, false);
+                var targets = organizations.listRaw(orgScope.criteria(), net.ximatai.muyun.spring.ability.PageRequests.all())
+                        .stream().map(org -> org.getId()).collect(java.util.stream.Collectors.toSet());
+                shared = roleService.sharedRoleIds(targets);
+                if ("employmentRoleGrants".equals(policy.permissionActionCode())) {
+                    granted = RoleAdministrationPolicy.includeShared(granted, shared);
+                }
+            }
+            var manageable = roleService.administration().manageableDefinitions(granted, shared);
             return new DataScopeCriteriaResult(combine(base, manageable.criteria()), manageable.restricted());
         } finally {
             visiting.remove(visitKey);
@@ -233,16 +347,38 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
                                          Set<String> visiting,
                                          Consumer<ScopeTerm> observer) {
         java.util.ArrayList<GrantScope> scopes = new java.util.ArrayList<>();
-        GrantScope defaultScope = principal == null
+        boolean bound = organizationBound(moduleAlias);
+        // A default action has no assignment from which to derive an organization.
+        boolean defaultBlocked = principal == null && policy.defaultGrantPolicy().requiresDataScope()
+                && roleService.defaultModuleBlocked(moduleAlias, user.userId(), user.organizationId());
+        GrantScope defaultScope = principal == null && !bound && !defaultBlocked
                 ? resolveDefaultScope(policy.defaultGrantPolicy(), user, fieldMapping)
                 : GrantScope.none();
         if (defaultScope.contributes()) scopes.add(defaultScope);
         if (observer != null && principal == null && policy.defaultGrantPolicy().requiresDataScope()) {
-            observer.accept(new ScopeTerm(policy, null, defaultScope));
+            observer.accept(new ScopeTerm(policy, null, bound || defaultBlocked
+                    ? GrantScope.unavailable(ScopeIssue.ORGANIZATION_UNAVAILABLE) : defaultScope));
         }
+        var boundaries = new HashMap<String, List<String>>();
         for (EffectiveRoleActionGrant grant : grants) {
-            GrantScope scope = resolveGrantScope(moduleAlias, policy.permissionActionCode(), grant, user,
-                    principal, fieldMapping, visiting);
+            GrantScope scope;
+            if (bound && (grant.roleGrant() == null || grant.roleGrant().sourceType() == null)) {
+                scope = GrantScope.unavailable(ScopeIssue.ORGANIZATION_UNAVAILABLE);
+            } else if (!policy.requiresDataScope()) {
+                scope = grant.roleGrant().sourceType() == RoleAssignmentType.ACCOUNT
+                        ? resolveAccountManagementScope(grant.roleGrant(), user, fieldMapping, grant.actionGrant())
+                        : GrantScope.all(false);
+            } else {
+                scope = resolveGrantScope(moduleAlias, policy.permissionActionCode(), grant, user,
+                        principal, fieldMapping, visiting);
+            }
+            if (bound && scope.contributes() && grant.roleGrant().sourceType() == RoleAssignmentType.EMPLOYMENT) {
+                Criteria boundary = Criteria.of();
+                appendOrganizations(boundary, fieldMapping, boundaries.computeIfAbsent(
+                        grant.roleGrant().organizationId(), this::organizationIds));
+                scope = boundary.isEmpty() ? GrantScope.unavailable(ScopeIssue.ORGANIZATION_UNAVAILABLE)
+                        : GrantScope.restricted(combine(boundary, scope.criteria()), false);
+            }
             if (scope.contributes()) scopes.add(scope);
             if (observer != null) observer.accept(new ScopeTerm(policy, grant, scope));
         }
@@ -365,7 +501,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
         if (scopeType == ManagementScopeType.ORGANIZATION) {
             String organizationId = roleGrant.managementScopeId();
             String field = fieldMapping.organizationField();
-            if (organizationId == null || field == null) {
+            if (nonBlank(organizationId) == null || OrganizationService.ROOT_ID.equals(organizationId) || field == null) {
                 return GrantScope.unavailable(ScopeIssue.MANAGEMENT_SCOPE_UNAVAILABLE);
             }
             OrganizationService service = organizationService.orElseThrow(() ->
@@ -401,7 +537,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
             // Other independent grants can still contribute when the dependency is unavailable.
             return GrantScope.unavailable(ScopeIssue.REFERENCE_UNAVAILABLE);
         }
-        DataScopeCriteriaResult targetScope = target.requiresDataScope()
+        DataScopeCriteriaResult targetScope = target.requiresDataScope() || organizationBound(plan.targetModuleAlias())
                 ? resolveReadScope(plan.targetModuleAlias(), target, Criteria.of(), Optional.of(user),
                         DataScopeFieldMapping.STANDARD, visiting, null)
                 : DataScopeCriteriaResult.unrestricted(Criteria.of());
@@ -657,7 +793,7 @@ public class RoleDataScopeCriteriaService implements DataScopeCriteriaService {
     /** Stable reasons for a grant that cannot contribute a record predicate. */
     public enum ScopeIssue {
         NO_SCOPE, ROLE_DEFAULT_UNAVAILABLE, INVALID_ACCOUNT_SCOPE, FIELD_OR_IDENTITY_UNAVAILABLE,
-        MANAGEMENT_SCOPE_UNAVAILABLE, REFERENCE_UNAVAILABLE
+        MANAGEMENT_SCOPE_UNAVAILABLE, ORGANIZATION_UNAVAILABLE, REFERENCE_UNAVAILABLE
     }
 
     record GrantScope(Criteria criteria, boolean allData, boolean crossTenant, ScopeIssue issue) {

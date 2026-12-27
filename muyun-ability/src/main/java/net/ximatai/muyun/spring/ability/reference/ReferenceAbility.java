@@ -93,6 +93,8 @@ public interface ReferenceAbility<T extends EntityContract & TitledCapable> exte
             criteria.eq(PlatformAbilityFields.ENABLED_FIELD, Boolean.TRUE);
         }
         var records = listRaw(criteria, PageRequests.all());
+        // Keep the lifecycle identity of the same rows used for translated reference output.
+        net.ximatai.muyun.spring.ability.PlatformAbilityRuntime.referenceTextReadListener().onRecords(this, records);
         records.forEach(this::restoreReferenceProtectedFields);
         return project(records, normalized, fieldNames);
     }

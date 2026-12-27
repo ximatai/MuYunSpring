@@ -33,15 +33,19 @@ export interface RolePermissionMatrixActionRequest {
 
 export function createRoleGrantClient(http: HttpClient) {
   return {
-    workspace(roleId: string) {
+    workspace(roleId: string, organization?: string) {
       return http.request<RolePermissionWorkspace>({
-        path: `/iam.role/${encodeURIComponent(roleId)}/permissions`,
+        path: organization
+          ? `/iam.role/shared/${encodeURIComponent(organization)}/${encodeURIComponent(roleId)}/overview`
+          : `/iam.role/${encodeURIComponent(roleId)}/permissions`,
       });
     },
-    copy(roleId: string, title: string) {
+    copy(roleId: string, title: string, targetOrganization?: string) {
       return http.request<WebActionResultEnvelope<string> | string>({
         method: 'POST',
-        path: `/iam.role/${encodeURIComponent(roleId)}/copy`,
+        path: targetOrganization
+          ? `/iam.role/shared/${encodeURIComponent(targetOrganization)}/${encodeURIComponent(roleId)}/copy`
+          : `/iam.role/${encodeURIComponent(roleId)}/copy`,
         body: { title },
       });
     },

@@ -1,5 +1,13 @@
 package net.ximatai.muyun.spring.iam.web;
 
+import net.ximatai.muyun.spring.common.platform.CustomActionEndpoint;
+import net.ximatai.muyun.spring.common.platform.PlatformActionLevel;
+import net.ximatai.muyun.spring.iam.organization.OrganizationModulePolicy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import jakarta.servlet.http.HttpServletRequest;
 import net.ximatai.muyun.database.core.orm.Criteria;
 import net.ximatai.muyun.spring.platform.web.StaticModuleOpenApi;
@@ -39,6 +47,26 @@ public class OrganizationWebController extends WebSupport<OrganizationService> i
         ScopedTreeWebProjectionPolicy<Organization, OrganizationService>,
         MutationTenantScopeResolver<Organization>,
         StaticModuleUiContributor {
+    @Autowired
+    private OrganizationModulePolicy modulePolicy;
+
+    @GetMapping("/{id}/module-access")
+    @CustomActionEndpoint(value = "manageModuleAccess", title = "模块开放",
+            level = PlatformActionLevel.RECORD, dataAuth = true)
+    public OrganizationModulePolicy.Overview moduleAccess(
+            @PathVariable String id) {
+        return modulePolicy.overview(id);
+    }
+
+    @PostMapping("/{id}/module-access")
+    @CustomActionEndpoint(value = "manageModuleAccess", title = "模块开放",
+            level = PlatformActionLevel.RECORD, dataAuth = true)
+    public OrganizationModulePolicy.Overview changeModuleAccess(
+            @PathVariable String id,
+            @RequestBody OrganizationModulePolicy.Change change) {
+        return modulePolicy.change(id, change);
+    }
+
     @Override
     public ModuleUiDefinition moduleUiDefinition() {
         return ModuleUiDefinition.builder(OrganizationService.MODULE_ALIAS)

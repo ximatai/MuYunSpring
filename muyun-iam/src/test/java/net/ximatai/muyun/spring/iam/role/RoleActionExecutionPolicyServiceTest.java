@@ -423,6 +423,20 @@ class RoleActionExecutionPolicyServiceTest {
     }
 
     @Test
+    void blockedDefaultStillAllowsIndependentRolePermission() {
+        var roles = mock(RoleService.class);
+        var user = CurrentUser.tenantUser("user-1", "Alice", "tenant_a");
+        when(roles.defaultModuleBlocked("sales.contract", user.userId(), user.organizationId())).thenReturn(true);
+        var action = new ActionExecutionPolicy("view", PlatformActionLevel.RECORD, ActionAccessMode.AUTH_REQUIRED,
+                true, true, ActionDefaultGrantPolicy.OWNER, null);
+        var context = ActionExecutionContext.ofPolicy("sales.contract", action, Set.of(), Optional.of(user));
+        var service = policyFor(roles);
+        assertThatThrownBy(() -> service.authorize(context)).isInstanceOf(PlatformAccessDeniedException.class);
+        when(roles.hasActionPermission(user.userId(), "sales.contract", "view")).thenReturn(true);
+        assertThat(service.authorize(context).decision()).isEqualTo(RoleActionExecutionPolicyService.DECISION_ROLE_GRANTED);
+    }
+
+    @Test
     void shouldAllowDefaultAuthenticatedGrantWithoutRoleLookup() {
         RoleService roleService = mock(RoleService.class);
         RoleActionExecutionPolicyService policy = policyFor(roleService);

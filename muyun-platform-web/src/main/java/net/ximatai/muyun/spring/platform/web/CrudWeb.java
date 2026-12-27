@@ -596,6 +596,7 @@ public interface CrudWeb<T extends EntityContract, S extends CrudAbility<T>>
                 }
                 PlatformAuditMutationGuard.validate(record, null);
                 validateAggregateChildMutations(record, null);
+                RecordSaveRequestSupport.applyCreateOrganization(webScopeName(), record);
                 String id = service().insert(record);
                 T saved = WebOutputSupport.record(service(), service().select(id), FieldOutputContext.VIEW);
                 StandardMutationResultSupport.created(this, id, recordLabel(saved));

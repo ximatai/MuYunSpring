@@ -87,7 +87,7 @@ public class RolePermissionExplanationService {
                 ? scoped.dataScopeFieldMapping() : DataScopeFieldMapping.STANDARD;
         var terms = new ArrayList<RoleDataScopeCriteriaService.ScopeTerm>();
         Criteria criteria = Criteria.of();
-        if (policy.requiresDataScope() || PlatformAction.EXPORT.code().equals(code)) {
+        if (policy.requiresDataScope() || scopes.organizationBound(module) || PlatformAction.EXPORT.code().equals(code)) {
             var result = scopes.evaluate(module, policy, criteria, Optional.of(user), mapping, terms::add);
             criteria = result.criteria();
         }
@@ -99,7 +99,7 @@ public class RolePermissionExplanationService {
         boolean checkTerms = status == RecordResult.MATCHED || PlatformAction.EXPORT.code().equals(code);
         var evidence = terms.stream().map(term -> explainTerm(term, target, id, checkTerms)).toList();
         return new RolePermissionExplanation(user.userId(), module, code, policy.permissionActionCode(),
-                true, decision, grants, actionRoles, evidence, status);
+                true, decision, grants, actionRoles, evidence, status, blockedSources(grants, module, policy));
     }
 
     private RolePermissionExplanation denied(CurrentUser user, String module, String action, String id,
@@ -107,7 +107,23 @@ public class RolePermissionExplanationService {
         return new RolePermissionExplanation(user.userId(), module, action,
                 policy == null ? null : policy.permissionActionCode(), false, decision, grants,
                 policy == null ? List.of() : actionRoles(grants, module, policy), List.of(),
-                id == null ? RecordResult.NOT_REQUESTED : RecordResult.ACTION_DENIED);
+                id == null ? RecordResult.NOT_REQUESTED : RecordResult.ACTION_DENIED, blockedSources(grants, module, policy));
+    }
+
+    private List<RolePermissionExplanation.BlockedSource> blockedSources(List<EffectiveRoleGrant> grants, String module,
+                                                                          ActionExecutionPolicy policy) {
+        if (policy == null) return List.of();
+        var restrictions = roles.restrictionsBySource(module);
+        if (restrictions.isEmpty()) return List.of();
+        var result = new ArrayList<RolePermissionExplanation.BlockedSource>();
+        for (var action : roles.configuredActionSources(grants, module, policy.permissionActionCode())) {
+            var grant = action.roleGrant();
+            String org = RoleService.sourceOrganization(grant);
+            var restriction = org == null ? null : restrictions.get(org);
+            if (restriction != null) result.add(new RolePermissionExplanation.BlockedSource(grant.grantId(),
+                    grant.roleId(), restriction.source(), restriction.restrictedAt(), restriction.issuer()));
+        }
+        return List.copyOf(result);
     }
 
     private List<String> actionRoles(List<EffectiveRoleGrant> grants, String module, ActionExecutionPolicy policy) {

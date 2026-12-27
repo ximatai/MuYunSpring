@@ -15,6 +15,22 @@ const props = defineProps<{
 const language = useLanguageContext();
 const t = language.t;
 const { job } = membershipLabels(language);
+const restricted = computed(() => props.result.blockedSources ?? []);
+const activeJobs = computed(() => {
+  if (!props.result.actionAllowed) return [];
+  const ids = new Set(
+    props.result.roles
+      .filter(
+        (row) =>
+          row.sourceType === 'employment' &&
+          props.result.actionRoleIds.includes(row.roleId) &&
+          !restricted.value.some((item) => item.grantId === row.grantId && item.roleId === row.roleId) &&
+          props.overview.positions[row.sourceId],
+      )
+      .map((row) => row.sourceId),
+  );
+  return Array.from(ids, (id) => job(props.overview.positions[id]!));
+});
 const sources = computed(
   () =>
     new Map(
@@ -23,7 +39,11 @@ const sources = computed(
 );
 // Some actions only check eligibility. When they have no data rules, attach the period to the action source.
 function periods(roleId: string) {
-  const grants = props.result.roles.filter((row) => row.roleId === roleId);
+  const grants = props.result.roles.filter(
+    (row) =>
+      row.roleId === roleId &&
+      !restricted.value.some((blocked) => blocked.grantId === row.grantId && blocked.roleId === roleId),
+  );
   if (
     !grants.some(
       (row) =>
@@ -144,6 +164,7 @@ const issues = computed(() => ({
   INVALID_ACCOUNT_SCOPE: t('platform.role.issue.account', '账号角色不能使用此范围'),
   FIELD_OR_IDENTITY_UNAVAILABLE: t('platform.role.issue.fields', '缺少必要的业务字段或身份信息'),
   MANAGEMENT_SCOPE_UNAVAILABLE: t('platform.role.issue.management', '管理范围不可用'),
+  ORGANIZATION_UNAVAILABLE: t('platform.role.issue.organization', '无法确定这条授权的有效归属机构'),
   REFERENCE_UNAVAILABLE: t('platform.role.issue.reference', '关联字段或关联权限不可用'),
 }));
 function roleTitle(id: string) {
@@ -219,6 +240,23 @@ function actionName(code: string) {
             </template>
           </template>
         </template>
+      </div>
+      <div v-if="restricted.length && activeJobs.length" class="active-jobs">
+        {{ t('platform.organization.active-sources', '生效任职') }} · {{ activeJobs.join('、') }}
+      </div>
+      <div v-for="row in restricted" :key="row.grantId + row.roleId">
+        {{
+          t(
+            'platform.organization.source-blocked',
+            '{source}的「{role}」未生效。{issuer}限制了「{target}」及其下级使用该模块。',
+            {
+              role: roleTitle(row.roleId),
+              source: row.source,
+              issuer: row.issuer || t('platform.organization.admin', '租户管理员'),
+              target: row.restrictedAt,
+            },
+          )
+        }}
       </div>
       <span v-if="result.decision === 'ACTION_DENIED' && result.actionCode === 'export'">{{
         t('platform.role.export-not-granted', '查看和导出分别授权，请核对这个模块的导出权限。')

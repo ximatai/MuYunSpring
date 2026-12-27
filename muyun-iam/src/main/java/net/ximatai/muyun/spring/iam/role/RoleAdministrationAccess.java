@@ -37,10 +37,11 @@ public class RoleAdministrationAccess {
         this.authorization = authorization;
     }
 
-    void authorizeRoleAction(String code, Set<String> ids) {
+    net.ximatai.muyun.spring.common.platform.ActionExecutionPolicy authorizeRoleAction(String code, Set<String> ids) {
         var policy = actions.requireExecutionPolicy(RoleService.MODULE_ALIAS, code);
         authorization.requireAuthorized(ActionExecutionContext.ofPolicy(RoleService.MODULE_ALIAS, policy, ids,
                 CurrentUserContext.currentUser()));
+        return policy;
     }
 
     CurrentUser requireTarget(String tenant, String userId) {

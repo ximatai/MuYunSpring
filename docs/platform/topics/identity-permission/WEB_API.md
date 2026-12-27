@@ -355,6 +355,11 @@
 | 方法 | URL | 功能 |
 | --- | --- | --- |
 | `GET` | `/iam.role/{roleId}/permissions` | 同一快照返回角色版本、默认范围、模块、动作矩阵和范围目录。角色组返回 `memberPermissions`，不提供可编辑矩阵。 |
+| `GET` | `/iam.role/shared?selectionKey=…` | 使用角色导航签发的选择键查询当前机构可使用的公共任职角色。只返回摘要，`targetOrganizationId` 用于创建私有副本。 |
+| `GET` | `/iam.role/shared/{organizationId}/{roleId}/overview` | 确认角色仍对目标机构共享后，只读返回该定义的授权摘要。工作区的 `restrictedAt` 按业务模块别名标注目标机构适用的限制位置。 |
+| `POST` | `/iam.role/shared/{organizationId}/{roleId}/copy` | 请求传 `title`。同时检查公共角色使用资格、目标机构授权范围与角色新建资格。不复制成员。 |
+| `GET` | `/iam.organization/{id}/module-access` | 查看业务模块开放范围、限制来源、可编辑状态、版本和涉及的机构数量。 |
+| `POST` | `/iam.organization/{id}/module-access` | 传 `moduleAlias`、`restrict` 和上次查询的 `version`。取消限制传 `false`。继承限制不可在下级覆盖，冲突后重新查询。 |
 | `POST` | `/iam.role/{roleId}/copy` | 请求传 `title`。需要原角色的授权管理权限和新建权限。从同一快照复制普通角色的权限定义，在同一归属下创建，返回新角色 ID。三个默认范围必须完整，存在无法解析的授权时整次拒绝。 |
 | `GET`、`POST` | `/iam.role/{roleId}/account-members` | 按角色查看或批量调整账号分配。 |
 | `GET`、`POST` | `/iam.role/{roleId}/employment-members` | 按角色查看或批量调整任职分配，显示所经角色组和来源。 |
@@ -462,7 +467,11 @@
 
 动作被拒绝时，`decision` 区分动作未发布或已停用 `UNPUBLISHED`、应用未开通 `APPLICATION_NOT_OPENED`、缺少动作权限 `ACTION_DENIED` 和导出缺少查看资格 `VIEW_REQUIRED`。动作通过时保留运行时判断依据，例如角色授予 `ROLE_GRANTED` 或租户管理员隐式授予 `TENANT_ADMIN_GRANTED`。
 
-单条范围无法贡献条件时，可通过 `scopes[].issue` 定位原因。包括未配置范围 `NO_SCOPE`、角色默认值不可用 `ROLE_DEFAULT_UNAVAILABLE`、账号角色范围无效 `INVALID_ACCOUNT_SCOPE`、字段或身份缺失 `FIELD_OR_IDENTITY_UNAVAILABLE`、管理作用域不可用 `MANAGEMENT_SCOPE_UNAVAILABLE` 和引用依赖不可用 `REFERENCE_UNAVAILABLE`。同一动作下其他有效范围仍可命中。
+机构归属模型使用 `GET /platform.module/{moduleAlias}/context/create-organizations` 按新建动作查询可选机构，返回 `id`、`title` 和 `code`。标准新增请求通过 `X-MuYun-Create-Organization` 指定机构，保存时重新验证。该请求头参与保存回执校验，不用于修改归属。
+
+权限诊断返回 `blockedSources`，按 `grantId` 和 `roleId` 关联受限来源，展示来源机构、限制所在机构和设置方。被排除的来源不能提供动作权限或记录范围。核对限制设置及恢复入口见[机构权限自治](ORGANIZATION_AUTHORIZATION.md)。
+
+单条范围无法贡献条件时，可通过 `scopes[].issue` 定位原因。包括未配置范围 `NO_SCOPE`、角色默认值不可用 `ROLE_DEFAULT_UNAVAILABLE`、账号角色范围无效 `INVALID_ACCOUNT_SCOPE`、字段或身份缺失 `FIELD_OR_IDENTITY_UNAVAILABLE`、管理作用域不可用 `MANAGEMENT_SCOPE_UNAVAILABLE`、授权来源缺少有效机构 `ORGANIZATION_UNAVAILABLE` 和引用依赖不可用 `REFERENCE_UNAVAILABLE`。同一动作下其他有效范围仍可命中。
 
 只检查当前租户的有效记录，不探测全局对象和回收站，不返回记录内容、SQL 或过滤条件。记录命中表示满足平台权限范围，业务状态和字段输出限制仍由具体入口执行。
 

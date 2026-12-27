@@ -17,11 +17,11 @@ public interface FormActionWeb<S, T extends EntityContract, R> extends ScopedWeb
 
     /** Adapters may delegate to their existing record-scope runtime; draft fields are never scope criteria. */
     default void requireFormRecordScope(T record, ActionExecutionPolicy policy) {
-        if (!policy.requiresDataScope()) return;
         if (service() instanceof DataScopeAbility<?> dataScope) {
             dataScope.requireRecordScope(policy, java.util.List.of(record.getId()));
             return;
         }
+        if (!policy.requiresDataScope()) return;
         // Static abilities without a fine-grained data-scope capability still enforce their
         // authoritative tenant/read scope through CrudAbility.select.  The editable draft is
         // never used as a scope source.

@@ -470,6 +470,59 @@ it('protects the same draft when leaving for members or another role and discard
   expect(requests.some((r) => r.path.endsWith('/consultant/permissions'))).toBe(true);
   expect(requests.some((r) => r.path.endsWith('/replace'))).toBe(false);
 });
+it('offers a shared standard for membership and private copying without source edits', async () => {
+  const { wrapper, requests, button } = await setup((r) => {
+    if (r.path === '/iam.role/sales/permissions')
+      return { ...workspace(), restrictedAt: { 'sales.m0': '华东' } };
+    if (r.path === '/iam.role/shared/east/shared/overview') {
+      const data = workspace();
+      return {
+        roleId: 'shared',
+        modules: data.modules,
+        restrictedAt: { 'sales.m0': '华东' },
+        memberPermissions: [
+          {
+            id: 'shared',
+            title: '总部标准',
+            roleKind: 'standard',
+            defaults: data.defaults,
+            actions: data.matrix!.modules.flatMap((m) => m.actions).filter((a) => a.granted),
+          },
+        ],
+      };
+    }
+    if (r.path === '/iam.role/shared')
+      return [
+        {
+          id: 'shared',
+          title: '总部标准',
+          targetOrganizationId: 'east',
+          assignmentType: 'employment',
+          roleKind: 'standard',
+        },
+      ];
+    if (r.path.endsWith('/copy')) return { data: 'consultant' };
+  });
+  expect(wrapper.get('[data-module="sales.m0"]').text()).toContain('「华东」及下级受限');
+  await wrapper.get('[data-role-id="shared"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('公共角色由上级维护');
+  expect(wrapper.text()).toContain('权限概览');
+  expect(requests.some((r) => r.path === '/iam.role/shared/east/shared/overview')).toBe(true);
+  expect(wrapper.text()).toContain('角色成员');
+  expect(requests.some((r) => r.path === '/iam.role/shared/permissions')).toBe(false);
+  await button('权限概览').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('「华东」及下级受限');
+  expect(wrapper.text()).not.toContain('核对并保存');
+  await button('复制角色').trigger('click');
+  await flushPromises();
+  const modal = wrapper.findAllComponents(UiModal).find((m) => m.props('open'))!;
+  expect(document.body.textContent).toContain('副本归当前机构私有');
+  modal.vm.$emit('confirm');
+  await flushPromises();
+  expect(requests.some((r) => r.path === '/iam.role/shared/east/shared/copy')).toBe(true);
+});
 it('copies by identity and title without resubmitting the member list or authorization payload', async () => {
   const { button, wrapper, requests, dirty } = await setup((r) =>
     r.path.endsWith('/copy') ? { data: 'consultant' } : undefined,

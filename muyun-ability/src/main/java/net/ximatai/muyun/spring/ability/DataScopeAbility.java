@@ -86,7 +86,7 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
 
     default DataScopeCriteriaResult requireRecordScopeResult(ActionExecutionPolicy policy, Collection<String> ids) {
         java.util.Objects.requireNonNull(policy, "policy must not be null");
-        if (!policy.requiresDataScope()) {
+        if (!policy.requiresDataScope() && !organizationBound()) {
             return DataScopeCriteriaResult.unrestricted(Criteria.of());
         }
         Set<String> normalized = normalizeRecordIds(ids);
@@ -141,7 +141,11 @@ public interface DataScopeAbility<T extends EntityContract> extends CrudAbility<
                                                       ActionExecutionPolicy policy,
                                                       Criteria criteria) {
         java.util.Objects.requireNonNull(policy, "policy must not be null");
-        return getDataScopeCriteriaService().resolveReadScope(
+        var resolver = getDataScopeCriteriaService();
+        if (organizationBound() && !resolver.organizationBound(moduleAlias)) {
+            throw new PlatformAccessDeniedException("Organization boundary is unavailable: " + moduleAlias);
+        }
+        return resolver.resolveReadScope(
                 java.util.Objects.requireNonNull(moduleAlias, "moduleAlias must not be null"),
                 policy,
                 criteria == null ? Criteria.of() : criteria,

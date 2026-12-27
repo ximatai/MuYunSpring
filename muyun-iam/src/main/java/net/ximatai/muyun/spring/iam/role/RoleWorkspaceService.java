@@ -61,16 +61,59 @@ public class RoleWorkspaceService {
                             && member.getAssignmentType() == RoleAssignmentType.EMPLOYMENT
                             && Boolean.TRUE.equals(member.getEnabled())).toList();
             return new Workspace(roleId, role.getVersion(), null, catalogue.modules(), null, null,
-                    configuration(members, catalogue));
+                    configuration(members, catalogue), Map.of());
         }
         return new Workspace(roleId, role.getVersion(), RoleScopeDefaults.of(role), catalogue.modules(),
                 roles.permissionMatrix(roleId, catalogue.permissions()), roles.dataScopePolicyCatalog(roleId, null),
-                List.of());
+                List.of(), restrictions(role.getOwnerScopeType() == RoleOwnerScopeType.ORGANIZATION ? role.getOwnerScopeId() : null, catalogue));
+    }
+
+    private Map<String, String> restrictions(String organizationId, Catalogue catalogue) {
+        return roles.restrictionsForOwner(organizationId, catalogue.modules().stream().map(Module::moduleAlias).collect(Collectors.toSet()));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Workspace sharedOverview(String organizationId, String roleId) {
+        roles.requireOrganizationScope(organizationId, roles.standardActionPolicy(PlatformAction.VIEW));
+        if (!roles.sharedRoleIds(Set.of(organizationId)).contains(roleId)) throw RoleAdministrationPolicy.denied();
+        var role = roles.requireEnabledRole(roleId);
+        var catalogue = catalogue(role.getTenantId());
+        return new Workspace(roleId, role.getVersion(), null, catalogue.modules(), null, null,
+                configuration(List.of(role), catalogue), restrictions(organizationId, catalogue));
+    }
+
+    public record SharedRole(String targetOrganizationId, String id, String title, String description, Integer version, String ownerScopeId,
+                             RoleOwnerScopeType ownerScopeType, RoleSharePolicy sharePolicy,
+                             RoleKind roleKind, RoleAssignmentType assignmentType, String ownerTitle) {}
+
+    @Transactional(readOnly = true)
+    public List<SharedRole> shared(String organizationId) {
+        roles.requireOrganizationScope(organizationId, roles.standardActionPolicy(PlatformAction.VIEW));
+        var ids = roles.sharedRoleIds(Set.of(organizationId));
+        if (ids.isEmpty()) return List.of();
+        var titles = new LinkedHashMap<String, String>();
+        return roles.listRaw(Criteria.of().in("id", List.copyOf(ids)), net.ximatai.muyun.spring.ability.PageRequests.all())
+                .stream().map(role -> new SharedRole(organizationId, role.getId(), role.getTitle(), role.getDescription(), role.getVersion(),
+                        role.getOwnerScopeId(), role.getOwnerScopeType(), role.getSharePolicy(), role.getRoleKind(),
+                        role.getAssignmentType(), role.getOwnerScopeType() == RoleOwnerScopeType.ORGANIZATION
+                        ? titles.computeIfAbsent(role.getOwnerScopeId(), roles::organizationTitle) : null)).toList();
+    }
+
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
+    public String localCopy(String organizationId, String roleId, String title) {
+        var policy = access.authorizeRoleAction("rolePermissions", Set.of());
+        roles.requireOrganizationScope(organizationId, policy);
+        if (!roles.sharedRoleIds(Set.of(organizationId)).contains(roleId)) throw RoleAdministrationPolicy.denied();
+        return copyDefinition(roleId, title, organizationId);
     }
 
     /** Copy a definition in the same ownership boundary. Never copy assignments, group links or managed flags. */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public String copy(String roleId, String title) {
+        return copyDefinition(roleId, title, null);
+    }
+
+    private String copyDefinition(String roleId, String title, String organizationId) {
         access.authorizeRoleAction(PlatformAction.CREATE.code(), Set.of());
         Role source = roles.requireEnabledRole(roleId);
         if (source.getRoleKind() != RoleKind.STANDARD || Boolean.TRUE.equals(source.getSystemManaged())) {
@@ -83,7 +126,8 @@ public class RoleWorkspaceService {
         var commands = new ArrayList<RoleService.PermissionActionCommand>();
         for (RoleAction grant : roles.configuredActions(List.of(source))) {
             var declaration = byKey.get(GrantableAction.permissionKey(grant.getModuleAlias(), grant.getActionCode()));
-            if (declaration == null || (declaration.dataAuth() && grant.getDataScopePolicy() == null)) {
+            if (declaration == null || (organizationId != null && roles.blockedOrganizations(grant.getModuleAlias()).contains(organizationId))
+                    || (declaration.dataAuth() && grant.getDataScopePolicy() == null)) {
                 throw BusinessExceptions.warningText("iam.role.copy-unavailable",
                         TextReference.code("iam.role.copy-unavailable", "原角色含已停用或不可用的权限，无法完整复制"));
             }
@@ -94,9 +138,9 @@ public class RoleWorkspaceService {
         Role target = new Role();
         target.setTitle(Preconditions.requireText(title, "title"));
         target.setAssignmentType(source.getAssignmentType());
-        target.setOwnerScopeType(source.getOwnerScopeType());
-        target.setOwnerScopeId(source.getOwnerScopeId());
-        target.setSharePolicy(source.getSharePolicy());
+        target.setOwnerScopeType(organizationId == null ? source.getOwnerScopeType() : RoleOwnerScopeType.ORGANIZATION);
+        target.setOwnerScopeId(organizationId == null ? source.getOwnerScopeId() : organizationId);
+        target.setSharePolicy(organizationId == null ? source.getSharePolicy() : RoleSharePolicy.PRIVATE);
         target.setDefaultReadScope(source.getDefaultReadScope());
         target.setDefaultUpdateScope(source.getDefaultUpdateScope());
         target.setDefaultDeleteScope(source.getDefaultDeleteScope());
@@ -175,7 +219,7 @@ public class RoleWorkspaceService {
 
     public record Workspace(String roleId, Integer version, RoleScopeDefaults defaults, List<Module> modules,
                             RolePermissionMatrix matrix, RoleDataScopePolicyCatalog catalog,
-                            List<Definition> memberPermissions) {}
+                            List<Definition> memberPermissions, Map<String, String> restrictedAt) {}
 
     public record Definition(String id, String title, RoleKind roleKind, RoleScopeDefaults defaults,
                              List<RolePermissionAction> actions) {}

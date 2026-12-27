@@ -210,6 +210,7 @@ class DynamicRecordCollaboratorRuntimeTest {
     void relationReferenceFailureClosesItsCrossTenantReadScope() {
         var runtime = mock(DynamicRecordRuntime.class);
         try (var definitions = runtime(operations(), plainModule(), DynamicActionTransactionOperator.none())) {
+            when(runtime.registry()).thenReturn(definitions.registry());
             when(runtime.describe(MODULE)).thenReturn(definitions.describe(MODULE));
         }
         var entity = mock(DynamicEntityService.class);

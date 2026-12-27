@@ -998,7 +998,7 @@ public class DynamicRecordService {
                 .orElseGet(() -> access.standardPolicy(moduleAlias, entityAlias, PlatformAction.REFERENCE));
         access.authorize(moduleAlias, policy, Set.of());
         var criteria = Criteria.of().eq("id", id);
-        var scope = policy.requiresDataScope() && access.supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
+        var scope = access.requiresRecordScope(moduleAlias, policy) && access.supportsCapability(moduleAlias, entityAlias, EntityCapability.DATA_SCOPE)
                 ? access.readScope(moduleAlias, policy, criteria)
                 : DataScopeCriteriaResult.unrestricted(criteria);
         return access.withTenantScope(scope, () -> entityService(moduleAlias, entityAlias)

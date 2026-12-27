@@ -7,8 +7,10 @@ import net.ximatai.muyun.spring.common.identity.CurrentUserContext;
 import net.ximatai.muyun.spring.common.platform.EntityCapability;
 import net.ximatai.muyun.spring.common.tenant.TenantContext;
 import net.ximatai.muyun.spring.common.time.PlatformTimeService;
+import net.ximatai.muyun.spring.iam.role.DataScopePolicy;
 import net.ximatai.muyun.spring.iam.role.DefaultOrganizationRoleProvisioner;
 import net.ximatai.muyun.spring.iam.role.DefaultTenantRoleProvisioner;
+import net.ximatai.muyun.spring.iam.role.TenantScopePolicy;
 import net.ximatai.muyun.spring.platform.exchange.RecordExchangeReceipts;
 import net.ximatai.muyun.spring.platform.module.PlatformModuleService;
 import net.ximatai.muyun.spring.platform.workflow.WorkflowIdentityResolver;
@@ -20,6 +22,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.time.Instant;
@@ -203,6 +206,11 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(menus.toString()).contains("iam.role", "/iam/role", "iam.permission_query", "/iam/permissions");
         var role = create("Project", "employment", "standard");
         String id = role.path("id").asText();
+        insertOrganization(tenant, "copy_target", "COPY", "Copy target");
+        String sharedPath = "/iam.role/shared/copy_target/" + id;
+        assertThat(get(sharedPath + "/overview").path("memberPermissions").get(0).path("id").asText()).isEqualTo(id);
+        var localId = post(sharedPath + "/copy", Map.of("title", "Local project"), admin).path("data").asText();
+        assertThat(jdbcTemplate.queryForObject("select tenant_id from iam_role where id = ?", String.class, localId)).isEqualTo(tenant);
         var list = post("/iam.role/query", Map.of(), selection);
         var row = find(list.path("records"), "id", id);
         assertThat(row.path("tenantId").asText()).isEqualTo(tenant);
@@ -461,33 +469,63 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         String id = role.path("id").asText();
         String members = "/iam.role/" + id + "/account-members";
         var request = Map.of("version", role.path("version").asInt(), "changes", List.of(add(id, account)));
-        var pending = transactionTemplate.execute(status -> {
-            PlatformAbilityRuntime.lockMutationPartition("iam.role", id);
-            var response = java.util.concurrent.CompletableFuture.supplyAsync(() -> restTemplate.exchange(
-                    members, HttpMethod.POST, new HttpEntity<>(request, admin), JsonNode.class));
-            // Wait for the other connection to reach this exact partition, not for a fixed delay.
-            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
-            while (!Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
-                    select exists (select 1 from pg_locks where locktype = 'advisory' and not granted
-                        and pg_backend_pid() = any(pg_blocking_pids(pid)))
-                    """, Boolean.class))) {
-                assertThat(response.isDone()).as("roster write must wait for the role definition").isFalse();
-                assertThat(System.nanoTime()).as("roster write reached the role lock").isLessThan(deadline);
-                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
-            }
-            try (var operator = CurrentUserContext.use(CurrentUser.systemUser("editor", "Role editor"));
-                 var scope = TenantContext.use(tenant)) {
-                roleService.grantAction(id, "iam.user", "view");
-            }
-            return response;
-        });
-        var response = pending.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        var response = postWhileRoleLocked(id, members, request, admin, () -> roleService.grantAction(id, "iam.user", "view"));
         assertThat(response.getStatusCode()).as("%s", response.getBody()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(get(members)).isEmpty();
         var current = get("/iam.role/" + id + "/permissions");
         assertThat(userViewGranted(current)).isTrue();
         post(members, Map.of("version", current.path("version").asInt(), "changes", List.of(add(id, account))), admin);
         assertThat(get(members)).hasSize(1);
+    }
+
+    @Test
+    void delegatedGroupEditRechecksNewMembersAfterWaitingForTheGroupLock() throws Exception {
+        delegatedSales("view", "update");
+        String home = "o_" + tenant;
+        var operator = roleScopeHeaders(issueActiveSessionToken(tenant, account, account), "organization:" + home);
+        var owner = roleScopeHeaders(issueSuperAdminSessionToken(), "organization:" + home);
+        String first = organizationRole(home, "Existing member", "employment");
+        String next = organizationRole(home, "Proposed member", "employment");
+        String group = post("/iam.role/insert", Map.of("title", "Operators", "roleKind", "group",
+                "memberRoleIds", first, "enabled", true), owner).path("data").path("id").asText();
+        String view = "/iam.role/view/" + group;
+        var before = get(view, operator);
+        var change = ((com.fasterxml.jackson.databind.node.ObjectNode) before.deepCopy())
+                .put("memberRoleIds", first + "," + next);
+        String update = "/iam.role/update/" + group;
+        var result = postWhileRoleLocked(group, update, change, operator, () ->
+                roleService.grantAction(next, "iam.role", "employmentRoleGrants",
+                        DataScopePolicy.ALL, TenantScopePolicy.CURRENT_TENANT));
+        assertThat(result.getStatusCode()).as("%s", result.getBody()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(get(view, operator)).isEqualTo(before);
+        post("/iam.role/revoke/" + next, Map.of("moduleAlias", "iam.role", "actionCode", "employmentRoleGrants"), admin);
+        post(update, change, operator);
+        assertThat(get(view, operator).path("memberRoleIds").asText().split(",")).containsExactlyInAnyOrder(first, next);
+    }
+
+    private ResponseEntity<JsonNode> postWhileRoleLocked(String id, String path, Object request, HttpHeaders headers,
+                                                         Runnable concurrentEdit) throws Exception {
+        var pending = transactionTemplate.execute(status -> {
+            PlatformAbilityRuntime.lockMutationPartition("iam.role", id);
+            var response = java.util.concurrent.CompletableFuture.supplyAsync(() -> restTemplate.exchange(
+                    path, HttpMethod.POST, new HttpEntity<>(request, headers), JsonNode.class));
+            // Wait for the other connection to reach this exact partition, not for a fixed delay.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (!Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    select exists (select 1 from pg_locks where locktype = 'advisory' and not granted
+                        and pg_backend_pid() = any(pg_blocking_pids(pid)))
+                    """, Boolean.class))) {
+                assertThat(response.isDone()).as("HTTP write must wait for the role definition").isFalse();
+                assertThat(System.nanoTime()).as("HTTP write reached the role lock").isLessThan(deadline);
+                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000);
+            }
+            try (var operator = CurrentUserContext.use(CurrentUser.systemUser("editor", "Role editor"));
+                 var scope = TenantContext.use(tenant)) {
+                concurrentEdit.run();
+            }
+            return response;
+        });
+        return pending.get(10, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     @Test
@@ -819,6 +857,86 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
     }
 
     @Test
+    void moduleAccessNeedsAnExplicitParentAccountAndCannotUndoATenantRestriction() {
+        openTenant(this::insertActiveTenant);
+        String module = "branchaccess.contract";
+        installDynamicReferenceTarget("branchaccess", module, "target");
+        openTenantApplication(tenant, "branchaccess");
+        insertOrganization(tenant, "parent", "HQ", "Headquarters");
+        insertOrganization(tenant, "child", "BR", "Branch");
+        jdbcTemplate.update("update iam_organization set parent_id = 'parent' where id = 'child'");
+        var manager = organizationRole("parent", "Module manager", "account");
+        var action = Map.of("moduleAlias", "iam.organization", "actionCode", "manageModuleAccess", "dataScopePolicy", "all");
+        post("/iam.role/grant/" + manager, action, admin);
+        post("/iam.user/" + account + "/roles", Map.of("changes", List.of(add(manager, account))), admin);
+        var user = bearerHeaders(issueActiveSessionToken(tenant, account, account));
+        var path = "/iam.organization/child/module-access";
+        var block = Map.of("moduleAlias", module, "restrict", true, "version", -1);
+        forbidden("/iam.organization/parent/module-access", block, user);
+        var entry = find(post(path, block, user).path("modules"), "moduleAlias", module);
+        assertThat(entry.path("issuerId").asText()).isEqualTo("parent");
+        assertThat(entry.path("restrictedAt").asText()).isEqualTo("child");
+        insertOrganization(tenant, "root_hq", "ROOT", "Global");
+        jdbcTemplate.update("update iam_organization set parent_id = 'root_hq' where id = 'parent'");
+        var root = organizationRole("root_hq", "Global manager", "account");
+        post("/iam.role/grant/" + root, action, admin);
+        post("/iam.user/" + account + "/roles", Map.of("changes", List.of(add(root, account))), admin);
+        assertThat(find(get(path, user).path("modules"), "moduleAlias", module).path("editable").asBoolean()).isTrue();
+        post(path, Map.of("moduleAlias", module, "restrict", false, "version", 0), user);
+        post(path, Map.of("moduleAlias", module, "restrict", true, "version", 1), admin);
+        assertThat(find(get(path, user).path("modules"), "moduleAlias", module).path("editable").asBoolean(true)).isFalse();
+        forbidden(path, Map.of("moduleAlias", module, "restrict", false, "version", 2), user);
+    }
+
+    @Test
+    void reopeningSharingRequiresExplicitReassignmentAndKeepsIndependentGrants() {
+        var sales = delegatedSales("view", "create", "update", "rolePermissions", "employmentRoleGrants");
+        assertThat(jdbcTemplate.queryForObject("""
+                select is_nullable from information_schema.columns
+                where table_schema = 'public' and table_name = 'iam_employment_role_grant'
+                  and column_name = 'shared_assignment'
+                """, String.class)).isEqualTo("NO");
+        var shared = create("Shared source", "employment", "standard").path("id").asText();
+        var grants = "/iam.role/" + shared + "/employment-grants";
+        var assignment = Map.of("employeePositionId", sales.second());
+        post(grants, assignment, sales.user());
+        post(grants, Map.of("employeePositionId", sales.first()), admin);
+        var group = post("/iam.role/insert", Map.of("title", "Branch group", "roleKind", "group",
+                "assignmentType", "employment", "memberRoleIds", shared, "enabled", true),
+                roleScopeHeaders(issueSuperAdminSessionToken(), "organization:o_" + tenant)).path("data").path("id").asText();
+        for (var policy : List.of("private", "tenant")) {
+            var row = (com.fasterxml.jackson.databind.node.ObjectNode) get("/iam.role/view/" + shared, selection);
+            post("/iam.role/update/" + shared, row.put("sharePolicy", policy), selection);
+            assertThat(get(grants).findValuesAsText("employeePositionId")).containsExactly(sales.first());
+            assertThat(jdbcTemplate.queryForObject("select member_role_ids from iam_role where id = ?", String.class, group)).isNullOrEmpty();
+        }
+        post(grants, assignment, sales.user());
+        assertThat(get(grants).findValuesAsText("employeePositionId")).containsExactlyInAnyOrder(sales.first(), sales.second());
+    }
+
+    @Test
+    void sharedEmploymentRolesAreUsableWithoutDelegatingTheirDefinition() {
+        var sales = delegatedSales("view", "create", "update", "rolePermissions", "employmentRoleGrants");
+        var home = "o_" + tenant;
+        var user = sales.user();
+        var shared = create("Shared standard", "employment", "standard").path("id").asText();
+        var endpoint = "/iam.role/shared/" + home;
+        assertThat(get("/iam.role/shared?selectionKey=organization:" + home, user).findValuesAsText("id")).contains(shared).doesNotContain(sales.standard());
+        assertThat(get(endpoint + "/" + shared + "/overview", user).path("memberPermissions").get(0).path("id").asText()).isEqualTo(shared);
+        forbidden("/iam.role/grant/" + shared, Map.of("moduleAlias", "iam.user", "actionCode", "view"), user);
+        post("/iam.role/" + shared + "/employment-grants", Map.of("employeePositionId", sales.second()), user);
+        var copy = post(endpoint + "/" + shared + "/copy", Map.of("title", "My private standard"), user)
+                .path("data").asText();
+        assertThat(jdbcTemplate.queryForMap("select owner_scope_id, share_policy from iam_role where id = ?", copy))
+                .containsEntry("owner_scope_id", home).containsEntry("share_policy", "private");
+        assertThat(get("/iam.role/" + copy + "/employment-grants", user)).isEmpty();
+        post("/iam.role/grant/" + shared, Map.of("moduleAlias", "iam.role", "actionCode", "rolePermissions",
+                "dataScopePolicy", "organization"), admin);
+        assertThat(get("/iam.role/shared?selectionKey=organization:" + home, user).findValuesAsText("id")).doesNotContain(shared);
+        forbidden(endpoint + "/" + shared + "/copy", Map.of("title", "Unsafe"), user);
+    }
+
+    @Test
     void delegatedAdministratorsCanConfigureBusinessRolesButCannotDelegateRoleManagement() {
         var sales = delegatedSales("view", "create", "update", "enable", "rolePermissions",
                 "accountRoleGrants", "employmentRoleGrants");
@@ -1004,7 +1122,15 @@ class RoleManagementWebIT extends ApplicationHttpFixture {
         assertThat(get(accounts + "members")).isEmpty();
 
         post(accounts + "grants", Map.of("userId", remoteAccount), admin);
+        forbidden(jobs + "grants", Map.of("employeePositionId", remoteJob), admin);
+        // A private role can have a historical binding after its holder transfers out.
+        jdbcTemplate.update("""
+                update iam_employee_position set organization_id = ?, department_id =
+                  (select department_id from iam_employee_position where id = ?) where id = ?
+                """, home, sales.first(), remoteJob);
         post(jobs + "grants", Map.of("employeePositionId", remoteJob), admin);
+        jdbcTemplate.update("update iam_employee_position set organization_id = ?, department_id = ? where id = ?",
+                outside, outside, remoteJob);
         var accountGrant = get(accounts + "grants").get(0);
         var jobGrant = get(jobs + "grants").get(0);
         for (var endpoint : List.of(accounts, jobs)) {
