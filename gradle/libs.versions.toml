@@ -11,7 +11,7 @@ testcontainers = "1.21.4"
 lombok = "1.18.46"
 caffeine = "3.3.0"
 jackson = "2.23.0"
-poi = "6.0.0"
+poi = "6.0.1"
 swagger-parser = "2.1.48"
 
 [libraries]
