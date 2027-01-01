@@ -12,7 +12,7 @@ lombok = "1.18.46"
 caffeine = "3.3.0"
 jackson = "2.23.0"
 poi = "6.0.0"
-swagger-parser = "2.1.48"
+swagger-parser = "2.1.49"
 
 [libraries]
 metadata-extractor = { module = "com.drewnoakes:metadata-extractor", version.ref = "metadata-extractor" }
